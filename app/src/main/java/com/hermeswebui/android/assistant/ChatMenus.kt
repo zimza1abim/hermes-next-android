@@ -51,17 +51,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hermeswebui.android.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** The screens of the native app. Back goes from a menu's own screen to the menu, then to the chats. */
-internal enum class Pane { LIST, CHAT, MENU, FONT, CRON, CAPABILITIES, INSTALL, ARCHIVE }
+internal enum class Pane { LIST, CHAT, ROOM, MENU, FONT, CRON, CAPABILITIES, INSTALL, ARCHIVE }
 
 /** Whether the app icon opens the native chats instead of the Webapp page. On by default. */
 object NativeHome {
@@ -75,9 +77,10 @@ object NativeHome {
     }
 }
 
-internal class MenuView(
+internal data class MenuView(
     val fonts: Listing<FontChoice>,
     val cron: Listing<CronJob>,
+    val cronRuns: Listing<CronRun> = Listing(),
     val skills: Listing<Capability>,
     val toolsets: Listing<Capability>,
     val mcp: Listing<Capability>,
@@ -96,6 +99,10 @@ internal class MenuActions(
     val onPickFont: (FontChoice?) -> Unit,
     val onCronPaused: (CronJob, Boolean) -> Unit,
     val onCronRun: (CronJob) -> Unit,
+    val onCronRuns: (CronJob) -> Unit,
+    val onCronRunsClose: () -> Unit,
+    val onCronDelete: (CronJob) -> Unit,
+    val onCronEditSchedule: (CronJob, String) -> Unit,
     val onInstall: (Installable) -> Unit,
     val onUnarchive: (ChatRow) -> Unit,
     val onRefresh: (Pane) -> Unit,
@@ -113,94 +120,170 @@ internal class MenuActions(
 internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActions) {
     when (pane) {
         Pane.MENU -> {
-            PaneHeader("메뉴", onBack = { actions.onPane(Pane.LIST) })
+            PaneHeader(stringResource(R.string.menu_title), onBack = { actions.onPane(Pane.LIST) })
             LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
-                item { SectionTitle("Hermes", null, Modifier.padding(start = 12.dp, top = 6.dp, bottom = 4.dp)) }
-                item { MenuRow(Icons.Rounded.Schedule, "크론 작업", "예약 작업을 보고, 멈추고, 바로 실행해요") { actions.onPane(Pane.CRON) } }
-                item { MenuRow(Icons.Rounded.Extension, "스킬 · 도구 · MCP", "${view.capabilitiesOf}에 켜져 있는 것들") { actions.onPane(Pane.CAPABILITIES) } }
-                item { MenuRow(Icons.Rounded.Download, "플러그인 · MCP 설치", "Hermes 카탈로그에서 골라 설치해요") { actions.onPane(Pane.INSTALL) } }
-                item { MenuRow(Icons.Rounded.Archive, "보관한 대화", "보관한 대화를 보고 다시 꺼내요") { actions.onPane(Pane.ARCHIVE) } }
-                item { MenuRow(Icons.Rounded.Refresh, "대화 목록 새로 고침", "서버에서 목록과 봇 목록을 다시 읽어요", onClick = actions.onRefreshChats) }
-                item { SectionTitle("앱", null, Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp)) }
-                item { MenuRow(Icons.Rounded.TextFields, "글꼴", HermesFonts.pickedLabel(LocalContext.current) ?: "휴대폰 기본 글꼴") { actions.onPane(Pane.FONT) } }
-                item { MenuRow(Icons.Rounded.Mic, "음성 대화", "목소리·말투, Gemini 키, Hermes에게 넘기기", onClick = actions.onVoiceSettings) }
-                item { MenuRow(Icons.Rounded.Notifications, "알림 · 앱 설정", "알림 종류, 미리보기, 배터리, 서버 주소", onClick = actions.onAppSettings) }
-                item { MenuRow(Icons.Rounded.Language, "Webapp 열기", "로그인과 나머지 기능은 Webapp 화면에서", onClick = actions.onWebapp) }
-                item {
+                item(contentType = "header") { SectionTitle("Hermes", null, Modifier.padding(start = 12.dp, top = 6.dp, bottom = 4.dp)) }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Schedule, stringResource(R.string.menu_cron_title), stringResource(R.string.menu_cron_detail)) { actions.onPane(Pane.CRON) } }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Extension, stringResource(R.string.menu_capabilities_title), stringResource(R.string.menu_capabilities_detail, view.capabilitiesOf)) { actions.onPane(Pane.CAPABILITIES) } }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Download, stringResource(R.string.menu_install_title), stringResource(R.string.menu_install_detail)) { actions.onPane(Pane.INSTALL) } }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Archive, stringResource(R.string.menu_archive_title), stringResource(R.string.menu_archive_detail)) { actions.onPane(Pane.ARCHIVE) } }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_chats_title), stringResource(R.string.menu_refresh_chats_detail), onClick = actions.onRefreshChats) }
+                item(contentType = "header") { SectionTitle(stringResource(R.string.menu_section_app), null, Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp)) }
+                item(contentType = "row") { MenuRow(Icons.Rounded.TextFields, stringResource(R.string.menu_font_title), HermesFonts.pickedLabel(LocalContext.current) ?: stringResource(R.string.menu_font_default)) { actions.onPane(Pane.FONT) } }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Mic, stringResource(R.string.menu_voice_title), stringResource(R.string.menu_voice_detail), onClick = actions.onVoiceSettings) }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Notifications, stringResource(R.string.menu_app_settings_title), stringResource(R.string.menu_app_settings_detail), onClick = actions.onAppSettings) }
+                item(contentType = "row") { MenuRow(Icons.Rounded.Language, stringResource(R.string.menu_webapp_title), stringResource(R.string.menu_webapp_detail), onClick = actions.onWebapp) }
+                item(contentType = "row") {
                     MenuRow(
                         Icons.Rounded.Home,
-                        "앱을 열면 이 화면으로 시작",
-                        if (view.nativeHome) "켜짐: 앱 아이콘이 네이티브 대화를 열어요" else "꺼짐: 앱 아이콘이 Webapp을 열어요",
+                        stringResource(R.string.menu_native_home_title),
+                        stringResource(if (view.nativeHome) R.string.menu_native_home_on else R.string.menu_native_home_off),
                         trailing = { Toggle(view.nativeHome) },
                     ) { actions.onNativeHome(!view.nativeHome) }
                 }
             }
         }
         Pane.FONT -> {
-            PaneHeader("글꼴", onBack = { actions.onPane(Pane.MENU) })
+            PaneHeader(stringResource(R.string.menu_font_title), onBack = { actions.onPane(Pane.MENU) })
             when {
                 view.fonts.loading && view.fonts.rows.isEmpty() -> Loading()
                 else -> LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
-                    item { FontRow(null, selected = HermesFonts.pickedId == null) { actions.onPickFont(null) } }
-                    items(view.fonts.rows, key = { it.id }) { font ->
+                    item(key = "default-font", contentType = "font") { FontRow(null, selected = HermesFonts.pickedId == null) { actions.onPickFont(null) } }
+                    items(view.fonts.rows, key = { it.id }, contentType = { "font" }) { font ->
                         FontRow(font, selected = HermesFonts.pickedId == font.id) { actions.onPickFont(font) }
                     }
-                    if (view.fonts.rows.isEmpty()) item { Note("휴대폰에 설치된 갤럭시 글꼴이 없어요. 설정 › 디스플레이 › 글꼴에서 내려받으면 여기 나와요.") }
+                    if (view.fonts.rows.isEmpty()) item(key = "no-fonts", contentType = "note") { Note(stringResource(R.string.menu_font_empty_note)) }
                 }
             }
         }
         Pane.CRON -> {
-            PaneHeader("크론 작업", onBack = { actions.onPane(Pane.MENU) }) { RoundIcon(Icons.Rounded.Refresh, "새로 고침") { actions.onRefresh(Pane.CRON) } }
+            PaneHeader(stringResource(R.string.menu_cron_title), onBack = { actions.onPane(Pane.MENU) }) { RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd)) { actions.onRefresh(Pane.CRON) } }
             Notice(view.notice, actions.onNoticeShown)
+            var historyJob by remember { mutableStateOf<CronJob?>(null) }
+            var editingJob by remember { mutableStateOf<CronJob?>(null) }
+            var deletingJob by remember { mutableStateOf<CronJob?>(null) }
             when {
                 view.cron.loading && view.cron.rows.isEmpty() -> Loading()
-                view.cron.failed && view.cron.rows.isEmpty() -> EmptyState("작업 목록을 읽지 못했어요")
-                view.cron.rows.isEmpty() -> EmptyState("예약된 작업이 없어요")
-                else -> LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()) {
-                    items(view.cron.rows, key = { "${it.profile}/${it.id}" }) { job -> CronRow(job, actions) }
+                view.cron.failed && view.cron.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_cron_load_failed))
+                view.cron.rows.isEmpty() -> EmptyState(
+                    text = stringResource(R.string.menu_cron_empty_title),
+                    description = stringResource(R.string.menu_cron_empty_description),
+                    actionLabel = stringResource(R.string.menu_cron_action_new),
+                    onAction = actions.onWebapp,
+                )
+                else -> {
+                    RefreshStatusBanner(view.cron.loading, view.cron.failed, stringResource(R.string.menu_cron_refresh_failed))
+                    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()) {
+                        items(view.cron.rows, key = { "${it.profile}/${it.id}" }) { job ->
+                            CronRow(
+                                job = job,
+                                actions = actions,
+                                onHistory = {
+                                    historyJob = job
+                                    actions.onCronRuns(job)
+                                },
+                                onEditSchedule = { editingJob = job },
+                                onDelete = { deletingJob = job },
+                            )
+                        }
+                    }
+                }
+            }
+            historyJob?.let { job ->
+                CronRunsDialog(
+                    job = job,
+                    runs = view.cronRuns,
+                    onRefresh = { actions.onCronRuns(job) },
+                    onDismiss = {
+                        historyJob = null
+                        actions.onCronRunsClose()
+                    },
+                )
+            }
+            editingJob?.let { job ->
+                CronScheduleDialog(
+                    job = job,
+                    onDismiss = { editingJob = null },
+                    onSave = { schedule ->
+                        editingJob = null
+                        actions.onCronEditSchedule(job, schedule)
+                    },
+                )
+            }
+            deletingJob?.let { job ->
+                ConfirmDialog(
+                    title = stringResource(R.string.menu_cron_delete_title),
+                    body = stringResource(R.string.menu_cron_delete_body, job.name),
+                    confirm = stringResource(R.string.menu_cron_delete_confirm),
+                    onDismiss = { deletingJob = null },
+                ) {
+                    deletingJob = null
+                    actions.onCronDelete(job)
                 }
             }
         }
         Pane.CAPABILITIES -> {
-            PaneHeader("스킬 · 도구 · MCP", onBack = { actions.onPane(Pane.MENU) }) {
-                RoundIcon(Icons.Rounded.Refresh, "새로 고침") { actions.onRefresh(Pane.CAPABILITIES) }
+            PaneHeader(stringResource(R.string.menu_capabilities_title), onBack = { actions.onPane(Pane.MENU) }) {
+                RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd)) { actions.onRefresh(Pane.CAPABILITIES) }
             }
             var query by rememberSaveable { mutableStateOf("") }
-            SearchField(query, { query = it }, "이름이나 설명으로 찾기", Modifier.padding(horizontal = 16.dp).padding(top = 8.dp))
+            SearchField(query, { query = it }, stringResource(R.string.menu_capabilities_search_hint), Modifier.padding(horizontal = 16.dp).padding(top = 8.dp))
             val needle = query.trim()
-            fun Listing<Capability>.matching() = if (needle.isEmpty()) this else
-                copy(rows = rows.filter { it.name.contains(needle, true) || it.detail.orEmpty().contains(needle, true) })
+            val toolsets = remember(view.toolsets, needle) {
+                if (needle.isEmpty()) view.toolsets
+                else view.toolsets.copy(rows = view.toolsets.rows.filter { it.name.contains(needle, true) || it.detail.orEmpty().contains(needle, true) })
+            }
+            val mcp = remember(view.mcp, needle) {
+                if (needle.isEmpty()) view.mcp
+                else view.mcp.copy(rows = view.mcp.rows.filter { it.name.contains(needle, true) || it.detail.orEmpty().contains(needle, true) })
+            }
+            val skills = remember(view.skills, needle) {
+                if (needle.isEmpty()) view.skills
+                else view.skills.copy(rows = view.skills.rows.filter { it.name.contains(needle, true) || it.detail.orEmpty().contains(needle, true) })
+            }
+            val toolsetsTitle = stringResource(R.string.menu_section_toolsets)
+            val mcpTitle = stringResource(R.string.menu_section_mcp)
+            val skillsTitle = stringResource(R.string.menu_section_skills)
             LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
-                section("도구 모음", view.toolsets.matching(), needle.isNotEmpty())
-                section("MCP 서버", view.mcp.matching(), needle.isNotEmpty())
-                section("스킬", view.skills.matching(), needle.isNotEmpty())
+                section(toolsetsTitle, toolsets, needle.isNotEmpty())
+                section(mcpTitle, mcp, needle.isNotEmpty())
+                section(skillsTitle, skills, needle.isNotEmpty())
             }
         }
         Pane.INSTALL -> {
-            PaneHeader("플러그인 · MCP 설치", onBack = { actions.onPane(Pane.MENU) }) {
-                RoundIcon(Icons.Rounded.Refresh, "새로 고침") { actions.onRefresh(Pane.INSTALL) }
+            PaneHeader(stringResource(R.string.menu_install_title), onBack = { actions.onPane(Pane.MENU) }) {
+                RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd)) { actions.onRefresh(Pane.INSTALL) }
             }
             var query by rememberSaveable { mutableStateOf("") }
-            SearchField(query, { query = it }, "플러그인, MCP 서버 찾기", Modifier.padding(horizontal = 16.dp).padding(top = 8.dp))
+            SearchField(query, { query = it }, stringResource(R.string.menu_install_search_hint), Modifier.padding(horizontal = 16.dp).padding(top = 8.dp))
             Notice(view.notice, actions.onNoticeShown)
             val needle = query.trim()
-            fun Listing<Installable>.matching() = if (needle.isEmpty()) this else copy(rows = rows.filter {
-                it.title.contains(needle, true) || it.name.contains(needle, true) || it.detail.orEmpty().contains(needle, true) || it.source.orEmpty().contains(needle, true)
-            })
+            val plugins = remember(view.plugins, needle) {
+                if (needle.isEmpty()) view.plugins else view.plugins.copy(rows = view.plugins.rows.filter {
+                    it.title.contains(needle, true) || it.name.contains(needle, true) || it.detail.orEmpty().contains(needle, true) || it.source.orEmpty().contains(needle, true)
+                })
+            }
+            val mcpCatalog = remember(view.mcpCatalog, needle) {
+                if (needle.isEmpty()) view.mcpCatalog else view.mcpCatalog.copy(rows = view.mcpCatalog.rows.filter {
+                    it.title.contains(needle, true) || it.name.contains(needle, true) || it.detail.orEmpty().contains(needle, true) || it.source.orEmpty().contains(needle, true)
+                })
+            }
             // A plugin is code that will run on the Hermes machine, so installing one is confirmed first.
             var asking by remember { mutableStateOf<Installable?>(null) }
+            val pluginsTitle = stringResource(R.string.menu_section_plugins)
+            val mcpTitle = stringResource(R.string.menu_section_mcp)
             LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()) {
-                catalog("플러그인", view.plugins.matching(), view.installing, needle.isNotEmpty()) { asking = it }
-                catalog("MCP 서버", view.mcpCatalog.matching(), view.installing, needle.isNotEmpty()) { asking = it }
+                catalog(pluginsTitle, plugins, view.installing, needle.isNotEmpty()) { asking = it }
+                catalog(mcpTitle, mcpCatalog, view.installing, needle.isNotEmpty()) { asking = it }
             }
             asking?.let { item ->
                 ConfirmDialog(
-                    title = "${item.title} 설치",
-                    body = (if (item.plugin) "Hermes가 돌아가는 컴퓨터에 이 플러그인의 코드를 설치하고 켜요." else "이 MCP 서버를 Hermes 설정에 추가하고 켜요.") +
+                    title = stringResource(R.string.menu_install_confirm_title, item.title),
+                    body = stringResource(if (item.plugin) R.string.menu_install_confirm_plugin_body else R.string.menu_install_confirm_mcp_body) +
                         (item.source?.let { "\n\n$it" } ?: ""),
-                    confirm = "설치",
+                    confirm = stringResource(R.string.menu_install_action),
                     onDismiss = { asking = null },
                 ) {
                     asking = null
@@ -209,28 +292,32 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
             }
         }
         Pane.ARCHIVE -> {
-            PaneHeader("보관한 대화", onBack = { actions.onPane(Pane.MENU) }) {
-                RoundIcon(Icons.Rounded.Refresh, "새로 고침") { actions.onRefresh(Pane.ARCHIVE) }
+            PaneHeader(stringResource(R.string.menu_archive_title), onBack = { actions.onPane(Pane.MENU) }) {
+                RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd)) { actions.onRefresh(Pane.ARCHIVE) }
             }
             Notice(view.notice, actions.onNoticeShown)
             when {
                 view.archived.loading && view.archived.rows.isEmpty() -> Loading()
-                view.archived.failed && view.archived.rows.isEmpty() -> EmptyState("보관한 대화를 읽지 못했어요")
-                view.archived.rows.isEmpty() -> EmptyState("보관한 대화가 없어요")
-                else -> LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
-                    items(view.archived.rows, key = { "${it.profile}/${it.id}" }) { row ->
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(row.title ?: "제목 없는 대화", style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOfNotNull(row.profile?.let { "@$it" }, row.lastActiveAt?.let(::ago)).joinToString(" · "), style = RoseType.Label, maxLines = 1)
+                view.archived.failed && view.archived.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_archive_load_failed))
+                view.archived.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_archive_empty))
+                else -> {
+                    RefreshStatusBanner(view.archived.loading, view.archived.failed, stringResource(R.string.menu_archive_refresh_failed))
+                    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
+                        items(view.archived.rows, key = { "${it.profile}/${it.id}" }) { row ->
+                            val strings = rememberStringResolver()
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(row.title ?: stringResource(R.string.chat_untitled), style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(listOfNotNull(row.profile?.let { "@$it" }, row.lastActiveAt?.let { ago(it, strings) }).joinToString(" · "), style = RoseType.Label, maxLines = 1)
+                                }
+                                PillButton(stringResource(R.string.menu_archive_unarchive), filled = false, modifier = Modifier.padding(start = 10.dp)) { actions.onUnarchive(row) }
                             }
-                            PillButton("꺼내기", filled = false, modifier = Modifier.padding(start = 10.dp)) { actions.onUnarchive(row) }
                         }
                     }
                 }
             }
         }
-        Pane.LIST, Pane.CHAT -> Unit
+        Pane.LIST, Pane.CHAT, Pane.ROOM -> Unit
     }
 }
 
@@ -238,27 +325,31 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalog(
     title: String, listing: Listing<Installable>, installing: Set<String>, searching: Boolean, onInstall: (Installable) -> Unit,
 ) {
     item(key = "catalog-$title") {
-        SectionTitle(title, "${listing.rows.count { it.installed }} / ${listing.rows.size} 설치됨".takeIf { listing.rows.isNotEmpty() }, Modifier.padding(top = 8.dp, start = 4.dp))
+        SectionTitle(title, if (listing.rows.isNotEmpty()) stringResource(R.string.menu_catalog_installed_count, listing.rows.count { it.installed }, listing.rows.size) else null, Modifier.padding(top = 8.dp, start = 4.dp))
     }
     when {
-        listing.loading && listing.rows.isEmpty() -> item(key = "catalog-load-$title") { Text("읽는 중…", style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
-        listing.failed && listing.rows.isEmpty() -> item(key = "catalog-fail-$title") { Text("카탈로그를 읽지 못했어요", style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
-        listing.rows.isEmpty() -> item(key = "catalog-none-$title") { Text(if (searching) "찾는 것이 없어요" else "카탈로그가 비어 있어요", style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
-        else -> items(listing.rows.size, key = { "catalog-$title-${listing.rows[it].name}" }) { index ->
-            val item = listing.rows[index]
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Rose.Field).border(1.dp, Rose.Border, RoundedCornerShape(20.dp)).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(item.title, style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                item.detail?.let { Text(it, style = RoseType.Label, maxLines = 4, overflow = TextOverflow.Ellipsis) }
-                item.source?.let { Text(it, style = RoseType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    when {
-                        item.installed -> Text("설치됨", style = RoseType.Label.copy(color = Rose.Online))
-                        item.name in installing -> Text("설치하는 중…", style = RoseType.Label)
-                        item.blocked != null -> Text("${item.blocked}. Webapp에서 설치해 주세요", style = RoseType.Label)
-                        else -> PillButton("설치", filled = true) { onInstall(item) }
+        listing.loading && listing.rows.isEmpty() -> item(key = "catalog-load-$title") { Text(stringResource(R.string.menu_loading), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+        listing.failed && listing.rows.isEmpty() -> item(key = "catalog-fail-$title") { Text(stringResource(R.string.menu_catalog_load_failed), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+        listing.rows.isEmpty() -> item(key = "catalog-none-$title") { Text(stringResource(if (searching) R.string.menu_search_no_match else R.string.menu_catalog_empty), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+        else -> {
+            if (listing.loading) item(key = "catalog-refresh-$title") { Text(stringResource(R.string.menu_refreshing), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+            else if (listing.failed) item(key = "catalog-refresh-fail-$title") { Text(stringResource(R.string.menu_catalog_refresh_failed), style = RoseType.Label.copy(color = Rose.ChipText), modifier = Modifier.padding(4.dp)) }
+            items(listing.rows.size, key = { "catalog-$title-${listing.rows[it].name}" }) { index ->
+                val item = listing.rows[index]
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Rose.Field).border(1.dp, Rose.Border, RoundedCornerShape(20.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(item.title, style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    item.detail?.let { Text(it, style = RoseType.Label, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+                    item.source?.let { Text(it, style = RoseType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        when {
+                            item.installed -> Text(stringResource(R.string.menu_catalog_installed), style = RoseType.Label.copy(color = Rose.Online))
+                            item.name in installing -> Text(stringResource(R.string.menu_catalog_installing), style = RoseType.Label)
+                            item.blocked != null -> Text(stringResource(R.string.menu_catalog_blocked, item.blocked), style = RoseType.Label)
+                            else -> PillButton(stringResource(R.string.menu_install_action), filled = true) { onInstall(item) }
+                        }
                     }
                 }
             }
@@ -277,7 +368,7 @@ internal fun ConfirmDialog(title: String, body: String, confirm: String, onDismi
             Text(title, style = RoseType.Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
             Text(body, style = RoseType.Body.copy(fontSize = 14.5.sp, lineHeight = 22.sp))
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("취소", filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
+                PillButton(stringResource(R.string.chat_action_cancel), filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
                 PillButton(confirm, filled = true, modifier = Modifier.weight(1f), onClick = onConfirm)
             }
         }
@@ -286,13 +377,28 @@ internal fun ConfirmDialog(title: String, body: String, confirm: String, onDismi
 
 private fun androidx.compose.foundation.lazy.LazyListScope.section(title: String, listing: Listing<Capability>, searching: Boolean) {
     item(key = "head-$title") {
-        SectionTitle(title, "${listing.rows.count { it.enabled }} / ${listing.rows.size} 켜짐".takeIf { listing.rows.isNotEmpty() }, Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp))
+        SectionTitle(title, if (listing.rows.isNotEmpty()) stringResource(R.string.menu_capabilities_enabled_count, listing.rows.count { it.enabled }, listing.rows.size) else null, Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp))
     }
     when {
-        listing.loading && listing.rows.isEmpty() -> item(key = "load-$title") { Text("읽는 중…", style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
-        listing.failed && listing.rows.isEmpty() -> item(key = "fail-$title") { Text("읽지 못했어요", style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
-        listing.rows.isEmpty() -> item(key = "none-$title") { Text(if (searching) "찾는 것이 없어요" else "없어요", style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
-        else -> items(listing.rows.size, key = { "$title-$it" }) { index -> CapabilityRow(listing.rows[index]) }
+        listing.loading && listing.rows.isEmpty() -> item(key = "load-$title", contentType = "status") { Text(stringResource(R.string.menu_loading), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+        listing.failed && listing.rows.isEmpty() -> item(key = "fail-$title", contentType = "status") { Text(stringResource(R.string.menu_load_failed), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+        listing.rows.isEmpty() -> item(key = "none-$title", contentType = "status") { Text(stringResource(if (searching) R.string.menu_search_no_match else R.string.menu_empty_none), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+        else -> {
+            if (listing.loading) item(key = "refresh-$title", contentType = "status") { Text(stringResource(R.string.menu_refreshing), style = RoseType.Label, modifier = Modifier.padding(4.dp)) }
+            else if (listing.failed) item(key = "refresh-fail-$title", contentType = "status") { Text(stringResource(R.string.menu_refresh_failed), style = RoseType.Label.copy(color = Rose.ChipText), modifier = Modifier.padding(4.dp)) }
+            val keys = stableCapabilityKeys(title, listing.rows)
+            items(listing.rows.size, key = { keys[it] }, contentType = { "capability" }) { index -> CapabilityRow(listing.rows[index]) }
+        }
+    }
+}
+
+internal fun stableCapabilityKeys(title: String, rows: List<Capability>): List<String> {
+    val seen = HashMap<String, Int>(rows.size)
+    return rows.map { row ->
+        val base = "$title:${row.name}:${row.note.orEmpty()}"
+        val count = seen.getOrDefault(base, 0)
+        seen[base] = count + 1
+        if (count == 0) base else "$base#$count"
     }
 }
 
@@ -312,7 +418,13 @@ private fun CapabilityRow(row: Capability) {
 }
 
 @Composable
-private fun CronRow(job: CronJob, actions: MenuActions) {
+private fun CronRow(
+    job: CronJob,
+    actions: MenuActions,
+    onHistory: () -> Unit,
+    onEditSchedule: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Rose.Field).border(1.dp, Rose.Border, RoundedCornerShape(20.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -322,19 +434,184 @@ private fun CronRow(job: CronJob, actions: MenuActions) {
             Text(job.name, style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 10.dp).weight(1f))
         }
-        val facts = listOfNotNull(job.profile?.let { "@$it" }, job.schedule, job.nextRun?.let { "다음 ${shortTime(it)}" }.takeUnless { job.paused },
-            job.lastStatus?.let { "지난 실행 $it" }, "멈춤".takeIf { job.paused })
+        val facts = listOfNotNull(
+            job.profile?.let { "@$it" },
+            job.schedule,
+            job.nextRun?.let { stringResource(R.string.menu_cron_next_run, shortTime(it)) }.takeUnless { job.paused },
+            job.lastRun?.let { stringResource(R.string.menu_cron_last_run, shortTime(it)) },
+            job.lastStatus?.let { stringResource(R.string.menu_cron_last_status, it) },
+            stringResource(R.string.menu_cron_paused).takeIf { job.paused },
+        )
         if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = RoseType.Label)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillButton("지금 실행", filled = true) { actions.onCronRun(job) }
-            PillButton(if (job.paused) "다시 켜기" else "멈추기", filled = false) { actions.onCronPaused(job, !job.paused) }
+            PillButton(stringResource(R.string.menu_cron_run_now), filled = false) { actions.onCronRun(job) }
+            PillButton(stringResource(if (job.paused) R.string.menu_cron_resume else R.string.menu_cron_pause), filled = false) { actions.onCronPaused(job, !job.paused) }
+            PillButton(stringResource(R.string.menu_cron_history), filled = false, onClick = onHistory)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillButton(stringResource(R.string.menu_cron_edit_schedule), filled = false, onClick = onEditSchedule)
+            PillButton(stringResource(R.string.menu_cron_delete), filled = false, onClick = onDelete)
         }
     }
 }
 
+internal fun cronRunStatusRes(run: CronRun): Int {
+    if (run.active) return R.string.menu_cron_run_status_running
+    val upper = run.title?.trim()?.uppercase().orEmpty()
+    return when {
+        upper.startsWith("FAILED") -> R.string.menu_cron_run_status_failed
+        upper.startsWith("CANCELLED") -> R.string.menu_cron_run_status_cancelled
+        upper.startsWith("MISSED") -> R.string.menu_cron_run_status_missed
+        else -> R.string.menu_cron_run_status_completed
+    }
+}
+
+internal fun formatEpochRunTime(epochSeconds: Double?): String? {
+    if (epochSeconds == null || epochSeconds <= 0.0) return null
+    val millis = (epochSeconds * 1000.0).toLong()
+    return java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(millis))
+}
+
+@Composable
+private fun CronRunsDialog(
+    job: CronJob,
+    runs: Listing<CronRun>,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(Rose.Panel)
+                .border(1.dp, Rose.Border, RoundedCornerShape(26.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    stringResource(R.string.menu_cron_history_title, job.name),
+                    style = RoseType.Body.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd), onClick = onRefresh)
+            }
+            when {
+                runs.loading && runs.rows.isEmpty() -> {
+                    Text(stringResource(R.string.menu_loading), style = RoseType.Label)
+                }
+                runs.failed && runs.rows.isEmpty() -> {
+                    Text(stringResource(R.string.menu_cron_history_load_failed), style = RoseType.Label)
+                }
+                runs.rows.isEmpty() -> {
+                    Text(stringResource(R.string.menu_cron_history_empty), style = RoseType.Label)
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(runs.rows, key = { it.id }) { run ->
+                            val statusText = stringResource(cronRunStatusRes(run))
+                            val timeText = formatEpochRunTime(run.startedAt)
+                            val summary = run.preview ?: run.title
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Rose.Field)
+                                    .border(1.dp, Rose.Border, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    listOfNotNull(statusText, timeText).joinToString(" · "),
+                                    style = RoseType.Label.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                summary?.let {
+                                    Text(
+                                        it,
+                                        style = RoseType.Meta,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            PillButton(
+                stringResource(R.string.menu_cron_history_close),
+                filled = false,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CronScheduleDialog(
+    job: CronJob,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var value by remember(job.id) { mutableStateOf(job.scheduleExpr ?: job.schedule.orEmpty()) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(26.dp))
+                .background(Rose.Panel)
+                .border(1.dp, Rose.Border, RoundedCornerShape(26.dp))
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.menu_cron_edit_schedule_title), style = RoseType.Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
+            Text(job.name, style = RoseType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Rose.Field)
+                    .border(1.dp, Rose.Border, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                if (value.isEmpty()) {
+                    Text(stringResource(R.string.menu_cron_edit_schedule_hint), style = RoseType.Label)
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    singleLine = true,
+                    textStyle = RoseType.Body.copy(fontSize = 15.sp),
+                    cursorBrush = SolidColor(Rose.Deep),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(stringResource(R.string.chat_action_cancel), filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
+                PillButton(stringResource(R.string.menu_cron_edit_schedule_save), filled = true, modifier = Modifier.weight(1f)) {
+                    val trimmed = value.trim()
+                    if (trimmed.isNotEmpty()) onSave(trimmed)
+                }
+            }
+        }
+    }
+}
+
+private val SHORT_TIME_REGEX = Regex("^\\d{4}-(\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})")
+
 /** `2026-11-16T09:00:00+09:00` as `11-16 09:00`. */
 internal fun shortTime(iso: String): String =
-    Regex("^\\d{4}-(\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})").find(iso)?.let { "${it.groupValues[1]} ${it.groupValues[2]}" } ?: iso.take(16)
+    SHORT_TIME_REGEX.find(iso)?.let { "${it.groupValues[1]} ${it.groupValues[2]}" } ?: iso.take(16)
 
 @Composable
 private fun FontRow(font: FontChoice?, selected: Boolean, onClick: () -> Unit) {
@@ -349,19 +626,19 @@ private fun FontRow(font: FontChoice?, selected: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(font?.label ?: "휴대폰 기본 글꼴", fontFamily = if (font == null) FontFamily.Default else family, fontSize = 17.sp, color = Rose.Text, maxLines = 1,
+            Text(font?.label ?: stringResource(R.string.menu_font_default), fontFamily = if (font == null) FontFamily.Default else family, fontSize = 17.sp, color = Rose.Text, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
-            Text(if (font == null) "휴대폰 설정의 글꼴을 따라요" else "가나다라 마바사 Hermes 123", fontFamily = if (font == null) FontFamily.Default else family,
+            Text(stringResource(if (font == null) R.string.menu_font_default_preview else R.string.menu_font_sample_preview), fontFamily = if (font == null) FontFamily.Default else family,
                 fontSize = 13.sp, color = Rose.Muted, maxLines = 1)
         }
-        if (selected) Icon(Icons.Rounded.Check, "선택됨", tint = Rose.Deep, modifier = Modifier.size(20.dp))
+        if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.chat_selected), tint = Rose.Deep, modifier = Modifier.size(20.dp))
     }
 }
 
 @Composable
 internal fun PaneHeader(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "뒤로", onClick = onBack)
+        RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.menu_back_cd), onClick = onBack)
         Text(title, style = RoseType.Body.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1, modifier = Modifier.padding(start = 4.dp).weight(1f))
         trailing()
     }
@@ -390,8 +667,8 @@ private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title
 @Composable
 internal fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(23.dp))
-            .background(Rose.Field).border(1.dp, Rose.Border, RoundedCornerShape(23.dp)).padding(start = 14.dp, end = 4.dp),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+            .background(Rose.Field).border(1.dp, Rose.Border, RoundedCornerShape(24.dp)).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Search, null, tint = Rose.Muted, modifier = Modifier.size(18.dp))
@@ -401,9 +678,9 @@ internal fun SearchField(query: String, onQuery: (String) -> Unit, hint: String,
                 cursorBrush = SolidColor(Rose.Deep), modifier = Modifier.fillMaxWidth())
         }
         if (query.isNotEmpty()) Box(
-            Modifier.size(38.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onQuery("") },
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onQuery("") },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Close, "지우기", tint = Rose.Muted, modifier = Modifier.size(16.dp)) }
+        ) { Icon(Icons.Rounded.Close, stringResource(R.string.menu_search_clear_cd), tint = Rose.Muted, modifier = Modifier.size(16.dp)) }
     }
 }
 
@@ -416,12 +693,53 @@ internal fun SectionTitle(title: String, count: String?, modifier: Modifier = Mo
     }
 }
 
-/** An empty list: the flower and one line. */
+/** Inline status shown above a non-empty list while refreshing or when a refresh failed (F4). */
 @Composable
-internal fun EmptyState(text: String) {
-    Column(Modifier.fillMaxSize().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun RefreshStatusBanner(loading: Boolean, failed: Boolean, failureText: String) {
+    when {
+        loading -> Text(
+            stringResource(R.string.menu_refreshing),
+            style = RoseType.Label,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+        failed -> Text(
+            failureText,
+            style = RoseType.Label.copy(color = Rose.ChipText),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/** An empty list: the flower, title, optional one-line description, and optional primary action. */
+@Composable
+internal fun EmptyState(
+    text: String,
+    description: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(
+        Modifier.fillMaxSize().padding(top = 56.dp, start = 28.dp, end = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         PixelFlower(28.dp)
-        Text(text, style = RoseType.Label.copy(fontSize = 14.sp), modifier = Modifier.padding(top = 14.dp))
+        Text(
+            text,
+            style = if (description != null) RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold) else RoseType.Label.copy(fontSize = 14.sp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(top = 14.dp),
+        )
+        if (!description.isNullOrBlank()) {
+            Text(
+                description,
+                style = RoseType.Label,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            PillButton(actionLabel, filled = true, modifier = Modifier.padding(top = 16.dp), onClick = onAction)
+        }
     }
 }
 

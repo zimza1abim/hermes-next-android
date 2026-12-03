@@ -57,6 +57,8 @@ class LiveController private constructor(
     private var ticker: Runnable? = null
     private var drainer: Runnable? = null
     private var reconnect: Runnable? = null
+    private val ownerId = java.util.UUID.randomUUID().toString()
+    private var callGeneration = 0L
     private var cleanedUp = false
     private var firstAudioMarked = false
     private var callStartedAt = 0L
@@ -102,8 +104,17 @@ class LiveController private constructor(
             cleanup(VoiceEndReason.KEY_MISSING)
             return
         }
+        if (assistant.state.value.profile != bot && !assistant.selectProfile(bot)) {
+            _state.value = VoiceState()
+            cleanedUp = false
+            dispatch(VoiceInput.Fatal(VoiceEndReason.ERROR, "진행 중 질문을 마친 뒤 이 봇에게 전화해 주세요."))
+            return
+        }
+        callGeneration++
         botName = bot
         cleanedUp = false
+        clearActive?.let(handler::removeCallbacks)
+        clearActive = null
         callStartedAt = now()
         firstAudioMarked = false
         echoed = 0
@@ -133,9 +144,15 @@ class LiveController private constructor(
         if (_state.value.phase is VoicePhase.Ended) {
             // The call is over, its audio and socket are gone; the button starts a fresh call. Without
             // this reset the ended state's guard would ignore every input and the button did nothing.
+            callGeneration++
             cleanedUp = false
+            clearActive?.let(handler::removeCallbacks)
+            clearActive = null
             callStartedAt = now()
             firstAudioMarked = false
+            echoed = 0
+            greeted = false
+            captions.endTurn()
             VoiceTrace.reset()
         }
         dispatch(VoiceInput.Retry)
@@ -150,9 +167,7 @@ class LiveController private constructor(
     }
 
     fun audioFocusRegained() {
-        if (_state.value.phase is VoicePhase.Listening || _state.value.phase is VoicePhase.ModelSpeaking) {
-            audio.startMicrophone(::onMicChunk)
-        }
+        if (!_state.value.muted) apply(listOf(VoiceEffect.StartMicrophone), null)
     }
 
     fun approvalShown(approval: VoiceApproval) = dispatch(VoiceInput.ApprovalRequested(approval))
@@ -174,6 +189,7 @@ class LiveController private constructor(
     // ---- inputs ---------------------------------------------------------
 
     private fun dispatch(input: VoiceInput) {
+        check(Looper.myLooper() == handler.looper) { "Voice events must run on main" }
         val transition = LiveMachine.reduce(_state.value, input, now())
         _state.value = transition.state
         echoVoiceLines(transition.state)
@@ -205,12 +221,16 @@ class LiveController private constructor(
                     socket = null
                 }
                 VoiceEffect.StartMicrophone -> {
+                    val current = _state.value
+                    if (current.muted || (current.phase !is VoicePhase.Listening &&
+                        current.phase !is VoicePhase.ModelSpeaking &&
+                        current.phase !is VoicePhase.Delegating)) return@forEach
                     when {
                         !audio.hasMicrophonePermission() ->
                             dispatch(VoiceInput.Fatal(VoiceEndReason.ERROR, "마이크 권한이 없어서 통화를 할 수 없어요."))
                         // The device can refuse the recorder (busy, no microphone). Saying nothing leaves a
                         // call that looks connected and never hears anything.
-                        !audio.startMicrophone(::onMicChunk) ->
+                        !startMicrophone() ->
                             dispatch(VoiceInput.Fatal(VoiceEndReason.ERROR, "마이크를 열지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요."))
                     }
                 }
@@ -246,6 +266,7 @@ class LiveController private constructor(
     }
 
     private fun openSocket(handle: String?, role: String?) {
+        if (cleanedUp || _state.value.cleanedUp) return
         val settings = _state.value.settings
         val config = LiveSetup(
             model = settings.model,
@@ -265,9 +286,17 @@ class LiveController private constructor(
             dispatch(VoiceInput.Fatal(VoiceEndReason.KEY_MISSING, "Gemini 키가 없어요."))
             return
         }
-        socket = LiveSocket(
-            onOpened = { socket?.send(LiveProtocol.setup(config)) },
+        socket?.close()
+        socket = null
+        val generation = callGeneration
+        var created: LiveSocket? = null
+        created = LiveSocket(
+            onOpened = {
+                if (!isCurrentSocket(cleanedUp, generation, callGeneration, socket, created)) return@LiveSocket
+                created?.send(LiveProtocol.setup(config))
+            },
             onText = { text ->
+                if (!isCurrentSocket(cleanedUp, generation, callGeneration, socket, created)) return@LiveSocket
                 LiveProtocol.parse(text).forEach { event ->
                     when (event) {
                         is LiveEvent.VoiceActivity -> VoiceTrace.mark(
@@ -281,7 +310,7 @@ class LiveController private constructor(
                             )
                             captions.endTurn()
                         }
-                        is LiveEvent.ToolCall -> VoiceTrace.mark(TOOL_CALL, event.calls.firstOrNull()?.request.orEmpty().take(60))
+                        is LiveEvent.ToolCall -> VoiceTrace.mark(TOOL_CALL)
                         is LiveEvent.Audio -> {
                             if (!firstAudioMarked) {
                                 firstAudioMarked = true
@@ -296,7 +325,7 @@ class LiveController private constructor(
                             // 첫 마디를 여기서 정해 준다: 놔두면 매 통화 같은 인사로 시작한다.
                             if (!greeted) {
                                 greeted = true
-                                socket?.send(
+                                created?.send(
                                     LiveProtocol.textTurn(
                                         LiveMachine.greeting(
                                             hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
@@ -312,8 +341,14 @@ class LiveController private constructor(
                     dispatch(VoiceInput.Server(event))
                 }
             },
-            onClosed = { reason -> onSocketClosed(reason) },
-        ).also { it.connect(GeminiKey.endpoint(apiKey)) }
+            onClosed = { reason ->
+                if (!isCurrentSocket(cleanedUp, generation, callGeneration, socket, created)) return@LiveSocket
+                onSocketClosed(reason)
+            },
+        ).also {
+            socket = it
+            it.connect(GeminiKey.endpoint(apiKey))
+        }
         onService(true)
         audio.setSpeed(settings.speed)
         audio.route(_state.value.speakerOn)
@@ -346,19 +381,29 @@ class LiveController private constructor(
         }
     }
 
-    private fun onMicChunk(pcm: ByteArray) {
-        if (_state.value.muted) return
-        val phase = _state.value.phase
-        val sending = phase is VoicePhase.Listening || phase is VoicePhase.ModelSpeaking || phase is VoicePhase.Delegating
-        if (!sending) return
-        socket?.send(LiveProtocol.audioChunk(pcm))
+    private fun startMicrophone(): Boolean {
+        val generation = callGeneration
+        return audio.startMicrophone { pcm -> onMicChunk(pcm, generation) }
+    }
+
+    private fun onMicChunk(pcm: ByteArray, generation: Long) {
+        // AudioRecord owns its worker; only main touches the active socket and call state.
+        handler.post {
+            val current = _state.value
+            if (cleanedUp || generation != callGeneration || current.muted || current.cleanedUp) return@post
+            val phase = current.phase
+            if (phase is VoicePhase.Listening || phase is VoicePhase.ModelSpeaking ||
+                phase is VoicePhase.Delegating) socket?.send(LiveProtocol.audioChunk(pcm))
+        }
     }
 
     private fun askHermes(effect: VoiceEffect.AskHermes) {
-        VoiceTrace.mark(HERMES_ASK, effect.request.take(60))
-        assistant.askVoice(question = effect.request, submissionId = effect.submissionId) { turn ->
-            VoiceTrace.mark(HERMES_ANSWER, (turn.text ?: turn.error).orEmpty().take(60))
+        VoiceTrace.mark(HERMES_ASK)
+        val generation = callGeneration
+        assistant.askVoice(question = effect.request, submissionId = "$ownerId-$generation-${effect.submissionId}") { turn ->
+            VoiceTrace.mark(HERMES_ANSWER)
             handler.post {
+                if (cleanedUp || generation != callGeneration) return@post
                 val failure = if (turn.text == null) HandOffFailure.Error(turn.error) else null
                 if (failure != null) dispatch(VoiceInput.HermesFailed(effect.callId, failure))
                 else dispatch(VoiceInput.HermesDone(effect.callId, HermesHandOff.polish(turn.text)))
@@ -406,6 +451,8 @@ class LiveController private constructor(
     private fun cleanup(reason: VoiceEndReason) {
         if (cleanedUp) return
         cleanedUp = true
+        callGeneration++
+        assistant.cancelVoiceWaiters()
         VoiceTrace.mark(CLEANED_UP, reason.name)
         leaveCallRecord()
         ticker?.let(handler::removeCallbacks)
@@ -418,7 +465,17 @@ class LiveController private constructor(
         socket?.close()
         socket = null
         onService(false)
+        // Release CallBarHost's subscription after its 1.4s exit animation finishes.
+        clearActive?.let(handler::removeCallbacks)
+        val generation = callGeneration
+        clearActive = Runnable {
+            if (cleanedUp && callGeneration == generation && active.value === this) {
+                active.value = null
+            }
+        }.also { handler.postDelayed(it, 1_600L) }
     }
+
+    private var clearActive: Runnable? = null
 
     /**
      * The call's own transcript, left in the conversation.
@@ -474,6 +531,14 @@ class LiveController private constructor(
 
         /** The call, when one is actually in progress. */
         fun running(): LiveController? = shared?.takeIf { it.state.value.phase !is VoicePhase.Ended && it.state.value.phase !is VoicePhase.Idle }
+
+        internal fun isCurrentSocket(
+            cleanedUp: Boolean,
+            callbackGen: Long,
+            currentGen: Long,
+            currentSocket: Any?,
+            callbackSocket: Any?,
+        ): Boolean = !cleanedUp && callbackGen == currentGen && callbackSocket != null && currentSocket === callbackSocket
 
         const val VOICE_START = "vad_start"
         const val VOICE_END = "speech_end"

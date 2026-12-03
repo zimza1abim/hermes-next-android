@@ -37,6 +37,7 @@ data class VoiceState(
     val botName: String? = null,
     /** The last resumable handle the server issued. */
     val handle: String? = null,
+    val setupDeadlineAt: Long? = null,
     val muted: Boolean = false,
     val speakerOn: Boolean = true,
     val subtitlesOn: Boolean = true,
@@ -179,6 +180,7 @@ object LiveMachine {
             if (state.phase !is VoicePhase.Ended) return Transition(state, emptyList())
             val next = VoiceState(
                 phase = VoicePhase.Connecting,
+                setupDeadlineAt = now + 30_000L,
                 settings = state.settings,
                 botName = state.botName,
                 handle = null,
@@ -196,13 +198,14 @@ object LiveMachine {
             is VoiceInput.Connect -> {
                 val next = VoiceState(
                     phase = VoicePhase.Connecting,
+                    setupDeadlineAt = now + 30_000L,
                     settings = input.settings,
                     botName = input.botName,
-                    handle = state.handle,
+                    handle = null,
                     subtitlesOn = input.settings.subtitles,
                     speakerOn = input.settings.speakerOn,
                 )
-                Transition(next, listOf(VoiceEffect.OpenSocket(state.handle)))
+                Transition(next, listOf(VoiceEffect.OpenSocket(null)))
             }
 
             VoiceInput.SocketOpened -> Transition(state, emptyList())
@@ -222,7 +225,8 @@ object LiveMachine {
             VoiceInput.ToggleMute -> {
                 val muted = !state.muted
                 val effects = when {
-                    state.phase !is VoicePhase.Listening && state.phase !is VoicePhase.ModelSpeaking -> emptyList()
+                    state.phase !is VoicePhase.Listening && state.phase !is VoicePhase.ModelSpeaking &&
+                        state.phase !is VoicePhase.Delegating -> emptyList()
                     muted -> listOf(VoiceEffect.StopMicrophone)
                     else -> listOf(VoiceEffect.StartMicrophone)
                 }
@@ -261,15 +265,15 @@ object LiveMachine {
 
             VoiceInput.ReconnectNow -> {
                 if (state.phase !is VoicePhase.Reconnecting) return Transition(state, emptyList())
-                Transition(state.copy(phase = VoicePhase.Connecting), listOf(VoiceEffect.OpenSocket(state.handle)))
+                Transition(state.copy(phase = VoicePhase.Connecting, setupDeadlineAt = now + 30_000L), listOf(VoiceEffect.OpenSocket(state.handle)))
             }
         }
     }
 
     private fun server(state: VoiceState, event: LiveEvent, now: Long): Transition = when (event) {
         LiveEvent.SetupComplete -> Transition(
-            state.copy(phase = VoicePhase.Listening, reconnectAttempts = 0),
-            listOf(VoiceEffect.StartMicrophone),
+            state.copy(phase = VoicePhase.Listening, reconnectAttempts = 0, setupDeadlineAt = null),
+            if (state.muted) emptyList() else listOf(VoiceEffect.StartMicrophone),
         )
 
         is LiveEvent.Audio -> {
@@ -289,7 +293,11 @@ object LiveMachine {
 
         LiveEvent.TurnComplete -> {
             // A turn ending while Hermes still works keeps Delegating: the caller is told "확인 중".
-            val phase = if (state.pendingCall != null) state.phase else VoicePhase.Listening
+            val phase = when {
+                state.pendingCall != null -> state.phase
+                state.queuedChunks > 0 -> VoicePhase.ModelSpeaking
+                else -> VoicePhase.Listening
+            }
             Transition(commit(state).copy(phase = phase, awaitingReply = false), emptyList())
         }
 
@@ -333,34 +341,29 @@ object LiveMachine {
     }
 
     private fun onToolCall(state: VoiceState, calls: List<ToolInvocation>, now: Long): Transition {
-        if (!state.settings.handOff) {
-            val refusals = calls.map { call ->
-                VoiceEffect.AnswerModel(
-                    call.id,
-                    LiveProtocol.toolResult(call.id, "지금은 Hermes 연결이 꺼져 있어서 확인할 수 없어요.", isError = true),
-                    true,
-                )
+        var next = state
+        val effects = mutableListOf<VoiceEffect>()
+        calls.forEach { call ->
+            // A repeated in-flight id is not a second job or a premature response.
+            if (next.pendingCall?.id == call.id) return@forEach
+            val error = when {
+                call.name != LiveProtocol.ASK_HERMES -> "지원하지 않는 도구예요."
+                !state.settings.handOff -> "지금은 Hermes 연결이 꺼져 있어요."
+                call.request.isBlank() -> "확인할 질문이 비어 있어요."
+                next.pendingCall != null -> "이미 다른 확인을 하고 있어요."
+                else -> null
             }
-            return Transition(state, refusals)
+            if (error != null) {
+                effects += VoiceEffect.AnswerModel(call.id,
+                    LiveProtocol.toolResult(call.id, error, isError = true, name = call.name), true)
+            } else {
+                val pending = PendingCall(call.id, call.request, "voice-${call.id}", now)
+                next = next.copy(phase = VoicePhase.Delegating(call.id, call.request, now),
+                    pendingCall = pending, awaitingReply = false)
+                effects += VoiceEffect.AskHermes(pending.id, pending.request, pending.submissionId)
+            }
         }
-        val first = calls.firstOrNull() ?: return Transition(state, emptyList())
-        val request = first.request.ifBlank { state.botPartial.trim() }
-        val pending = PendingCall(
-            id = first.id,
-            request = request,
-            submissionId = "voice-${first.id}",
-            startedAt = now,
-        )
-        val handOff = HandOff(callId = pending.id, request = pending.request, submissionId = pending.submissionId)
-        val effects = mutableListOf<VoiceEffect>(VoiceEffect.AskHermes(pending.id, handOff.request, handOff.submissionId))
-        // Any further call in the same frame is answered immediately: one question at a time.
-        calls.drop(1).forEach {
-            effects += VoiceEffect.AnswerModel(it.id, LiveProtocol.toolResult(it.id, "이미 다른 확인을 하고 있어요.", isError = true), true)
-        }
-        return Transition(
-            state.copy(phase = VoicePhase.Delegating(pending.id, pending.request, now), pendingCall = pending, awaitingReply = false),
-            effects,
-        )
+        return Transition(next, effects)
     }
 
     private fun answer(state: VoiceState, callId: String, speech: String, isError: Boolean): Transition {
@@ -378,6 +381,10 @@ object LiveMachine {
     }
 
     private fun tick(state: VoiceState, now: Long): Transition {
+        if (state.phase is VoicePhase.Connecting &&
+            state.setupDeadlineAt?.let { now >= it } == true) {
+            return end(state, VoiceEndReason.NETWORK, "연결 응답이 없어요. 다시 시도해 주세요.")
+        }
         val pending = state.pendingCall ?: return Transition(state, emptyList())
         if (now - pending.startedAt < HermesHandOff.TIMEOUT_MS) return Transition(state, emptyList())
         // 90 seconds is a fact about the answer, not a licence to invent one.
@@ -408,6 +415,7 @@ object LiveMachine {
             phase = VoicePhase.Ended(reason),
             endReason = reason,
             notice = notice,
+            handle = null,
             queuedChunks = 0,
             pendingCall = null,
             cleanedUp = true,

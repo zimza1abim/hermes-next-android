@@ -2,8 +2,6 @@ package com.hermeswebui.android.data
 
 import android.content.Context
 import androidx.core.content.edit
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import com.hermeswebui.android.core.security.UrlOrigins
 import com.hermeswebui.android.server.SelectedServerNavigation
 import com.hermeswebui.android.server.ServerProfileRules
@@ -12,17 +10,8 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-@Suppress("DEPRECATION")
 class SettingsRepository(context: Context) : SettingsStore {
-    private val sharedPreferences = EncryptedSharedPreferences.create(
-        context,
-        FILE_NAME,
-        MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+    private val sharedPreferences = sharedPrefs(context)
 
     fun getClientCertificateConfig(): ClientCertificateConfig {
         val uri = sharedPreferences.getString(KEY_CLIENT_CERT_URI, null)?.trim()
@@ -57,7 +46,9 @@ class SettingsRepository(context: Context) : SettingsStore {
         // Versions before 0.1.5 stored a dashboard URL in SharedPreferences and injected it
         // into WebUI via /api/dashboard/config. Now WebUI owns dashboard config completely.
         // Clear any stored dashboard URLs to prevent old behavior on app upgrade.
-        runMigration()
+        if (migrated.compareAndSet(false, true)) {
+            runMigration()
+        }
     }
 
     private fun runMigration() {
@@ -628,6 +619,24 @@ class SettingsRepository(context: Context) : SettingsStore {
         // Profile-related keys
         private const val KEY_SERVER_PROFILES = "server_profiles"
         private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
+
+        @Volatile
+        private var cachedPrefs: android.content.SharedPreferences? = null
+        private val migrated = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        internal fun sharedPrefs(
+            context: Context,
+            factory: (Context, String) -> android.content.SharedPreferences = EncryptedPrefsFactory::create,
+        ): android.content.SharedPreferences = cachedPrefs ?: synchronized(this) {
+            cachedPrefs ?: factory(context.applicationContext ?: context, FILE_NAME).also { cachedPrefs = it }
+        }
+
+        internal fun resetCacheForTest() {
+            synchronized(this) {
+                cachedPrefs = null
+                migrated.set(false)
+            }
+        }
 
         /**
          * Parse the persisted profiles JSON, deriving `isActive` from the active-profile id (the

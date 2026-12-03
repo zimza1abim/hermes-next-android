@@ -69,10 +69,12 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +93,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
@@ -135,6 +138,7 @@ import com.hermeswebui.android.webapp.GatewayEvent
 import com.hermeswebui.android.webapp.RpcId
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import com.hermeswebui.android.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -162,6 +166,7 @@ internal class AssistantActions(
     val onNewChat: () -> Unit,
     val onRetry: () -> Unit,
     val onApprove: (RpcId, Boolean) -> Unit,
+    val onAnswerClarify: (RpcId, Map<String, String>) -> Unit = { _, _ -> },
     val onOpenApp: () -> Unit,
     val onReplace: (String) -> Unit,
     val onPickPhotos: () -> Unit,
@@ -189,10 +194,8 @@ internal fun AssistantScreen(
     models: ModelChoice,
     actions: AssistantActions,
 ) {
-    val context = LocalContext.current
-    val calm = remember {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
+    SyncRoseTheme()
+    val calm = rememberCalmMotion()
     // Text drawn without a style of its own (buttons, chips) follows the picked font too.
     CompositionLocalProvider(LocalCalmMotion provides calm, LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = HermesFonts.family),
         LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage) {
@@ -287,17 +290,23 @@ private fun Header(state: AssistantState, expanded: Boolean, onExpand: () -> Uni
                 if (turn != null) Elapsed(turn.id)
             }
         }
-        if (state.turns.isNotEmpty() && !state.busy) RoundIcon(Icons.Rounded.EditNote, "새 대화", onClick = actions.onNewChat)
-        if (state.storedId != null) RoundIcon(Icons.AutoMirrored.Rounded.OpenInNew, "Hermes 앱에서 이 대화 열기", onClick = actions.onOpenApp)
+        if (state.turns.isNotEmpty() && !state.busy) RoundIcon(Icons.Rounded.EditNote, stringResource(R.string.chat_action_new), onClick = actions.onNewChat)
+        if (state.storedId != null) RoundIcon(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.assistant_open_in_app_cd), onClick = actions.onOpenApp)
         RoundIcon(
             if (expanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
-            if (expanded) "작게 보기" else "크게 보기",
+            stringResource(if (expanded) R.string.assistant_collapse_cd else R.string.assistant_expand_cd),
             onClick = onExpand,
         )
-        RoundIcon(Icons.Rounded.Close, "닫기", filled = true, onClick = actions.onClose)
+        RoundIcon(Icons.Rounded.Close, stringResource(R.string.media_close_cd), filled = true, onClick = actions.onClose)
     }
 }
 
+/**
+ * Design rule (`design.md` §5, A8): visible status labels (`ONLINE`, `CONNECTING`, `OFFLINE`,
+ * `WRITING`, `READING`, `THINKING`) intentionally stay uppercase English because [RoseType.Meta]
+ * uses monospace typography whose metrics/tracking break when falling back to Korean glyphs.
+ * Screen-reader descriptions remain Korean.
+ */
 internal fun linkLabel(link: AssistantLink) = when (link) {
     AssistantLink.Ready -> "ONLINE" to Rose.Online
     is AssistantLink.Minting, is AssistantLink.Connecting, is AssistantLink.Attaching -> "CONNECTING" to Rose.Rose
@@ -329,12 +338,12 @@ internal data class ModelChoice(val favourites: List<AssistantModel>, val setup:
 private fun Greeting(models: ModelChoice, actions: AssistantActions) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("반가워요", style = RoseType.Label)
+            Text(stringResource(R.string.chat_greeting_eyebrow), style = RoseType.Label)
             BeatingHeart(Modifier.padding(start = 6.dp))
             Spacer(Modifier.weight(1f))
             ModelChip(models, actions)
         }
-        Text("무엇을 도와드릴까요?", style = RoseType.Greeting, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+        Text(stringResource(R.string.chat_greeting_prompt), style = RoseType.Greeting, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -372,11 +381,11 @@ internal fun Conversation(state: AssistantState, replaceable: Boolean, actions: 
             verticalArrangement = Arrangement.spacedBy(22.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            itemsIndexed(state.history, key = { index, _ -> "history-$index" }) { index, row ->
+            itemsIndexed(state.history, key = { index, _ -> "history-$index" }, contentType = { _, _ -> "history" }) { index, row ->
                 // The bot is named once per answer, not on each part a tool call split it into.
                 HistoryItem(row, named = index == 0 || state.history[index - 1].role == HistoryRole.USER)
             }
-            items(state.turns, key = { it.id }) { turn ->
+            items(state.turns, key = { it.id }, contentType = { "turn" }) { turn ->
                 // Fades in; no placement animation, which made the growing answer stutter.
                 Box(Modifier.animateItem(placementSpec = null)) {
                     TurnItem(
@@ -387,7 +396,7 @@ internal fun Conversation(state: AssistantState, replaceable: Boolean, actions: 
                     )
                 }
             }
-            items(state.requests, key = { it.rpcId.json }) { request ->
+            items(state.requests, key = { it.rpcId.json }, contentType = { "request" }) { request ->
                 Box(Modifier.animateItem(placementSpec = null)) { RequestCard(request, actions) }
             }
         }
@@ -402,7 +411,7 @@ internal fun Conversation(state: AssistantState, replaceable: Boolean, actions: 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Rose.ChipText, modifier = Modifier.size(16.dp))
-                Text("최신 답변", fontSize = 12.sp, color = Rose.ChipText)
+                Text(stringResource(R.string.assistant_jump_latest), fontSize = 12.sp, color = Rose.ChipText)
             }
         }
     }
@@ -427,17 +436,18 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
                 shown.isNotEmpty() -> Answer(shown, writing)
                 // Waiting for the socket or the chat looks the same as waiting for the answer: one calm indicator.
                 turn.status.active || (turn.status == TurnStatus.QUEUED && !behindAnother) -> ThinkingIndicator()
-                turn.status == TurnStatus.DONE -> Text("답변이 비어 있어요", style = RoseType.Label)
+                turn.status == TurnStatus.DONE -> Text(stringResource(R.string.assistant_empty_answer), style = RoseType.Label)
             }
-            statusNote(turn, behindAnother)?.let {
-                Text(it, style = RoseType.Label, color = if (turn.status == TurnStatus.FAILED) Rose.Deep else Rose.Muted, modifier = Modifier.padding(top = 8.dp))
+            val strings = rememberStringResolver()
+            statusNote(turn, behindAnother, strings)?.let {
+                Text(it, style = RoseType.Label, color = if (turn.status == TurnStatus.FAILED) Rose.ChipText else Rose.Muted, modifier = Modifier.padding(top = 8.dp))
             }
             when {
                 turn.status == TurnStatus.FAILED || turn.status == TurnStatus.STOPPED -> Row(
                     Modifier.padding(top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PillButton("다시 보내기", filled = false, icon = Icons.Rounded.Refresh) { actions.onAgain(turn.id) }
+                    PillButton(stringResource(R.string.room_outgoing_resend), filled = false, icon = Icons.Rounded.Refresh) { actions.onAgain(turn.id) }
                     // What arrived before a stop is still worth keeping.
                     if (answer.isNotEmpty() && !writing) CopyButton(answer)
                 }
@@ -448,7 +458,7 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
 }
 
 /** Who answers in this conversation; null in the quick panel, which names nobody. */
-internal class Bot(val name: String, val image: ImageBitmap?)
+internal data class Bot(val name: String, val image: ImageBitmap?)
 
 internal val LocalBot = compositionLocalOf<Bot?> { null }
 
@@ -466,7 +476,7 @@ private fun BotName() {
     val bot = LocalBot.current ?: return
     Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BotAvatar(bot.image, 42.dp)
-        Text("@${bot.name}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Rose.Deep, maxLines = 1,
+        Text("@${bot.name}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Rose.ChipText, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
     }
 }
@@ -505,18 +515,18 @@ internal fun QuestionBubble(text: String, maxLines: Int) {
                 border = BorderStroke(1.dp, Rose.Border),
                 shadowElevation = 6.dp,
             ) {
-                BubbleMenuRow(Icons.Rounded.ContentCopy, "메시지 복사") {
+                BubbleMenuRow(Icons.Rounded.ContentCopy, stringResource(R.string.assistant_menu_copy_message)) {
                     menu = false
                     clipboard.setText(AnnotatedString(text))
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
                 }
-                BubbleMenuRow(Icons.Rounded.TextFields, "텍스트 선택") {
+                BubbleMenuRow(Icons.Rounded.TextFields, stringResource(R.string.assistant_menu_select_text)) {
                     menu = false
                     selecting = true
                 }
             }
         }
-        if (cut || open) Text(if (open) "접기" else "전체 보기", style = RoseType.Meta.copy(color = Rose.ChipText, fontSize = 11.5.sp),
+        if (cut || open) Text(stringResource(if (open) R.string.assistant_collapse_bubble else R.string.assistant_expand_bubble), style = RoseType.Meta.copy(color = Rose.ChipText, fontSize = 12.sp),
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { open = !open }
                 .heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 8.dp))
     }
@@ -538,16 +548,22 @@ private fun BubbleMenuRow(icon: ImageVector, label: String, onClick: () -> Unit)
  * The whole message, already selected, so its handles can be dragged to any part of it. Laid out like
  * the app's other dialogs; the text sits in the same bubble it came from.
  */
+internal fun safeSelectionText(text: String, selection: TextRange): String {
+    if (selection.collapsed || text.isEmpty()) return ""
+    val start = selection.min.coerceIn(0, text.length)
+    val end = selection.max.coerceIn(start, text.length)
+    return if (end <= start) "" else text.substring(start, end)
+}
+
 @Composable
 private fun SelectTextDialog(text: String, onDismiss: () -> Unit) {
-    var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(0, text.length))) }
+    var value by remember(text) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(0, text.length))) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val clipboard = LocalClipboardManager.current
     val view = LocalView.current
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    val selection = value.selection
-    val picked = if (selection.collapsed) "" else text.substring(selection.min, selection.max)
-    val whole = picked.isEmpty() || picked.length == text.length
+    val picked = safeSelectionText(value.text, value.selection)
+    val whole = picked.isEmpty() || picked.length == value.text.length
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Rose.Panel).border(1.dp, Rose.Border, RoundedCornerShape(26.dp))
@@ -559,8 +575,8 @@ private fun SelectTextDialog(text: String, onDismiss: () -> Unit) {
                     Icon(Icons.Rounded.TextFields, null, tint = Rose.Deep, modifier = Modifier.size(20.dp))
                 }
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text("텍스트 선택", style = RoseType.Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
-                    Text("손잡이를 끌어 원하는 부분만 골라요", style = RoseType.Label)
+                    Text(stringResource(R.string.assistant_menu_select_text), style = RoseType.Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
+                    Text(stringResource(R.string.assistant_select_text_hint), style = RoseType.Label)
                 }
             }
             BasicTextField(
@@ -576,15 +592,15 @@ private fun SelectTextDialog(text: String, onDismiss: () -> Unit) {
                     .padding(horizontal = 15.dp, vertical = 12.dp),
             )
             Text(
-                if (whole) "전체 ${text.length}자" else "${picked.length}자 선택됨",
+                if (whole) stringResource(R.string.assistant_select_all_count, text.length) else stringResource(R.string.assistant_select_partial_count, picked.length),
                 style = RoseType.Meta.copy(color = Rose.ChipText),
                 modifier = Modifier.align(Alignment.End),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("닫기", filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
-                PillButton(if (whole) "전체 복사" else "선택 복사", filled = true, icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) {
-                    clipboard.setText(AnnotatedString(picked.ifEmpty { text }))
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                PillButton(stringResource(R.string.media_close_cd), filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
+                PillButton(stringResource(if (whole) R.string.assistant_copy_all else R.string.assistant_copy_selected), filled = true, icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) {
+                    clipboard.setText(AnnotatedString(picked.ifEmpty { value.text }))
+                    view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS)
                     onDismiss()
                 }
             }
@@ -611,38 +627,92 @@ private fun HistoryItem(row: HistoryRow, named: Boolean) {
     }
 }
 
-/** The answer block by block: while it streams only the last block changes, so only it is laid out again. */
+/** The answer block by block: settled prefix chunks are cached for both media extraction and Markdown parsing. */
 @Composable
-internal fun Answer(shown: String, writing: Boolean) {
+internal fun Answer(shown: String, writing: Boolean, showMedia: Boolean = true) {
     // Images the answer names are drawn as pictures under its text, not as their Markdown or file path.
-    val media = remember(shown) { AssistantMedia.extract(shown) }
-    val blocks = remember(media.text) { AssistantMarkdown.parse(media.text) }
+    // Without [showMedia] (a group chat's text from another machine) nothing it names is fetched or drawn.
+    val mediaExtractor = remember { AssistantMedia.IncrementalExtractor() }
+    val media = remember(shown, showMedia) { if (showMedia) mediaExtractor.extract(shown) else AssistantMedia.Extraction(shown, emptyList()) }
+    val parser = remember { AssistantMarkdown.IncrementalParser() }
+    val blocks = remember(media.text) { parser.parse(media.text) }
+    val uriHandler = LocalUriHandler.current
+    var pendingLink by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var linkError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val openUrl: (String) -> Unit = remember(uriHandler, context) {
+        { url ->
+            if (!AssistantMarkdown.isSafeWebUrl(url)) {
+                linkError = context.getString(R.string.assistant_link_unopenable)
+            } else {
+                runCatching { uriHandler.openUri(url) }.onFailure {
+                    linkError = context.getString(R.string.assistant_link_no_app)
+                }
+            }
+        }
+    }
+    val onLinkClick: (String, String) -> Unit = remember(openUrl) {
+        { label, url ->
+            if (AssistantMarkdown.mismatchHost(label, url) != null) {
+                pendingLink = label to url
+            } else {
+                openUrl(url)
+            }
+        }
+    }
     SelectionContainer {
         Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
             blocks.forEachIndexed { index, block ->
                 val tail = writing && index == blocks.lastIndex
                 when (block) {
                     is AssistantMarkdown.Block.Paragraph -> {
-                        val styled = remember(block, tail) { AssistantMarkdown.inlineText(block.text, caret = tail).let { if (tail) shimmerTail(it) else it } }
+                        val styled = remember(block, tail, onLinkClick) { AssistantMarkdown.inlineText(block.text, caret = tail, onLinkClick = onLinkClick).let { if (tail) shimmerTail(it) else it } }
                         MarkdownText(styled, style = RoseType.Body)
                     }
-                    is AssistantMarkdown.Block.Heading -> HeadingBlock(block)
-                    is AssistantMarkdown.Block.Items -> ItemsBlock(block, tail)
-                    is AssistantMarkdown.Block.Quote -> QuoteBlock(block)
+                    is AssistantMarkdown.Block.Heading -> HeadingBlock(block, onLinkClick)
+                    is AssistantMarkdown.Block.Items -> ItemsBlock(block, tail, onLinkClick)
+                    is AssistantMarkdown.Block.Quote -> QuoteBlock(block, onLinkClick)
                     is AssistantMarkdown.Block.Fence -> CodeBlock(block.code)
-                    is AssistantMarkdown.Block.Table -> TableBlock(block)
+                    is AssistantMarkdown.Block.Table -> TableBlock(block, onLinkClick)
                     AssistantMarkdown.Block.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Rose.Border))
                 }
             }
         }
     }
     if (media.sources.isNotEmpty()) MediaStrip(media.sources, modifier = Modifier.padding(top = if (blocks.isEmpty()) 0.dp else 10.dp))
+    pendingLink?.let { (label, url) ->
+        val actualHost = AssistantMarkdown.linkHost(url) ?: url
+        AlertDialog(
+            onDismissRequest = { pendingLink = null },
+            title = { Text(stringResource(R.string.assistant_link_mismatch_title), style = RoseType.Body.copy(fontWeight = FontWeight.SemiBold, color = Rose.Strong)) },
+            text = { Text(stringResource(R.string.assistant_link_mismatch_body, label, actualHost), style = RoseType.Body) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingLink = null
+                    openUrl(url)
+                }) { Text(stringResource(R.string.assistant_action_open)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingLink = null }) { Text(stringResource(R.string.chat_action_cancel)) }
+            },
+        )
+    }
+    linkError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { linkError = null },
+            title = { Text(stringResource(R.string.assistant_link_error_title), style = RoseType.Body.copy(fontWeight = FontWeight.SemiBold, color = Rose.Strong)) },
+            text = { Text(message, style = RoseType.Body) },
+            confirmButton = {
+                TextButton(onClick = { linkError = null }) { Text(stringResource(R.string.assistant_action_confirm)) }
+            },
+        )
+    }
 }
 
 @Composable
-private fun HeadingBlock(block: AssistantMarkdown.Block.Heading) {
+private fun HeadingBlock(block: AssistantMarkdown.Block.Heading, onLinkClick: (String, String) -> Unit) {
     val size = when (block.level) { 1 -> 21.5.sp; 2 -> 19.sp; else -> 17.sp }
-    val styled = remember(block) { AssistantMarkdown.inlineText(block.text) }
+    val styled = remember(block, onLinkClick) { AssistantMarkdown.inlineText(block.text, onLinkClick = onLinkClick) }
     Column(Modifier.padding(top = if (block.level <= 2) 6.dp else 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // A petal marks a section; the two top levels also get a rule under them.
@@ -654,14 +724,14 @@ private fun HeadingBlock(block: AssistantMarkdown.Block.Heading) {
 }
 
 @Composable
-private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean) {
+private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean, onLinkClick: (String, String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         block.items.forEachIndexed { index, item ->
             val last = tail && index == block.items.lastIndex
-            val styled = remember(item, last) { AssistantMarkdown.inlineText(item.text, caret = last).let { if (last) shimmerTail(it) else it } }
+            val styled = remember(item, last, onLinkClick) { AssistantMarkdown.inlineText(item.text, caret = last, onLinkClick = onLinkClick).let { if (last) shimmerTail(it) else it } }
             // The marker sits in its own column, so a wrapped line lines up with the text above it.
             Row(Modifier.padding(start = (item.depth.coerceAtMost(4) * 16).dp)) {
-                if (item.marker != null) Text(item.marker, style = RoseType.Body.copy(color = Rose.Deep, fontWeight = FontWeight.SemiBold), modifier = Modifier.widthIn(min = 24.dp))
+                if (item.marker != null) Text(item.marker, style = RoseType.Body.copy(color = Rose.ChipText, fontWeight = FontWeight.SemiBold), modifier = Modifier.widthIn(min = 24.dp))
                 else Box(Modifier.width(18.dp).padding(top = 11.dp)) { Box(Modifier.size(6.dp).clip(CircleShape).background(if (item.depth == 0) Rose.Deep else Rose.Rose)) }
                 MarkdownText(styled, style = RoseType.Body, modifier = Modifier.weight(1f))
             }
@@ -670,8 +740,8 @@ private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean) {
 }
 
 @Composable
-private fun QuoteBlock(block: AssistantMarkdown.Block.Quote) {
-    val styled = remember(block) { AssistantMarkdown.inlineText(block.text) }
+private fun QuoteBlock(block: AssistantMarkdown.Block.Quote, onLinkClick: (String, String) -> Unit) {
+    val styled = remember(block, onLinkClick) { AssistantMarkdown.inlineText(block.text, onLinkClick = onLinkClick) }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(10.dp)).background(Rose.Soft)) {
         Box(Modifier.fillMaxHeight().width(4.dp).background(Rose.Rose))
         MarkdownText(styled, style = RoseType.Body.copy(fontSize = 15.sp, lineHeight = 24.sp), modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp))
@@ -720,22 +790,92 @@ private fun MarkdownText(text: AnnotatedString, style: TextStyle, modifier: Modi
     )
 }
 
-/** A table that scrolls sideways when it is wider than the screen; every column is as wide as its widest cell. */
+internal data class TableGridMetrics(
+    val colWidths: IntArray,
+    val rowHeights: IntArray,
+    val colOffsets: IntArray,
+    val rowOffsets: IntArray,
+    val totalWidth: Int,
+    val totalHeight: Int,
+)
+
+internal fun computeTableGrid(colWidths: IntArray, rowHeights: IntArray): TableGridMetrics {
+    val colOffsets = IntArray(colWidths.size)
+    var x = 0
+    for (c in colWidths.indices) {
+        colOffsets[c] = x
+        x += colWidths[c]
+    }
+    val rowOffsets = IntArray(rowHeights.size)
+    var y = 0
+    for (r in rowHeights.indices) {
+        rowOffsets[r] = y
+        y += rowHeights[r]
+    }
+    return TableGridMetrics(colWidths, rowHeights, colOffsets, rowOffsets, x, y)
+}
+
+/** A table that scrolls sideways when it is wider than the screen; every column is as wide as its widest cell and every row aligns across columns. */
 @Composable
-private fun TableBlock(block: AssistantMarkdown.Block.Table) {
-    val columns = block.rows.maxOf { it.size }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Rose.Border, RoundedCornerShape(12.dp)).horizontalScroll(rememberScrollState())) {
-        for (column in 0 until columns) {
-            Column(Modifier.width(IntrinsicSize.Max)) {
-                block.rows.forEachIndexed { row, cells ->
-                    val styled = remember(cells, column) { AssistantMarkdown.inlineText(cells.getOrElse(column) { "" }) }
-                    MarkdownText(
-                        styled,
-                        style = RoseType.Body.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = if (row == 0) FontWeight.Bold else FontWeight.Normal, color = if (row == 0) Rose.Strong else Rose.Text),
-                        modifier = Modifier.fillMaxWidth().widthIn(max = 240.dp)
-                            .background(if (row == 0) Rose.Soft else if (row % 2 == 0) Rose.Field else Color.Transparent)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+private fun TableBlock(block: AssistantMarkdown.Block.Table, onLinkClick: (String, String) -> Unit) {
+    val rowCount = block.rows.size
+    val columns = block.rows.maxOfOrNull { it.size } ?: 0
+    if (rowCount == 0 || columns == 0) return
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Rose.Border, RoundedCornerShape(12.dp)).horizontalScroll(rememberScrollState())) {
+        androidx.compose.ui.layout.Layout(
+            content = {
+                for (row in 0 until rowCount) {
+                    val cells = block.rows[row]
+                    for (column in 0 until columns) {
+                        val styled = remember(cells, column, onLinkClick) { AssistantMarkdown.inlineText(cells.getOrElse(column) { "" }, onLinkClick = onLinkClick) }
+                        MarkdownText(
+                            styled,
+                            style = RoseType.Body.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = if (row == 0) FontWeight.Bold else FontWeight.Normal, color = if (row == 0) Rose.Strong else Rose.Text),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                for (row in 0 until rowCount) {
+                    Box(Modifier.background(if (row == 0) Rose.Soft else if (row % 2 == 0) Rose.Field else Color.Transparent))
+                }
+            },
+        ) { measurables, _ ->
+            val cellCount = rowCount * columns
+            val maxCellPx = 240.dp.roundToPx()
+            val colWidths = IntArray(columns)
+            for (c in 0 until columns) {
+                var w = 0
+                for (r in 0 until rowCount) {
+                    val intrinsic = measurables[r * columns + c].maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity)
+                    if (intrinsic > w) w = intrinsic
+                }
+                colWidths[c] = w.coerceAtMost(maxCellPx)
+            }
+            val cellPlaceables = Array(cellCount) { index ->
+                val c = index % columns
+                measurables[index].measure(androidx.compose.ui.unit.Constraints(minWidth = colWidths[c], maxWidth = colWidths[c]))
+            }
+            val rowHeights = IntArray(rowCount)
+            for (r in 0 until rowCount) {
+                var h = 0
+                for (c in 0 until columns) {
+                    val ch = cellPlaceables[r * columns + c].height
+                    if (ch > h) h = ch
+                }
+                rowHeights[r] = h
+            }
+            val metrics = computeTableGrid(colWidths, rowHeights)
+            val bgPlaceables = Array(rowCount) { r ->
+                measurables[cellCount + r].measure(androidx.compose.ui.unit.Constraints.fixed(metrics.totalWidth, metrics.rowHeights[r]))
+            }
+            layout(metrics.totalWidth, metrics.totalHeight) {
+                for (r in 0 until rowCount) {
+                    bgPlaceables[r].placeRelative(0, metrics.rowOffsets[r])
+                }
+                for (r in 0 until rowCount) {
+                    for (c in 0 until columns) {
+                        cellPlaceables[r * columns + c].placeRelative(metrics.colOffsets[c], metrics.rowOffsets[r])
+                    }
                 }
             }
         }
@@ -765,7 +905,7 @@ private fun CodeBlock(code: AssistantMarkdown.Code) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(Editor.Dot1, Editor.Dot2, Editor.Dot3).forEach { Box(Modifier.size(9.dp).clip(CircleShape).background(it)) }
             }
-            Text(code.language.ifEmpty { "code" }, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = Editor.Dim, maxLines = 1,
+            Text(code.language.ifEmpty { "code" }, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Editor.Dim, maxLines = 1,
                 modifier = Modifier.padding(start = 12.dp).weight(1f))
             Row(
                 Modifier.heightIn(min = 38.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) {
@@ -775,7 +915,7 @@ private fun CodeBlock(code: AssistantMarkdown.Code) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, null, tint = Editor.Dim, modifier = Modifier.size(14.dp))
-                Text(if (copied) "복사됨" else "복사", fontSize = 11.5.sp, color = Editor.Dim, modifier = Modifier.padding(start = 5.dp))
+                Text(stringResource(if (copied) R.string.assistant_copied else R.string.assistant_copy), fontSize = 12.sp, color = Editor.Dim, modifier = Modifier.padding(start = 5.dp))
             }
         }
         Row(Modifier.padding(vertical = 12.dp)) {
@@ -805,16 +945,8 @@ private object Editor {
 
 @Composable
 private fun AnswerActions(answer: String, canReplace: Boolean, actions: AssistantActions) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1_600)
-            copied = false
-        }
-    }
     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (canReplace) PillButton("바꿔 넣기", filled = true) { actions.onReplace(answer) }
+        if (canReplace) PillButton(stringResource(R.string.assistant_replace_action), filled = true) { actions.onReplace(answer) }
         CopyButton(answer)
     }
 }
@@ -829,21 +961,21 @@ internal fun CopyButton(text: String) {
             copied = false
         }
     }
-    PillButton(if (copied) "복사됨" else "복사", filled = false, icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy) {
+    PillButton(stringResource(if (copied) R.string.assistant_copied else R.string.assistant_copy), filled = false, icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy) {
         clipboard.setText(AnnotatedString(text))
         copied = true
     }
 }
 
-private fun statusNote(turn: AssistantTurn, behindAnother: Boolean): String? = when (turn.status) {
+private fun statusNote(turn: AssistantTurn, behindAnother: Boolean, strings: StringResolver): String? = when (turn.status) {
     TurnStatus.QUEUED -> when {
-        turn.images.size > turn.attached.size -> "사진 올리는 중 ${turn.attached.size}/${turn.images.size}"
-        behindAnother -> "앞 질문이 끝나면 보낼게요"
+        turn.images.size > turn.attached.size -> strings.get(R.string.assistant_status_uploading_photos, turn.attached.size, turn.images.size)
+        behindAnother -> strings.get(R.string.assistant_status_queued_behind)
         else -> null
     }
-    TurnStatus.UNKNOWN -> "연결이 끊겼어요. 질문이 닿았는지 확인하고 있어요"
-    TurnStatus.STOPPED -> "멈췄어요"
-    TurnStatus.FAILED -> turn.error ?: "답변을 받지 못했어요"
+    TurnStatus.UNKNOWN -> strings.get(R.string.assistant_status_unknown)
+    TurnStatus.STOPPED -> strings.get(R.string.assistant_status_stopped)
+    TurnStatus.FAILED -> turn.error ?: strings.get(R.string.assistant_status_failed_default)
     else -> null
 }
 
@@ -856,20 +988,105 @@ internal fun RequestCard(request: GatewayEvent.PromptRequest, actions: Assistant
     ) {
         when (request) {
             is GatewayEvent.ApprovalRequested -> {
-                Text("명령을 실행해도 될까요?", style = RoseType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp))
+                Text(stringResource(R.string.assistant_approval_title), style = RoseType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp))
                 (request.command ?: request.description ?: request.toolName)?.let {
                     Text(it, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Rose.Text, maxLines = 6, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Rose.Soft).padding(horizontal = 12.dp, vertical = 10.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton("거절", filled = false, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, false) }
-                    PillButton("한 번 허용", filled = true, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, true) }
+                    PillButton(stringResource(R.string.assistant_approval_deny), filled = false, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, false) }
+                    PillButton(stringResource(R.string.assistant_approval_allow_once), filled = true, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, true) }
                 }
             }
             is GatewayEvent.ClarifyRequested -> {
-                Text("Hermes가 물어봐요", style = RoseType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp))
-                request.questions.mapNotNull { it.question }.joinToString("\n").takeIf { it.isNotBlank() }?.let { Text(it, style = RoseType.Body) }
-                PillButton("Hermes 앱에서 답하기", filled = true, onClick = actions.onOpenApp)
+                Text(stringResource(R.string.assistant_clarify_title), style = RoseType.Body.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp))
+                val answerable = request.questions.filter { it.qid != null }
+                if (answerable.isEmpty()) {
+                    request.questions.mapNotNull { it.question }.joinToString("\n").takeIf { it.isNotBlank() }?.let { Text(it, style = RoseType.Body) }
+                    PillButton(stringResource(R.string.assistant_clarify_open_app), filled = true, onClick = actions.onOpenApp)
+                } else {
+                    var answers by remember(request.rpcId) { mutableStateOf<Map<String, String>>(emptyMap()) }
+                    var selectedChoices by remember(request.rpcId) { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        answerable.forEach { q ->
+                            val qid = q.qid!!
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                q.question?.takeIf { it.isNotBlank() }?.let { Text(it, style = RoseType.Body) }
+                                if (q.choices.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        q.choices.forEach { choice ->
+                                            val picked = choice in (selectedChoices[qid].orEmpty())
+                                            Row(
+                                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(if (picked) Rose.Bubble else Rose.Soft)
+                                                    .border(1.dp, if (picked) Rose.Rose else Rose.Border, RoundedCornerShape(14.dp))
+                                                    .clickable(role = Role.Button) {
+                                                        val next = if (q.multiSelect) {
+                                                            val cur = selectedChoices[qid].orEmpty()
+                                                            if (choice in cur) cur - choice else cur + choice
+                                                        } else {
+                                                            listOf(choice)
+                                                        }
+                                                        selectedChoices = selectedChoices + (qid to next)
+                                                        answers = answers + (qid to next.joinToString(", "))
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    choice,
+                                                    style = RoseType.Body.copy(
+                                                        fontSize = 14.sp,
+                                                        fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (picked) Rose.ChipText else Rose.Text,
+                                                    ),
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (picked) Icon(Icons.Rounded.Check, stringResource(R.string.chat_selected), tint = Rose.Deep, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                val current = answers[qid].orEmpty()
+                                Box(
+                                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(14.dp)).background(Rose.Panel)
+                                        .border(1.dp, Rose.Border, RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (current.isEmpty()) Text(
+                                        stringResource(if (q.choices.isNotEmpty()) R.string.assistant_clarify_custom_optional else R.string.assistant_clarify_input_hint),
+                                        style = RoseType.Label.copy(fontSize = 14.sp),
+                                    )
+                                    BasicTextField(
+                                        value = current,
+                                        onValueChange = { typed ->
+                                            answers = answers + (qid to typed)
+                                            if (typed != selectedChoices[qid].orEmpty().joinToString(", ")) {
+                                                selectedChoices = selectedChoices - qid
+                                            }
+                                        },
+                                        textStyle = RoseType.Body.copy(fontSize = 14.5.sp),
+                                        cursorBrush = SolidColor(Rose.Deep),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                        val ready = answers.values.any { it.isNotBlank() }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillButton(
+                                label = stringResource(R.string.assistant_clarify_submit),
+                                filled = true,
+                                modifier = Modifier.weight(1f).then(Modifier.graphicsLayer { alpha = if (ready) 1f else 0.45f }),
+                            ) {
+                                if (ready) actions.onAnswerClarify(request.rpcId, answers)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -889,27 +1106,41 @@ internal fun Footer(
     var tray by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp, top = 6.dp)) {
         Banner(state.link, actions)
-        if (photos.isNotEmpty() || preparing > 0) Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (photos.isNotEmpty() || preparing > 0) Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.Bottom) {
             photos.forEach { id ->
-                Box {
-                    PhotoThumb(actions.thumbnail(id), size = 72.dp)
+                Box(Modifier.size(88.dp)) {
+                    Box(Modifier.align(Alignment.BottomStart)) {
+                        PhotoThumb(actions.thumbnail(id), size = 72.dp)
+                    }
+                    val removePhotoCd = stringResource(R.string.assistant_photo_remove_cd)
                     Box(
-                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp).clip(CircleShape).background(Rose.Field.copy(alpha = 0.92f))
-                            .clickable(role = Role.Button) { actions.onRemovePhoto(id) }.semantics { contentDescription = "사진 빼기" },
+                        Modifier.align(Alignment.TopEnd).size(48.dp)
+                            .clickable(role = Role.Button) { actions.onRemovePhoto(id) }
+                            .semantics { contentDescription = removePhotoCd },
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Close, null, tint = Rose.Text, modifier = Modifier.size(14.dp)) }
+                    ) {
+                        Box(
+                            Modifier.size(28.dp).clip(CircleShape).background(Rose.Field.copy(alpha = 0.92f)),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.Close, null, tint = Rose.Text, modifier = Modifier.size(16.dp)) }
+                    }
                 }
             }
+            val preparingPhotoCd = stringResource(R.string.assistant_photo_preparing_cd)
             repeat(preparing) {
-                Box(Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)).background(Rose.Soft), contentAlignment = Alignment.Center) {
-                    Text("READING", style = RoseType.Meta.copy(fontSize = 9.sp))
+                Box(
+                    Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)).background(Rose.Soft)
+                        .semantics { contentDescription = preparingPhotoCd },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("READING", style = RoseType.Meta.copy(fontSize = 12.sp), maxLines = 1, softWrap = false)
                 }
             }
         }
         if (tray) {
             Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("사진 고르기", filled = false, icon = Icons.Rounded.Image) { tray = false; actions.onPickPhotos() }
-                PillButton("사진 찍기", filled = false, icon = Icons.Rounded.PhotoCamera) { tray = false; actions.onTakePhoto() }
+                PillButton(stringResource(R.string.assistant_photo_pick), filled = false, icon = Icons.Rounded.Image) { tray = false; actions.onPickPhotos() }
+                PillButton(stringResource(R.string.assistant_photo_take), filled = false, icon = Icons.Rounded.PhotoCamera) { tray = false; actions.onTakePhoto() }
             }
             if (conversation) ModeChips(mode, actions.onMode)
         }
@@ -936,7 +1167,9 @@ private fun SlashMenu(draft: String, slash: SlashCatalog, actions: AssistantActi
     val rows = remember(items, query) { if (items == null || query == null) emptyList() else AssistantProtocol.filterSlash(items, query) }
     // The last rows stay drawn while the menu folds away, so it does not empty before it closes.
     var shown by remember { mutableStateOf(rows) }
-    if (open) shown = rows
+    LaunchedEffect(open, rows) {
+        if (open) shown = rows
+    }
     val calm = LocalCalmMotion.current
     AnimatedVisibility(
         visible = open,
@@ -952,14 +1185,14 @@ private fun SlashMenu(draft: String, slash: SlashCatalog, actions: AssistantActi
             when {
                 items == null && slash.failed && !slash.loading -> Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("명령을 읽지 못했어요", style = RoseType.Label, modifier = Modifier.weight(1f))
-                    PillButton("다시", filled = false, onClick = actions.onSlash)
+                    Text(stringResource(R.string.assistant_slash_load_failed), style = RoseType.Label, modifier = Modifier.weight(1f))
+                    PillButton(stringResource(R.string.assistant_action_retry_short), filled = false, onClick = actions.onSlash)
                 }
                 items == null -> Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     ThinkingIndicator()
-                    Text("명령을 읽는 중", style = RoseType.Label, modifier = Modifier.padding(start = 10.dp))
+                    Text(stringResource(R.string.assistant_slash_loading), style = RoseType.Label, modifier = Modifier.padding(start = 10.dp))
                 }
-                shown.isEmpty() -> Text("맞는 명령이 없어요", style = RoseType.Label, modifier = Modifier.padding(16.dp))
+                shown.isEmpty() -> Text(stringResource(R.string.assistant_slash_no_match), style = RoseType.Label, modifier = Modifier.padding(16.dp))
                 else -> LazyColumn(Modifier.heightIn(max = 264.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
                     itemsIndexed(shown, key = { _, item -> item.name }) { index, item ->
                         if (index == 0 || shown[index - 1].group != item.group) {
@@ -981,7 +1214,7 @@ private fun SlashRow(item: SlashItem, query: String, onPick: () -> Unit) {
         buildAnnotatedString {
             append(item.name)
             val at = item.name.indexOf(typed, ignoreCase = true).takeIf { typed.isNotEmpty() && it > 0 }
-            if (at != null) addStyle(SpanStyle(color = Rose.Deep, fontWeight = FontWeight.Bold), at, at + typed.length)
+            if (at != null) addStyle(SpanStyle(color = Rose.ChipText, fontWeight = FontWeight.Bold), at, at + typed.length)
         }
     }
     Row(
@@ -1003,6 +1236,7 @@ internal fun ModelChip(models: ModelChoice, actions: AssistantActions) {
     val setup = models.setup
     val custom = setup.model != null || setup.effort != null
     val sheen = flowing(4_200, "model", running = custom)
+    val modelChipCd = stringResource(R.string.assistant_model_chip_cd)
     Box {
         Row(
             Modifier.clip(RoundedCornerShape(16.dp))
@@ -1010,15 +1244,15 @@ internal fun ModelChip(models: ModelChoice, actions: AssistantActions) {
                 .then(if (custom) Modifier.pearlSheen { sheen.value } else Modifier)
                 .border(1.dp, if (open || custom) Rose.Rose else Rose.Border, RoundedCornerShape(16.dp))
                 .clickable(role = Role.Button) { browsing = false; open = true }
-                .semantics { contentDescription = "모델과 추론 강도 고르기" }
+                .semantics { contentDescription = modelChipCd }
                 .heightIn(min = 32.dp)
                 .padding(start = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("◆", fontSize = 9.sp, color = if (custom) Rose.Deep else Rose.Petal)
-            val effort = EFFORTS.firstOrNull { it.first == setup.effort && it.first != null }?.second
+            val effort = EFFORTS.firstOrNull { it.first == setup.effort && it.first != null }?.second?.let { stringResource(it) }
             Text(
-                listOfNotNull(setup.model?.let { modelName(it.model) } ?: "기본 모델", effort).joinToString(" · "),
+                listOfNotNull(setup.model?.let { modelName(it.model) } ?: stringResource(R.string.assistant_model_default), effort).joinToString(" · "),
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = Rose.ChipText,
@@ -1043,7 +1277,7 @@ internal fun ModelChip(models: ModelChoice, actions: AssistantActions) {
                 MenuLabel("THINKING")
                 EffortChips(setup.effort, actions.onEffort)
                 MenuLabel("MODEL")
-                ModelRow("기본 모델", "Hermes 설정", setup.model == null) { pick(null) }
+                ModelRow(stringResource(R.string.assistant_model_default), stringResource(R.string.assistant_model_default_provider), setup.model == null) { pick(null) }
                 models.favourites.forEach { entry ->
                     ModelRow(modelName(entry.model), entry.provider, entry == setup.model) { pick(entry) }
                 }
@@ -1056,8 +1290,8 @@ internal fun ModelChip(models: ModelChoice, actions: AssistantActions) {
                         .heightIn(min = 44.dp).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("모든 모델", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Rose.Deep, modifier = Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Rose.Deep, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.assistant_model_all), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Rose.ChipText, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Rose.ChipText, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -1065,7 +1299,14 @@ internal fun ModelChip(models: ModelChoice, actions: AssistantActions) {
 }
 
 /** Reasoning levels offered, as Hermes's composer offers them; null leaves Hermes's setting. */
-private val EFFORTS = listOf(null to "기본", "none" to "끔", "low" to "낮게", "medium" to "보통", "high" to "높게", "xhigh" to "최고")
+private val EFFORTS = listOf(
+    null to R.string.assistant_effort_default,
+    "none" to R.string.assistant_effort_none,
+    "low" to R.string.assistant_effort_low,
+    "medium" to R.string.assistant_effort_medium,
+    "high" to R.string.assistant_effort_high,
+    "xhigh" to R.string.assistant_effort_xhigh,
+)
 
 @Composable
 private fun EffortChips(effort: String?, onEffort: (String?) -> Unit) {
@@ -1073,10 +1314,10 @@ private fun EffortChips(effort: String?, onEffort: (String?) -> Unit) {
         Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp).horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        EFFORTS.forEach { (value, label) ->
+        EFFORTS.forEach { (value, labelRes) ->
             val selected = value == effort
             Text(
-                label,
+                stringResource(labelRes),
                 fontSize = 12.5.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 color = if (selected) Rose.ChipText else Rose.Muted,
@@ -1107,8 +1348,8 @@ private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Un
             .clickable(role = Role.Button, onClick = onBack).heightIn(min = 40.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "뒤로", tint = Rose.Muted, modifier = Modifier.size(20.dp))
-        Text("모든 모델", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Rose.Text, modifier = Modifier.weight(1f).padding(start = 4.dp))
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.menu_back_cd), tint = Rose.Muted, modifier = Modifier.size(20.dp))
+        Text(stringResource(R.string.assistant_model_all), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Rose.Text, modifier = Modifier.weight(1f).padding(start = 4.dp))
         if (catalog.loading) Text("LOADING", style = RoseType.Meta.copy(color = Rose.Rose))
     }
     BasicTextField(
@@ -1122,33 +1363,37 @@ private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Un
             .padding(horizontal = 12.dp, vertical = 9.dp),
         decorationBox = { field ->
             Box {
-                if (query.isEmpty()) Text("모델 찾기", fontSize = 14.sp, color = Rose.Muted)
+                if (query.isEmpty()) Text(stringResource(R.string.assistant_model_search_hint), fontSize = 14.sp, color = Rose.Muted)
                 field()
             }
         },
     )
     val needle = query.trim().lowercase()
-    val shown = catalog.providers.mapNotNull { provider ->
-        val hits = provider.models.filter {
-            needle.isEmpty() || it.model.lowercase().contains(needle) || modelName(it.model).lowercase().contains(needle) ||
-                provider.name.lowercase().contains(needle)
+    val shown = remember(catalog.providers, needle) {
+        catalog.providers.mapNotNull { provider ->
+            val hits = provider.models.mapNotNull { entry ->
+                val label = modelName(entry.model)
+                if (needle.isEmpty() || entry.model.lowercase().contains(needle) || label.lowercase().contains(needle) ||
+                    provider.name.lowercase().contains(needle)
+                ) entry to label else null
+            }
+            if (hits.isEmpty()) null else provider to hits
         }
-        if (hits.isEmpty()) null else provider to hits
     }
     when {
         catalog.failed -> Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("목록을 불러오지 못했어요", fontSize = 13.sp, color = Rose.Muted, modifier = Modifier.weight(1f))
-            PillButton("다시", filled = false, onClick = onRetry)
+            Text(stringResource(R.string.assistant_model_load_failed), fontSize = 13.sp, color = Rose.Muted, modifier = Modifier.weight(1f))
+            PillButton(stringResource(R.string.assistant_action_retry_short), filled = false, onClick = onRetry)
         }
         shown.isEmpty() && !catalog.loading -> Text(
-            if (needle.isEmpty()) "로그인된 제공자가 없어요" else "찾는 모델이 없어요",
+            stringResource(if (needle.isEmpty()) R.string.assistant_model_no_providers else R.string.assistant_model_no_match),
             fontSize = 13.sp, color = Rose.Muted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
         )
     }
     shown.forEach { (provider, hits) ->
         MenuLabel(provider.name.uppercase())
-        hits.forEach { entry ->
-            ModelRow(modelName(entry.model), entry.model, entry == models.setup.model) { onPick(entry) }
+        hits.forEach { (entry, label) ->
+            ModelRow(label, entry.model, entry == models.setup.model) { onPick(entry) }
         }
     }
 }
@@ -1173,9 +1418,11 @@ private fun ModelRow(name: String, provider: String, selected: Boolean, onClick:
     }
 }
 
+private val MODEL_CONTEXT = Regex("\\[([^\\]]+)]$")
+
 /** "claude-opus-5-5[1m]" reads "Opus 5.5 · 1M", "gpt-6.1-sol" reads "GPT 6.1 Sol". */
 internal fun modelName(id: String): String {
-    val context = Regex("\\[([^\\]]+)]$").find(id)?.groupValues?.get(1)
+    val context = MODEL_CONTEXT.find(id)?.groupValues?.get(1)
     val words = mutableListOf<String>()
     id.substringBefore('[').removePrefix("claude-").split('-', '_', '/').filter { it.isNotEmpty() }.forEach { part ->
         val number = part.all { it.isDigit() || it == '.' }
@@ -1198,46 +1445,151 @@ private fun ModeChips(mode: AssistantMode, onMode: (AssistantMode) -> Unit) {
     Row(Modifier.padding(bottom = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AssistantMode.entries.forEach { entry ->
             val selected = entry == mode
-            Text(
-                modeLabel(entry),
-                fontSize = 13.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = if (selected) Rose.ChipText else Rose.Muted,
-                maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(18.dp))
+            Box(
+                modifier = Modifier.clip(RoundedCornerShape(24.dp))
                     .background(if (selected) Rose.Bubble else Rose.Panel)
                     .then(if (selected) Modifier.pearlSheen { sheen.value } else Modifier)
-                    .border(1.dp, if (selected) Rose.Rose else Rose.Border, RoundedCornerShape(18.dp))
+                    .border(1.dp, if (selected) Rose.Rose else Rose.Border, RoundedCornerShape(24.dp))
                     .selectable(selected = selected, role = Role.RadioButton) { onMode(entry) }
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 15.dp, vertical = 8.dp),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(modeLabelRes(entry)),
+                    fontSize = 13.5.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) Rose.ChipText else Rose.Muted,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
 
-private fun modeLabel(mode: AssistantMode) = when (mode) {
-    AssistantMode.ASK -> "질문"
-    AssistantMode.SEARCH -> "검색"
-    AssistantMode.TRANSLATE -> "번역"
-    AssistantMode.SUMMARY -> "요약"
+private fun modeLabelRes(mode: AssistantMode): Int = when (mode) {
+    AssistantMode.ASK -> R.string.assistant_mode_ask
+    AssistantMode.SEARCH -> R.string.assistant_mode_search
+    AssistantMode.TRANSLATE -> R.string.assistant_mode_translate
+    AssistantMode.SUMMARY -> R.string.assistant_mode_summary
+}
+
+internal data class BannerSpec(
+    val message: String,
+    val steps: List<String>,
+    val button: String,
+    val filled: Boolean,
+)
+
+internal fun bannerSpec(link: AssistantLink, strings: StringResolver): BannerSpec? = when (link) {
+    AssistantLink.SignedOut -> BannerSpec(
+        message = strings.get(R.string.assistant_banner_signed_out),
+        steps = listOf(
+            strings.get(R.string.assistant_banner_signed_out_step1),
+            strings.get(R.string.assistant_banner_signed_out_step2),
+        ),
+        button = strings.get(R.string.assistant_banner_open_app),
+        filled = true,
+    )
+    AssistantLink.Unsupported -> BannerSpec(
+        message = strings.get(R.string.assistant_banner_unsupported),
+        steps = listOf(
+            strings.get(R.string.assistant_banner_unsupported_step1),
+            strings.get(R.string.assistant_banner_unsupported_step2),
+        ),
+        button = strings.get(R.string.assistant_banner_recheck),
+        filled = false,
+    )
+    is AssistantLink.Backoff -> BannerSpec(
+        message = strings.get(R.string.assistant_banner_backoff),
+        steps = listOf(
+            strings.get(R.string.assistant_banner_backoff_step1),
+            strings.get(R.string.assistant_banner_backoff_step2),
+            strings.get(R.string.assistant_banner_backoff_step3),
+        ),
+        button = strings.get(R.string.assistant_banner_reconnect),
+        filled = false,
+    )
+    else -> null
+}
+
+/**
+ * Builds clipboard diagnostics text for [Banner] by reusing already-sanitized diagnostics
+ * (G8 `HermesApiClient.lastDiagnostics` and/or `DiagnosticsLogger` recent lines) without collecting
+ * any new server address or credentials.
+ */
+internal fun connectionDiagnosticsText(
+    link: AssistantLink,
+    lastApiDiagnostics: String?,
+    recentLog: String?,
+): String {
+    val stateName = when (link) {
+        AssistantLink.SignedOut -> "SignedOut"
+        AssistantLink.Unsupported -> "Unsupported"
+        is AssistantLink.Backoff -> "Backoff(attempt=${link.attempt})"
+        else -> link::class.java.simpleName
+    }
+    val apiDiag = lastApiDiagnostics?.trim().orEmpty()
+    val logTail = recentLog?.trim()?.lines()?.takeLast(20)?.joinToString("\n").orEmpty()
+    return buildString {
+        appendLine("State: $stateName")
+        if (apiDiag.isNotEmpty()) {
+            appendLine(apiDiag)
+        } else if (logTail.isNotEmpty()) {
+            appendLine(logTail)
+        }
+    }.trim()
 }
 
 @Composable
-internal fun Banner(link: AssistantLink, actions: AssistantActions) {
-    val (text, button, action) = when (link) {
-        AssistantLink.SignedOut -> Triple("Hermes 앱에서 다시 로그인해 주세요", "앱 열기", actions.onOpenApp)
-        AssistantLink.Unsupported -> Triple("공식 Hermes Webapp 서버에서만 쓸 수 있어요", "다시 확인", actions.onRetry)
-        is AssistantLink.Backoff -> Triple("서버에 닿지 않아요. 쓰던 글은 그대로 있어요", "다시 연결", actions.onRetry)
-        else -> return
+internal fun Banner(link: AssistantLink, actions: AssistantActions, modifier: Modifier = Modifier) {
+    Banner(link = link, onOpenApp = actions.onOpenApp, onRetry = actions.onRetry, modifier = modifier)
+}
+
+@Composable
+internal fun Banner(link: AssistantLink, onOpenApp: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val strings = rememberStringResolver()
+    val spec = bannerSpec(link, strings) ?: return
+    val action = if (link == AssistantLink.SignedOut) onOpenApp else onRetry
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var copied by remember(link) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_000)
+            copied = false
+        }
     }
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(20.dp)).background(Rose.Soft)
-            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val borderColor = if (Rose.dark) Rose.Rose else Rose.Border
+    Column(
+        modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(20.dp)).background(Rose.Soft)
+            .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(text, fontSize = 13.5.sp, color = Rose.Text, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
-        PillButton(button, filled = link == AssistantLink.SignedOut, onClick = action)
+        Text(spec.message, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Rose.Text)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            spec.steps.forEach { step ->
+                Text(step, style = RoseType.Label.copy(fontSize = 12.5.sp))
+            }
+        }
+        Row(
+            Modifier.padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PillButton(spec.button, filled = spec.filled, borderColor = borderColor, onClick = action)
+            PillButton(
+                label = stringResource(if (copied) R.string.assistant_copied else R.string.assistant_banner_copy_diagnostics),
+                filled = false,
+                icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                borderColor = borderColor,
+            ) {
+                val recent = runCatching { com.hermeswebui.android.data.DiagnosticsLogger.recentText(context) }.getOrNull()
+                val text = connectionDiagnosticsText(link, com.hermeswebui.android.data.HermesApiClient.lastDiagnostics, recent)
+                clipboard.setText(AnnotatedString(text))
+                copied = true
+            }
+        }
     }
 }
 
@@ -1254,7 +1606,11 @@ private fun InputPill(
     var focused by remember { mutableStateOf(false) }
     // The field keeps its own cursor; a draft set from outside (a picked command) puts it at the end.
     var field by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
-    if (field.text != draft) field = TextFieldValue(draft, TextRange(draft.length))
+    LaunchedEffect(draft) {
+        if (field.text != draft) {
+            field = TextFieldValue(draft, TextRange(draft.length))
+        }
+    }
     val enabled = draft.isNotBlank() || hasPhotos
     // The light only runs where it is drawn: the field's edge while typing, the send button when it can send.
     val flow = flowing(5_000, "field", running = focused)
@@ -1269,14 +1625,16 @@ private fun InputPill(
             .clip(shape).background(Rose.Field)
             .border(1.dp, Rose.Border, shape)
             .then(if (focused) Modifier.pearlBorder(1.5.dp, 28.dp) { flow.value } else Modifier)
-            .padding(6.dp),
+            .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val attachCd = stringResource(R.string.assistant_input_attach_cd)
         Box(
-            Modifier.size(44.dp).clip(CircleShape).background(Rose.Soft).clickable(role = Role.Button, onClick = onAttach)
-                .semantics { contentDescription = "사진과 모드" },
+            Modifier.size(48.dp).clip(CircleShape).background(Rose.Soft).clickable(role = Role.Button, onClick = onAttach)
+                .semantics { contentDescription = attachCd },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.Add, null, tint = Rose.Deep, modifier = Modifier.size(20.dp)) }
+        val inputFieldCd = stringResource(R.string.assistant_input_field_cd)
         BasicTextField(
             value = field,
             onValueChange = {
@@ -1289,18 +1647,19 @@ private fun InputPill(
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             modifier = Modifier.weight(1f).padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
                 .onFocusChanged { focused = it.isFocused }
-                .semantics { contentDescription = "질문 입력" },
+                .semantics { contentDescription = inputFieldCd },
             decorationBox = { field ->
                 Box {
-                    if (draft.isEmpty()) Text(placeholder(mode), style = RoseType.Body.copy(color = Rose.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (draft.isEmpty()) Text(stringResource(placeholderRes(mode)), style = RoseType.Body.copy(color = Rose.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     field()
                 }
             },
         )
         if (answering && draft.isBlank() && !hasPhotos) {
+            val stopCd = stringResource(R.string.assistant_input_stop_cd)
             Box(
-                Modifier.size(44.dp).clip(CircleShape).border(BorderStroke(2.dp, Rose.Deep), CircleShape)
-                    .clickable(role = Role.Button, onClick = actions.onStop).semantics { contentDescription = "답변 중지" },
+                Modifier.size(48.dp).clip(CircleShape).border(BorderStroke(2.dp, Rose.Deep), CircleShape)
+                    .clickable(role = Role.Button, onClick = actions.onStop).semantics { contentDescription = stopCd },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Rose.Deep)) }
         } else if (!enabled && actions.onVoice != null) {
@@ -1309,8 +1668,9 @@ private fun InputPill(
             val press = remember { MutableInteractionSource() }
             val pressed by press.collectIsPressedAsState()
             val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(140), label = "voice")
+            val voiceCd = stringResource(R.string.chat_action_voice_start)
             Box(
-                Modifier.size(44.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+                Modifier.size(48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
                     .background(Rose.Soft)
                     .clickable(interactionSource = press, indication = null, role = Role.Button) {
                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1318,7 +1678,7 @@ private fun InputPill(
                         focus.clearFocus()
                         onVoice()
                     }
-                    .semantics { contentDescription = "음성으로 대화" },
+                    .semantics { contentDescription = voiceCd },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.Mic, null, tint = Rose.Deep, modifier = Modifier.size(22.dp))
@@ -1327,8 +1687,9 @@ private fun InputPill(
             val press = remember { MutableInteractionSource() }
             val pressed by press.collectIsPressedAsState()
             val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(140), label = "send")
+            val sendCd = stringResource(R.string.room_send_cd)
             Box(
-                Modifier.size(44.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+                Modifier.size(48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
                     .background(if (enabled) Rose.Deep else Rose.Disabled)
                     .then(if (enabled) Modifier.pearlSheen { sheen.value } else Modifier)
                     .clickable(interactionSource = press, indication = null, enabled = enabled, role = Role.Button) {
@@ -1339,7 +1700,7 @@ private fun InputPill(
                         onSent()
                         actions.onSend()
                     }
-                    .semantics { contentDescription = "보내기" },
+                    .semantics { contentDescription = sendCd },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.ArrowUpward, null, tint = if (enabled) Color.White else Rose.Deep, modifier = Modifier.size(20.dp))
@@ -1348,17 +1709,17 @@ private fun InputPill(
     }
 }
 
-private fun placeholder(mode: AssistantMode) = when (mode) {
-    AssistantMode.ASK -> "무엇이든 물어보세요"
-    AssistantMode.SEARCH -> "웹에서 찾아볼 것을 적어 주세요"
-    AssistantMode.TRANSLATE -> "번역할 글을 붙여 넣으세요"
-    AssistantMode.SUMMARY -> "요약할 글을 붙여 넣으세요"
+private fun placeholderRes(mode: AssistantMode): Int = when (mode) {
+    AssistantMode.ASK -> R.string.assistant_placeholder_ask
+    AssistantMode.SEARCH -> R.string.assistant_placeholder_search
+    AssistantMode.TRANSLATE -> R.string.assistant_placeholder_translate
+    AssistantMode.SUMMARY -> R.string.assistant_placeholder_summary
 }
 
 @Composable
 internal fun PhotoThumb(image: ImageBitmap?, size: Dp) {
     Box(Modifier.size(size).clip(RoundedCornerShape(18.dp)).background(Rose.Soft).border(1.dp, Rose.Border, RoundedCornerShape(18.dp))) {
-        if (image != null) Image(image, contentDescription = "첨부한 사진", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (image != null) Image(image, contentDescription = stringResource(R.string.assistant_photo_attached_cd), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -1366,18 +1727,22 @@ internal fun PhotoThumb(image: ImageBitmap?, size: Dp) {
 @Composable
 internal fun RoundIcon(icon: ImageVector, label: String, filled: Boolean = false, primary: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier.size(42.dp).padding(1.dp).clip(CircleShape).background(if (primary) Rose.Deep else if (filled) Rose.Soft else Color.Transparent)
-            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+        Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = if (primary) Color.White else Rose.Muted, modifier = Modifier.size(if (primary) 22.dp else 20.dp)) }
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(if (primary) Rose.Deep else if (filled) Rose.Soft else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, null, tint = if (primary) Color.White else Rose.Muted, modifier = Modifier.size(if (primary) 22.dp else 20.dp)) }
+    }
 }
 
 @Composable
-internal fun PillButton(label: String, filled: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, onClick: () -> Unit) {
+internal fun PillButton(label: String, filled: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, borderColor: Color = Rose.Border, onClick: () -> Unit) {
     Row(
-        modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
+        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
             .background(if (filled) Rose.Deep else Rose.Field)
-            .then(if (filled) Modifier else Modifier.border(1.dp, Rose.Border, RoundedCornerShape(22.dp)))
+            .then(if (filled) Modifier else Modifier.border(1.dp, borderColor, RoundedCornerShape(24.dp)))
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,

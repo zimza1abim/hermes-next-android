@@ -30,20 +30,22 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.RoseType
+import com.hermeswebui.android.assistant.StringResolver
 import kotlin.math.cos
 import kotlin.math.sin
 
 /** 요청 문장 → 칩 문구. 순서대로 처음 맞는 것. */
-fun toolLabel(request: String): String {
+internal fun toolLabel(request: String, strings: StringResolver): String {
     val r = request.lowercase()
     return when {
-        listOf("캘린더", "일정", "스케줄", "calendar").any { it in r } -> "캘린더 확인 중"
-        listOf("메일", "이메일", "mail").any { it in r } -> "메일 확인 중"
-        listOf("날씨", "weather").any { it in r } -> "날씨 보는 중"
-        listOf("검색", "찾아", "search").any { it in r } -> "찾아보는 중"
-        listOf("파일", "문서", "노트").any { it in r } -> "문서 여는 중"
-        else -> "Hermes가 확인 중"
+        listOf("캘린더", "일정", "스케줄", "calendar").any { it in r } -> strings.get(R.string.voice_working_calendar)
+        listOf("메일", "이메일", "mail").any { it in r } -> strings.get(R.string.voice_working_mail)
+        listOf("날씨", "weather").any { it in r } -> strings.get(R.string.voice_working_weather)
+        listOf("검색", "찾아", "search").any { it in r } -> strings.get(R.string.voice_working_search)
+        listOf("파일", "문서", "노트").any { it in r } -> strings.get(R.string.voice_working_document)
+        else -> strings.get(R.string.voice_status_delegating)
     }
 }
 

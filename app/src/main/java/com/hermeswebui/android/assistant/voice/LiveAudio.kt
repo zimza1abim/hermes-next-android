@@ -15,6 +15,8 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
@@ -38,6 +40,7 @@ class LiveAudio(private val context: Context) {
     private var micThread: Thread? = null
     private val micRunning = AtomicBoolean(false)
 
+    @Volatile
     private var track: AudioTrack? = null
     private var playThread: Thread? = null
     private val playQueue = LinkedBlockingDeque<ByteArray>()
@@ -83,7 +86,7 @@ class LiveAudio(private val context: Context) {
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
             .setAudioAttributes(attributes)
             .setAcceptsDelayedFocusGain(false)
-            .setOnAudioFocusChangeListener { change ->
+            .setOnAudioFocusChangeListener({ change ->
                 when (change) {
                     // LOSS means something took audio for good (a call kept it); TRANSIENT comes back.
                     AudioManager.AUDIOFOCUS_LOSS -> onLost(true)
@@ -91,7 +94,7 @@ class LiveAudio(private val context: Context) {
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> onLost(false)
                     AudioManager.AUDIOFOCUS_GAIN -> onRegained()
                 }
-            }
+            }, Handler(Looper.getMainLooper()))
             .build()
         focusRequest = request
         return audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -125,49 +128,63 @@ class LiveAudio(private val context: Context) {
 
     /** Returns false when the device refuses the recorder; a call that cannot listen must say so. */
     fun startMicrophone(onChunk: (ByteArray) -> Unit): Boolean {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) return false
         if (micRunning.get()) return true
-        val minBuffer = AudioRecord.getMinBufferSize(
-            LiveProtocol.INPUT_SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
-        val bufferSize = max(minBuffer, CHUNK_BYTES * 4)
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            LiveProtocol.INPUT_SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            bufferSize,
-        )
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
+        var allocated: AudioRecord? = null
+        try {
+            val minBuffer = AudioRecord.getMinBufferSize(
+                LiveProtocol.INPUT_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            val bufferSize = max(minBuffer, CHUNK_BYTES * 4)
+            val recorder = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                LiveProtocol.INPUT_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferSize,
+            )
+            allocated = recorder
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                recorder.release()
+                return false
+            }
+            enableDeviceEffects(recorder.audioSessionId)
+            record = recorder
+            recorder.startRecording()
+            micRunning.set(true)
+            micThread = Thread({
+                val chunk = ByteArray(CHUNK_BYTES)
+                var errors = 0
+                while (micRunning.get()) {
+                    val read = try {
+                        recorder.read(chunk, 0, chunk.size)
+                    } catch (dead: IllegalStateException) {
+                        break
+                    }
+                    if (read < 0) {
+                        // A recorder that keeps failing is gone (unplugged, taken); spinning on it would burn
+                        // a core for the rest of the call.
+                        if (++errors > 20) break else continue
+                    }
+                    if (read == 0) continue
+                    errors = 0
+                    if (read == chunk.size) lastAmplitude = rms(chunk)
+                    onChunk(chunk.copyOf(read))
+                }
+            }, "hermes-voice-mic").apply { isDaemon = true; start() }
+            return true
+        } catch (failure: RuntimeException) {
+            // SecurityException / IllegalStateException / IllegalArgumentException.
+            micRunning.set(false)
+            runCatching { allocated?.stop() }
+            runCatching { allocated?.release() }
+            record = null
+            releaseDeviceEffects()
             return false
         }
-        enableDeviceEffects(recorder.audioSessionId)
-        record = recorder
-        micRunning.set(true)
-        recorder.startRecording()
-        micThread = Thread({
-            val chunk = ByteArray(CHUNK_BYTES)
-            var errors = 0
-            while (micRunning.get()) {
-                val read = try {
-                    recorder.read(chunk, 0, chunk.size)
-                } catch (dead: IllegalStateException) {
-                    break
-                }
-                if (read < 0) {
-                    // A recorder that keeps failing is gone (unplugged, taken); spinning on it would burn
-                    // a core for the rest of the call.
-                    if (++errors > 20) break else continue
-                }
-                if (read == 0) continue
-                errors = 0
-                if (read == chunk.size) lastAmplitude = rms(chunk)
-                onChunk(chunk.copyOf(read))
-            }
-        }, "hermes-voice-mic").apply { isDaemon = true; start() }
-        return true
     }
 
     fun stopMicrophone() {
@@ -198,7 +215,7 @@ class LiveAudio(private val context: Context) {
 
     /** Writes the chunk as soon as it is taken from the queue: the first audio starts playing at once. */
     fun play(pcm: ByteArray) {
-        ensureTrack()
+        if (!ensureTrack()) return
         // 20ms 창마다 RMS를 남긴다: 화면은 "지금 스피커에서 나오는 소리"를 이 값으로 안다.
         synchronized(envLock) {
             var from = 0
@@ -222,7 +239,7 @@ class LiveAudio(private val context: Context) {
             runCatching { it.pause() }
             runCatching { it.flush() }
             // flush 뒤 head가 0으로 리셋되든 아니든, 지금 값을 기준점으로 잡으면 둘 다 맞는다.
-            headOffset = it.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            headOffset = runCatching { it.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(0L)
             runCatching { it.play() }
         }
         synchronized(envLock) { enqueued = 0; envCount = 0; envHead = 0 }
@@ -231,8 +248,7 @@ class LiveAudio(private val context: Context) {
     /** 플러시 이후 실제로 스피커로 나간 프레임 수(원본 레이트 기준, 배속과 무관). */
     fun playedFrames(): Long {
         val t = track ?: return 0L
-        val head = t.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-        return (head - headOffset).coerceIn(0L, enqueued)
+        return safePlayedFrames({ t.playbackHeadPosition }, headOffset, enqueued)
     }
 
     fun enqueuedFrames(): Long = enqueued
@@ -252,7 +268,7 @@ class LiveAudio(private val context: Context) {
     }
 
     /** Nothing is playing or queued. */
-    fun playbackIdle(): Boolean = playQueue.isEmpty()
+    fun playbackIdle(): Boolean = playQueue.isEmpty() && playedFrames() >= enqueuedFrames()
 
     fun amplitude(): Float = lastAmplitude
 
@@ -260,44 +276,65 @@ class LiveAudio(private val context: Context) {
         stopMicrophone()
         playRunning.set(false)
         playQueue.clear()
-        playThread?.interrupt()
-        playThread?.join(300)
-        playThread = null
-        track?.let {
-            runCatching { it.stop() }
-            it.release()
-        }
+        val currentTrack = track
         track = null
+        releaseTrackSequence(
+            stopTrack = { currentTrack?.let { runCatching { it.stop() } } },
+            joinPlayThread = {
+                playThread?.interrupt()
+                playThread?.join(300)
+                playThread = null
+            },
+            releaseTrack = { currentTrack?.let { runCatching { it.release() } } },
+            clearDevice = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching { audioManager.clearCommunicationDevice() }
+                }
+            },
+        )
         abandonFocus()
         @Suppress("DEPRECATION")
         runCatching { audioManager.mode = AudioManager.MODE_NORMAL }
     }
 
-    private fun ensureTrack() {
+    private fun ensureTrack(): Boolean {
         if (track == null) {
-            val minBuffer = AudioTrack.getMinBufferSize(
-                LiveProtocol.OUTPUT_SAMPLE_RATE,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            val built = AudioTrack.Builder()
-                .setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build())
-                .setAudioFormat(AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(LiveProtocol.OUTPUT_SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build())
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(max(minBuffer, CHUNK_BYTES * 4))
-                .build()
-            track = built
-            built.play()
-            applySpeed(built)
+            var allocated: AudioTrack? = null
+            try {
+                val minBuffer = AudioTrack.getMinBufferSize(
+                    LiveProtocol.OUTPUT_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                )
+                val built = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                    .setAudioFormat(AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(LiveProtocol.OUTPUT_SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build())
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(max(minBuffer, CHUNK_BYTES * 4))
+                    .build()
+                allocated = built
+                if (built.state != AudioTrack.STATE_INITIALIZED) {
+                    runCatching { built.release() }
+                    return false
+                }
+                built.play()
+                applySpeed(built)
+                track = built
+            } catch (_: RuntimeException) {
+                runCatching { allocated?.stop() }
+                runCatching { allocated?.release() }
+                track = null
+                return false
+            }
         }
-        if (playRunning.get()) return
+        if (playRunning.get()) return true
         playRunning.set(true)
         playThread = Thread({
             while (playRunning.get()) {
@@ -309,16 +346,18 @@ class LiveAudio(private val context: Context) {
                     return@Thread
                 } ?: continue
                 track?.let { live ->
-                    if (live.playState != AudioTrack.PLAYSTATE_PLAYING) runCatching { live.play() }
+                    val playing = runCatching { live.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false)
+                    if (!playing) runCatching { live.play() }
                     var offset = 0
-                    while (offset < chunk.size) {
-                        val written = live.write(chunk, offset, chunk.size - offset)
+                    while (offset < chunk.size && playRunning.get()) {
+                        val written = runCatching { live.write(chunk, offset, chunk.size - offset) }.getOrDefault(-1)
                         if (written <= 0) break
                         offset += written
                     }
                 }
             }
         }, "hermes-voice-play").apply { isDaemon = true; start() }
+        return true
     }
 
     private fun enableDeviceEffects(sessionId: Int) {
@@ -371,8 +410,21 @@ class LiveAudio(private val context: Context) {
         /** 링 크기: 20ms × 4096 ≈ 82초. 봇 한 턴은 이보다 짧다. */
         const val ENV_SLOTS = 4096
 
-        /** Bluetooth routing is owned by Android; we only report the change, never force it. */
-        val supportsEchoCancellation: Boolean
-            get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN
+        internal fun safePlayedFrames(headProvider: () -> Int, headOffset: Long, enqueued: Long): Long {
+            val head = runCatching { headProvider().toLong() and 0xFFFFFFFFL }.getOrElse { return 0L }
+            return (head - headOffset).coerceIn(0L, enqueued.coerceAtLeast(0L))
+        }
+
+        internal fun releaseTrackSequence(
+            stopTrack: () -> Unit,
+            joinPlayThread: () -> Unit,
+            releaseTrack: () -> Unit,
+            clearDevice: () -> Unit,
+        ) {
+            stopTrack()
+            joinPlayThread()
+            releaseTrack()
+            clearDevice()
+        }
     }
 }

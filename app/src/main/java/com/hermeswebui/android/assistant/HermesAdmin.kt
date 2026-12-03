@@ -19,6 +19,17 @@ data class CronJob(
     val lastStatus: String?,
     val paused: Boolean,
     val profile: String?,
+    val lastRun: String? = null,
+    val scheduleExpr: String? = null,
+)
+
+/** One execution entry from `GET /api/cron/jobs/{id}/runs`. */
+data class CronRun(
+    val id: String,
+    val title: String?,
+    val preview: String?,
+    val startedAt: Double?,
+    val active: Boolean,
 )
 
 /** A skill, a toolset or an MCP server: something Hermes can use, and whether it is on. */
@@ -52,14 +63,50 @@ object HermesAdminProtocol {
         return (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val id = text(row, "id") ?: text(row, "job_id") ?: return@mapNotNull null
+            val scheduleDisplay = text(row, "schedule_display")
+            val scheduleObj = row.optJSONObject("schedule")
+            val scheduleExpr = scheduleObj?.let {
+                text(it, "expr") ?: text(it, "value") ?: text(it, "run_at") ?: text(it, "display")
+            } ?: text(row, "schedule")
             CronJob(
                 id = id,
                 name = text(row, "name") ?: text(row, "prompt")?.lineSequence()?.firstOrNull()?.take(60) ?: id,
-                schedule = text(row, "schedule_display"),
+                schedule = scheduleDisplay ?: scheduleExpr,
                 nextRun = text(row, "next_run_at"),
                 lastStatus = text(row, "last_status"),
                 paused = row.opt("enabled") == false || row.opt("state") == "paused",
                 profile = text(row, "profile") ?: text(row, "profile_name"),
+                lastRun = text(row, "last_run_at"),
+                scheduleExpr = scheduleExpr,
+            )
+        }
+    }
+
+    fun cronJobPath(id: String, profile: String?): String =
+        "/api/cron/jobs/${encPath(id)}" + scope(profile, '?')
+
+    fun cronActionPath(id: String, verb: String, profile: String?): String =
+        "/api/cron/jobs/${encPath(id)}/$verb" + scope(profile, '?')
+
+    fun cronRunsPath(id: String, profile: String?, limit: Int = 20): String =
+        "/api/cron/jobs/${encPath(id)}/runs?limit=${limit.coerceIn(1, 100)}" + scope(profile, '&')
+
+    fun cronScheduleUpdateBody(schedule: String): JSONObject =
+        JSONObject().put("updates", JSONObject().put("schedule", schedule.trim()))
+
+    fun cronRuns(reply: Any?): List<CronRun>? {
+        val rows = (reply as? JSONObject)?.optJSONArray("runs") ?: reply as? JSONArray ?: return null
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val id = text(row, "id") ?: "run-$index"
+            val started = (row.opt("started_at") as? Number)?.toDouble()
+                ?: (row.opt("last_active") as? Number)?.toDouble()
+            CronRun(
+                id = id,
+                title = text(row, "title"),
+                preview = text(row, "preview"),
+                startedAt = started,
+                active = row.opt("is_active") == true,
             )
         }
     }
@@ -129,7 +176,7 @@ object HermesAdminProtocol {
      * The server commits a change to a chat only with a request id and the revision the client last saw
      * (a change without them is refused with 409), so each one first reads the chat's snapshot.
      */
-    fun snapshotPath(id: String, profile: String?): String = "/api/sessions/${enc(id)}/mutation-snapshot" + scope(profile, '?')
+    fun snapshotPath(id: String, profile: String?): String = "/api/sessions/${encPath(id)}/mutation-snapshot" + scope(profile, '?')
 
     fun revision(reply: Any?): ChatRevision? {
         val row = reply as? JSONObject ?: return null
@@ -137,10 +184,10 @@ object HermesAdminProtocol {
     }
 
     fun deletePath(id: String, profile: String?, requestId: String, at: ChatRevision): String =
-        "/api/sessions/${enc(id)}?request_id=${enc(requestId)}&expected_revision=${at.revision}" +
+        "/api/sessions/${encPath(id)}?request_id=${enc(requestId)}&expected_revision=${at.revision}" +
             (at.generation?.let { "&expected_generation=$it" } ?: "") + scope(profile, '&')
 
-    fun changePath(id: String): String = "/api/sessions/${enc(id)}"
+    fun changePath(id: String): String = "/api/sessions/${encPath(id)}"
 
     fun changeBody(change: ChatChange, profile: String?, requestId: String, at: ChatRevision): JSONObject =
         JSONObject().put("request_id", requestId).put("expected_revision", at.revision).apply {
@@ -151,6 +198,8 @@ object HermesAdminProtocol {
             change.unread?.let { put("unread", it) }
             profile?.let { put("profile", it) }
         }
+
+    internal fun encPath(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
@@ -164,6 +213,7 @@ class HermesAdmin(context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val repository = SettingsRepository(context.applicationContext)
     val cron = MutableStateFlow(Listing<CronJob>())
+    val cronRuns = MutableStateFlow(Listing<CronRun>())
     val skills = MutableStateFlow(Listing<Capability>())
     val toolsets = MutableStateFlow(Listing<Capability>())
     val mcp = MutableStateFlow(Listing<Capability>())
@@ -250,9 +300,31 @@ class HermesAdmin(context: Context) {
 
     fun runCron(job: CronJob) = act(job, "trigger", "실행을 요청했어요")
 
+    fun loadCronRuns(job: CronJob) =
+        read(cronRuns, HermesAdminProtocol.cronRunsPath(job.id, job.profile, limit = 20), HermesAdminProtocol::cronRuns)
+
+    fun clearCronRuns() {
+        cronRuns.value = Listing()
+    }
+
+    fun deleteCron(job: CronJob) {
+        call("DELETE", HermesAdminProtocol.cronJobPath(job.id, job.profile)) { reply ->
+            notice.value = if (reply == null) "작업을 지우지 못했어요" else "작업을 지웠어요"
+            refreshCron()
+        } ?: run { notice.value = "서버가 설정되지 않았어요" }
+    }
+
+    fun updateCronSchedule(job: CronJob, schedule: String) {
+        val trimmed = schedule.trim()
+        if (trimmed.isEmpty()) return
+        call("PUT", HermesAdminProtocol.cronJobPath(job.id, job.profile), HermesAdminProtocol.cronScheduleUpdateBody(trimmed)) { reply ->
+            notice.value = if (reply == null) "일정을 바꾸지 못했어요. 형식을 확인해 주세요" else "일정을 바꿨어요"
+            refreshCron()
+        } ?: run { notice.value = "서버가 설정되지 않았어요" }
+    }
+
     private fun act(job: CronJob, verb: String, done: String) {
-        val scope = job.profile?.let { "?profile=" + java.net.URLEncoder.encode(it, "UTF-8") }.orEmpty()
-        val path = "/api/cron/jobs/${java.net.URLEncoder.encode(job.id, "UTF-8")}/$verb$scope"
+        val path = HermesAdminProtocol.cronActionPath(job.id, verb, job.profile)
         call("POST", path) { reply ->
             notice.value = if (reply == null) "요청하지 못했어요" else done
             refreshCron()
@@ -261,6 +333,15 @@ class HermesAdmin(context: Context) {
 
     /** The newest read of each list; an older reply (another bot's, say) does not overwrite it. */
     private val reads = mutableMapOf<MutableStateFlow<*>, Int>()
+    private val inFlight = mutableSetOf<SignInGate.Handle>()
+    private var closed = false
+
+    /** Cancels all in-flight admin requests (call from Activity.onDestroy). */
+    fun close() {
+        closed = true
+        inFlight.toList().forEach { it.cancel() }
+        inFlight.clear()
+    }
 
     private fun <T> read(target: MutableStateFlow<Listing<T>>, path: String, parse: (Any?) -> List<T>?) {
         target.value = target.value.copy(loading = true, failed = false)
@@ -274,8 +355,18 @@ class HermesAdmin(context: Context) {
     }
 
     private fun call(method: String, path: String, body: JSONObject? = null, done: (Any?) -> Unit): SignInGate.Handle? {
+        if (closed) return null
         val server = repository.getSettings("", "").serverUrl.takeIf { it.isNotBlank() } ?: return null
         val endpoint = MonitorEndpoint.from(server) ?: return null
-        return SignInGate.call(endpoint, method, path, body, server) { reply -> handler.post { done(reply) } }
+        var ref: SignInGate.Handle? = null
+        val handle = SignInGate.call(endpoint, method, path, body, server) { reply ->
+            handler.post {
+                ref?.let { inFlight.remove(it) }
+                if (!closed) done(reply)
+            }
+        }
+        ref = handle
+        inFlight += handle
+        return handle
     }
 }

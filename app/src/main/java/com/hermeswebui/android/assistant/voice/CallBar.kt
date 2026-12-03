@@ -41,7 +41,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.RoseType
+import com.hermeswebui.android.assistant.rememberStringResolver
 import kotlinx.coroutines.delay
 
 /** 채팅 화면 루트 맨 위에 둔다. 통화가 없으면 아무것도 그리지 않는다. */
@@ -80,6 +83,10 @@ fun CallBar(controller: LiveController, state: VoiceState) {
         controller.signals, animator, calm = false,
         detail = { 2f }, heightMap = { 0.18f + 0.24f * it },
     )
+    val strings = rememberStringResolver()
+    val openCallLabel = stringResource(R.string.voice_bar_open_call)
+    val activeBarCd = stringResource(R.string.voice_bar_active_cd, botName)
+    val hangUpLabel = stringResource(R.string.voice_bar_hang_up)
     Box(
         Modifier
             .statusBarsPadding()
@@ -88,10 +95,10 @@ fun CallBar(controller: LiveController, state: VoiceState) {
             .height(CallTokens.BarHeight)
             .shadow(28.dp, shape, ambientColor = CallTokens.BarShadow, spotColor = CallTokens.BarShadow)
             .clip(shape)
-            .clickable(role = Role.Button, onClickLabel = "통화 화면 열기") {
+            .clickable(role = Role.Button, onClickLabel = openCallLabel) {
                 VoiceActivity.start(context, state.botName, fromBar = true)
             }
-            .semantics(mergeDescendants = true) { contentDescription = "$botName 통화 중, 누르면 통화 화면으로" },
+            .semantics(mergeDescendants = true) { contentDescription = activeBarCd },
     ) {
         AuraLayer(
             uniforms = frame.uniforms,
@@ -113,13 +120,13 @@ fun CallBar(controller: LiveController, state: VoiceState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(botName, style = RoseType.Greeting.copy(fontSize = type.barName, color = CallTokens.TextStrong), maxLines = 1)
-                Text(callStatus(state), style = RoseType.Label.copy(fontSize = type.barStatus, color = CallTokens.TextMuted), maxLines = 1)
+                Text(callStatus(state, strings), style = RoseType.Label.copy(fontSize = type.barStatus, color = CallTokens.TextMuted), maxLines = 1)
             }
             BarTimer(controller.callStartedAtMs)
             Box(
                 Modifier.size(CallTokens.BarEnd).clip(CircleShape).background(CallTokens.HangUp)
-                    .clickable(role = Role.Button, onClickLabel = "통화 끊기") { controller.hangUp() }
-                    .semantics { contentDescription = "통화 끊기" },
+                    .clickable(role = Role.Button, onClickLabel = hangUpLabel) { controller.hangUp() }
+                    .semantics { contentDescription = hangUpLabel },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.CallEnd, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
         }

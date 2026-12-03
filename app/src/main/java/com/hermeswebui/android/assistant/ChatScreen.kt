@@ -36,16 +36,24 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import com.hermeswebui.android.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -91,7 +99,7 @@ import java.util.Locale
  * conversation with the quick panel (`AssistantScreen`), in the same rose style.
  */
 /** What the chats screen shows besides the conversation state: the list, the bots' pictures and the open tab. */
-internal class ChatsView(
+internal data class ChatsView(
     val chats: List<ChatRow>,
     val loading: Boolean,
     val avatars: Map<String, ImageBitmap>,
@@ -138,15 +146,15 @@ internal fun ChatScreen(
     chats: ChatsActions,
     menu: MenuView,
     menuActions: MenuActions,
+    room: RoomScreenModel,
 ) {
-    val context = LocalContext.current
-    val calm = remember {
-        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
+    SyncRoseTheme()
+    val calm = rememberCalmMotion()
     // The open chat's bot: the profile it belongs to, else the server's own.
     val botRow = state.bot
     val botName = botRow?.title ?: state.profile
-    val bot = botName?.let { Bot(it, view.avatars[view.avatarKey(botRow?.name ?: state.profile.orEmpty())]) }
+    val botAvatar = botName?.let { view.avatars[view.avatarKey(botRow?.name ?: state.profile.orEmpty())] }
+    val bot = remember(botName, botAvatar) { botName?.let { Bot(it, botAvatar) } }
     CompositionLocalProvider(
         LocalCalmMotion provides calm, LocalBot provides bot, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = HermesFonts.family),
@@ -155,16 +163,19 @@ internal fun ChatScreen(
             when (view.pane) {
                 Pane.LIST -> chats.onExit()
                 Pane.CHAT -> chats.onBackToList()
+                Pane.ROOM -> room.actions.onBack()
                 Pane.MENU -> menuActions.onPane(Pane.LIST)
                 else -> menuActions.onPane(Pane.MENU)
             }
         }
+        val stateHolder = rememberSaveableStateHolder()
         Box(Modifier.fillMaxSize().background(Rose.Panel)) {
             DotGrid(Modifier.fillMaxWidth().height(180.dp))
             Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
                 when (view.pane) {
                     Pane.CHAT -> ChatPane(state, draft, mode, photos, preparing, models, actions, bot, chats.onBackToList, actions.onNewChat)
-                    Pane.LIST -> ListPane(state, actions, view, chats)
+                    Pane.LIST -> stateHolder.SaveableStateProvider("list") { ListPane(state, actions, view, chats) }
+                    Pane.ROOM -> RoomPane(room)
                     else -> MenuPanes(view.pane, menu, menuActions)
                 }
             }
@@ -181,9 +192,9 @@ private fun HeaderRail(onVoice: () -> Unit, onNew: () -> Unit, onMenu: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        RailAction(Icons.Rounded.Mic, "음성 대화 시작", primary = true, onClick = onVoice)
-        RailAction(Icons.Rounded.Add, "새 대화", onClick = onNew)
-        RailAction(Icons.Rounded.Menu, "메뉴", onClick = onMenu)
+        RailAction(Icons.Rounded.Mic, stringResource(R.string.chat_action_voice_start), primary = true, onClick = onVoice)
+        RailAction(Icons.Rounded.Add, stringResource(R.string.chat_action_new), onClick = onNew)
+        RailAction(Icons.Rounded.Menu, stringResource(R.string.chat_action_menu), onClick = onMenu)
     }
 }
 
@@ -262,7 +273,11 @@ private fun ColumnScope.ListPane(state: AssistantState, actions: AssistantAction
     LaunchedEffect(pager, tabs) {
         snapshotFlow { pager.currentPage }.drop(1).collect { page -> if (page in tabs.indices) chats.onTab(tabs[page]) }
     }
-    LaunchedEffect(pager.currentPage) { chips.animateScrollToItem((pager.currentPage - 1).coerceAtLeast(0)) }
+    LaunchedEffect(pager.currentPage, bots.size) {
+        if (!shouldCollapseBotTabs(bots.size)) {
+            chips.animateScrollToItem((pager.currentPage - 1).coerceAtLeast(0))
+        }
+    }
     // A running chat's row is read again while the list is on screen, so it stops blinking when it ends.
     val anyRunning = view.chats.any { it.running }
     LaunchedEffect(anyRunning) {
@@ -272,24 +287,78 @@ private fun ColumnScope.ListPane(state: AssistantState, actions: AssistantAction
         }
     }
     val main = state.profiles.firstOrNull { it.own }?.title
-    LazyRow(
-        state = chips,
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-    ) {
-        items(tabs.size, key = { tabs[it] ?: "" }) { index ->
-            val selected = pager.currentPage == index
-            val go = { scope.launch { pager.animateScrollToPage(index) }; Unit }
-            when (val tab = tabs[index]) {
-                ChatsView.ALL -> TabChip("전체", null, selected, picture = false, onClick = go)
-                // The main bot: the server's own profile, by the name its answers carry.
-                null -> TabChip(main?.let { "@$it" } ?: "일반", view.avatars[view.avatarKey(own ?: "default")], selected, onClick = go)
-                else -> TabChip("@${bots.firstOrNull { it.name == tab }?.title ?: tab}", view.avatars[view.avatarKey(tab)], selected, onClick = go)
+    val collapseBots = shouldCollapseBotTabs(bots.size)
+    var showBotSheet by remember { mutableStateOf(false) }
+    val activeTab = tabs.getOrNull(pager.currentPage)
+    if (collapseBots) {
+        val activeBot = activeTab?.takeIf { it != ChatsView.ALL }?.let { name -> bots.firstOrNull { it.name == name } }
+        LazyRow(
+            state = chips,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+        ) {
+            item(key = ChatsView.ALL) {
+                TabChip(stringResource(R.string.chat_tab_all), null, activeTab == ChatsView.ALL, picture = false) {
+                    scope.launch { pager.animateScrollToPage(0) }
+                }
+            }
+            item(key = "main") {
+                TabChip(main?.let { "@$it" } ?: stringResource(R.string.chat_tab_general), view.avatars[view.avatarKey(own ?: "default")], activeTab == null) {
+                    scope.launch { pager.animateScrollToPage(1) }
+                }
+            }
+            if (activeBot != null) {
+                item(key = "active-${activeBot.name}") {
+                    TabChip("@${activeBot.title}", view.avatars[view.avatarKey(activeBot.name)], selected = true) {
+                        showBotSheet = true
+                    }
+                }
+            }
+            item(key = "bot-picker") {
+                TabChip(
+                    label = stringResource(R.string.chat_tab_bots_count, bots.size),
+                    image = null,
+                    selected = false,
+                    picture = false,
+                    trailingIcon = Icons.Rounded.ExpandMore,
+                ) { showBotSheet = true }
+            }
+        }
+    } else {
+        LazyRow(
+            state = chips,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+        ) {
+            items(tabs.size, key = { tabs[it] ?: "" }) { index ->
+                val selected = pager.currentPage == index
+                val go = { scope.launch { pager.animateScrollToPage(index) }; Unit }
+                when (val tab = tabs[index]) {
+                    ChatsView.ALL -> TabChip(stringResource(R.string.chat_tab_all), null, selected, picture = false, onClick = go)
+                    // The main bot: the server's own profile, by the name its answers carry.
+                    null -> TabChip(main?.let { "@$it" } ?: stringResource(R.string.chat_tab_general), view.avatars[view.avatarKey(own ?: "default")], selected, onClick = go)
+                    else -> TabChip("@${bots.firstOrNull { it.name == tab }?.title ?: tab}", view.avatars[view.avatarKey(tab)], selected, onClick = go)
+                }
             }
         }
     }
-    SearchField(query, { query = it }, "대화 찾기", Modifier.padding(horizontal = 20.dp).padding(top = 12.dp))
+    if (showBotSheet && collapseBots) {
+        BotPickerSheet(
+            bots = bots,
+            chats = view.chats,
+            selectedBot = activeTab?.takeIf { it != ChatsView.ALL },
+            avatar = { name -> view.avatars[view.avatarKey(name)] },
+            onDismiss = { showBotSheet = false },
+            onSelect = { name ->
+                showBotSheet = false
+                val target = tabs.indexOf(name)
+                if (target >= 0) scope.launch { pager.animateScrollToPage(target) }
+            },
+        )
+    }
+    SearchField(query, { query = it }, stringResource(R.string.chat_search_hint), Modifier.padding(horizontal = 20.dp).padding(top = 12.dp))
     Box(Modifier.padding(horizontal = 20.dp).padding(top = 10.dp)) { Banner(state.link, actions) }
     Notice(view.notice, chats.onNoticeShown)
 
@@ -314,24 +383,51 @@ private fun ColumnScope.ListPane(state: AssistantState, actions: AssistantAction
     }
     deleting?.let { row ->
         ConfirmDialog(
-            title = "이 대화를 지울까요?",
-            body = "\"${row.title ?: "제목 없는 대화"}\"\n\nHermes에서 완전히 지워져요. 다른 기기에서도 사라지고 되돌릴 수 없어요.",
-            confirm = "지우기",
+            title = stringResource(R.string.chat_delete_title),
+            body = stringResource(R.string.chat_delete_body, row.title ?: stringResource(R.string.chat_untitled)),
+            confirm = stringResource(R.string.chat_delete_confirm),
             onDismiss = { deleting = null },
         ) {
             deleting = null
             chats.onDelete(row)
         }
     }
+    val listStateHolder = rememberSaveableStateHolder()
     val needle = query.trim()
     HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), key = { tabs.getOrNull(it) ?: "" }) { page ->
-        ChatList(tabs.getOrNull(page), state.profiles, view, own, needle, onAct = { acting = it }, onOpen = chats.onOpen)
+        val tab = tabs.getOrNull(page)
+        listStateHolder.SaveableStateProvider("tab-${tab ?: "main"}") {
+            ChatList(tab, state.profiles, view, own, needle, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew)
+        }
     }
+}
+
+internal fun chatSections(rows: List<ChatRow>, tab: String?, strings: StringResolver): List<Pair<String, List<ChatRow>>> {
+    val all = if (tab == ChatsView.ALL) listOf(strings.get(R.string.chat_tab_all) to rows.sortedByDescending { it.lastActiveAt ?: 0.0 }) else {
+        val messaging = rows.filter { it.kind == ChatKind.MESSAGING }.groupBy { it.source ?: "messaging" }
+        listOf(
+            strings.get(R.string.chat_section_bot) to rows.filter { it.kind == ChatKind.BOT },
+            strings.get(R.string.chat_section_room) to rows.filter { it.kind == ChatKind.ROOM },
+            strings.get(R.string.chat_section_app) to rows.filter { it.kind == ChatKind.CHAT }.sortedByDescending { it.pinned },
+        ) +
+            messaging.map { (source, threads) -> platformLabel(source, strings) to threads } +
+            listOf(strings.get(R.string.chat_section_cron) to rows.filter { it.kind == ChatKind.CRON })
+    }
+    return all.filter { it.second.isNotEmpty() }
 }
 
 /** One tab's chats. [tab] is [ChatsView.ALL], null for the main bot, or a bot's profile name. */
 @Composable
-private fun ChatList(tab: String?, profiles: List<ProfileRow>, view: ChatsView, own: String?, needle: String, onAct: (ChatRow) -> Unit, onOpen: (ChatRow) -> Unit) {
+private fun ChatList(
+    tab: String?,
+    profiles: List<ProfileRow>,
+    view: ChatsView,
+    own: String?,
+    needle: String,
+    onAct: (ChatRow) -> Unit,
+    onOpen: (ChatRow) -> Unit,
+    onNew: () -> Unit,
+) {
     val rows = remember(view.chats, tab, own, needle, profiles) {
         fun general(row: ChatRow) = if (own != null) row.profile == null || row.profile == own else row.defaultProfile
         // A bot's standing chat is not among the recent chats: it heads its bot's tab and joins the full list.
@@ -341,31 +437,35 @@ private fun ChatList(tab: String?, profiles: List<ProfileRow>, view: ChatsView, 
         }
         (standing + view.chats
             .filter { tab == ChatsView.ALL || (if (tab == null) general(it) else it.profile == tab) }
+            .filter { it.kind != ChatKind.ROOM || tab == ChatsView.ALL || tab == null }
             .filter { row -> standing.none { it.id == row.id && it.profile == row.profile } })
             .filter { needle.isEmpty() || it.title.orEmpty().contains(needle, true) || it.preview.orEmpty().contains(needle, true) }
     }
+    val strings = rememberStringResolver()
     // Bot chat, app chats, each messaging platform and cron runs are separate sections, in that order.
-    val sections = remember(rows, tab) {
-        // The full list is one run of every kind of chat, the newest at the top.
-        if (tab == ChatsView.ALL) return@remember listOf("전체" to rows.sortedByDescending { it.lastActiveAt ?: 0.0 })
-        val messaging = rows.filter { it.kind == ChatKind.MESSAGING }.groupBy { it.source ?: "messaging" }
-        listOf("봇 채팅" to rows.filter { it.kind == ChatKind.BOT }, "대화" to rows.filter { it.kind == ChatKind.CHAT }.sortedByDescending { it.pinned }) +
-            messaging.map { (source, threads) -> platformLabel(source) to threads } +
-            listOf("크론 작업" to rows.filter { it.kind == ChatKind.CRON })
-    }.filter { it.second.isNotEmpty() }
+    val sections = remember(rows, tab, strings) { chatSections(rows, tab, strings) }
     when {
         rows.isEmpty() && view.loading -> Box(Modifier.fillMaxSize().padding(top = 40.dp), contentAlignment = Alignment.TopCenter) { ThinkingIndicator() }
-        rows.isEmpty() -> EmptyState(if (needle.isEmpty()) "아직 대화가 없어요" else "찾는 대화가 없어요")
-        else -> LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
-            sections.forEach { (title, chatRows) ->
-                item(key = "section-$title") { SectionTitle(title, "${chatRows.size}", Modifier.padding(start = 10.dp, top = 14.dp, bottom = 2.dp)) }
-                items(chatRows, key = { "${it.kind}/${it.profile}/${it.id}" }) { row ->
-                    ChatRowItem(
-                        row, view.avatars[view.avatarKey(row.profile ?: own ?: "default")],
-                        tag = kindTag(row).takeIf { tab == ChatsView.ALL },
-                        // A bot's standing chat is the bot itself; it is not renamed or removed from here.
-                        onLongClick = { onAct(row) }.takeIf { row.kind != ChatKind.BOT },
-                    ) { onOpen(row) }
+        rows.isEmpty() && needle.isEmpty() -> EmptyState(
+            text = stringResource(R.string.chat_empty_title),
+            description = stringResource(R.string.chat_empty_description),
+            actionLabel = stringResource(R.string.chat_action_new),
+            onAction = onNew,
+        )
+        rows.isEmpty() -> EmptyState(stringResource(R.string.chat_search_empty))
+        else -> {
+            val listState = rememberLazyListState()
+            LazyColumn(state = listState, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
+                sections.forEach { (title, chatRows) ->
+                    item(key = "section-$title", contentType = "section") { SectionTitle(title, "${chatRows.size}", Modifier.padding(start = 10.dp, top = 14.dp, bottom = 2.dp)) }
+                    items(chatRows, key = { "${it.kind}/${it.profile}/${it.id}" }, contentType = { "chat" }) { row ->
+                        ChatRowItem(
+                            row, view.avatars[view.avatarKey(row.profile ?: own ?: "default")],
+                            tag = kindTag(row, strings).takeIf { tab == ChatsView.ALL },
+                            // A bot's standing chat is the bot itself; it is not renamed or removed from here.
+                            onLongClick = { onAct(row) }.takeIf { row.kind != ChatKind.BOT && row.kind != ChatKind.ROOM },
+                        ) { onOpen(row) }
+                    }
                 }
             }
         }
@@ -377,12 +477,12 @@ private fun ChatList(tab: String?, profiles: List<ProfileRow>, view: ChatsView, 
 private fun ChatSheet(row: ChatRow, onDismiss: () -> Unit, onRename: () -> Unit, onPin: () -> Unit, onArchive: () -> Unit, onDelete: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Rose.Panel).border(1.dp, Rose.Border, RoundedCornerShape(26.dp)).padding(vertical = 10.dp)) {
-            Text(row.title ?: "제목 없는 대화", style = RoseType.Body.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            Text(row.title ?: stringResource(R.string.chat_untitled), style = RoseType.Body.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 22.dp).padding(top = 10.dp, bottom = 8.dp))
-            SheetRow(Icons.Rounded.Edit, "이름 변경", onClick = onRename)
-            SheetRow(Icons.Rounded.PushPin, if (row.pinned) "고정 해제" else "맨 위에 고정", onClick = onPin)
-            SheetRow(Icons.Rounded.Archive, "보관", "목록에서 숨겨요. 메뉴의 보관한 대화에서 꺼낼 수 있어요", onClick = onArchive)
-            SheetRow(Icons.Rounded.DeleteOutline, "삭제", strong = true, onClick = onDelete)
+            SheetRow(Icons.Rounded.Edit, stringResource(R.string.chat_sheet_rename), onClick = onRename)
+            SheetRow(Icons.Rounded.PushPin, stringResource(if (row.pinned) R.string.chat_sheet_unpin else R.string.chat_sheet_pin), onClick = onPin)
+            SheetRow(Icons.Rounded.Archive, stringResource(R.string.chat_sheet_archive), stringResource(R.string.chat_sheet_archive_detail), onClick = onArchive)
+            SheetRow(Icons.Rounded.DeleteOutline, stringResource(R.string.chat_sheet_delete), strong = true, onClick = onDelete)
         }
     }
 }
@@ -412,7 +512,7 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (Stri
             Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Rose.Panel).border(1.dp, Rose.Border, RoundedCornerShape(26.dp)).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("이름 변경", style = RoseType.Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
+            Text(stringResource(R.string.chat_sheet_rename), style = RoseType.Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
             BasicTextField(
                 title, { title = it.copy(text = it.text.take(120)) }, singleLine = true, textStyle = RoseType.Body.copy(fontSize = 15.5.sp),
                 cursorBrush = SolidColor(Rose.Deep),
@@ -420,43 +520,148 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (Stri
                     .border(1.dp, Rose.Rose, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("취소", filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
-                PillButton("바꾸기", filled = true, modifier = Modifier.weight(1f).alpha(if (ready) 1f else 0.45f)) { if (ready) onRename(title.text.trim()) }
+                PillButton(stringResource(R.string.chat_action_cancel), filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
+                PillButton(stringResource(R.string.chat_rename_confirm), filled = true, modifier = Modifier.weight(1f).alpha(if (ready) 1f else 0.45f)) { if (ready) onRename(title.text.trim()) }
             }
         }
     }
 }
 
 /** What kind of chat a row of the full list is; an ordinary chat needs no tag. */
-private fun kindTag(row: ChatRow): String? = when (row.kind) {
-    ChatKind.BOT -> "봇"
-    ChatKind.MESSAGING -> platformLabel(row.source ?: "messaging")
-    ChatKind.CRON -> "크론"
+internal fun kindTag(row: ChatRow, strings: StringResolver): String? = when (row.kind) {
+    ChatKind.BOT -> strings.get(R.string.chat_tag_bot)
+    ChatKind.MESSAGING -> platformLabel(row.source ?: "messaging", strings)
+    ChatKind.CRON -> strings.get(R.string.chat_tag_cron)
+    ChatKind.ROOM -> strings.get(R.string.chat_tag_room)
     ChatKind.CHAT -> null
 }
 
 /** A messaging source as its section title. */
-private fun platformLabel(source: String): String = when (source) {
-    "telegram" -> "텔레그램"
-    "discord" -> "디스코드"
-    "slack" -> "슬랙"
-    "whatsapp" -> "왓츠앱"
-    "email" -> "이메일"
-    "sms" -> "문자"
+private fun platformLabel(source: String, strings: StringResolver): String = when (source) {
+    "telegram" -> strings.get(R.string.chat_platform_telegram)
+    "discord" -> strings.get(R.string.chat_platform_discord)
+    "slack" -> strings.get(R.string.chat_platform_slack)
+    "whatsapp" -> strings.get(R.string.chat_platform_whatsapp)
+    "email" -> strings.get(R.string.chat_platform_email)
+    "sms" -> strings.get(R.string.chat_platform_sms)
     else -> source.replaceFirstChar { it.uppercase() }
 }
 
+internal const val BOT_SHEET_THRESHOLD = 5
+internal const val BOT_SHEET_SEARCH_THRESHOLD = 8
+
+internal fun shouldCollapseBotTabs(botCount: Int): Boolean = botCount >= BOT_SHEET_THRESHOLD
+
+internal fun shouldShowBotSheetSearch(botCount: Int): Boolean = botCount >= BOT_SHEET_SEARCH_THRESHOLD
+
+internal fun botChatCount(bot: ProfileRow, chats: List<ChatRow>): Int {
+    val matching = chats.filter { it.profile == bot.name }
+    val standing = bot.chat?.takeIf { s -> matching.none { it.id == s.id && it.profile == s.profile } }
+    return matching.size + if (standing != null) 1 else 0
+}
+
+internal fun sortBotsByRecentActivity(bots: List<ProfileRow>, chats: List<ChatRow>): List<ProfileRow> {
+    val latestByBot = bots.associate { bot ->
+        val matching = chats.filter { it.profile == bot.name }
+        val standing = bot.chat?.takeIf { s -> matching.none { it.id == s.id && it.profile == s.profile } }
+        val latest = (listOfNotNull(standing) + matching).mapNotNull { it.lastActiveAt }.maxOrNull()
+        bot.name to latest
+    }
+    return bots.withIndex().sortedWith(
+        compareByDescending<IndexedValue<ProfileRow>> { latestByBot[it.value.name] != null }
+            .thenByDescending { latestByBot[it.value.name] ?: Double.NEGATIVE_INFINITY }
+            .thenBy { it.index },
+    ).map { it.value }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TabChip(label: String, image: ImageBitmap?, selected: Boolean, picture: Boolean = true, onClick: () -> Unit) {
+private fun BotPickerSheet(
+    bots: List<ProfileRow>,
+    chats: List<ChatRow>,
+    selectedBot: String?,
+    avatar: (String) -> ImageBitmap?,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val sorted = remember(bots, chats) { sortBotsByRecentActivity(bots, chats) }
+    val filtered = remember(sorted, query) {
+        val needle = query.trim()
+        if (needle.isEmpty()) sorted else sorted.filter { it.title.contains(needle, ignoreCase = true) || it.name.contains(needle, ignoreCase = true) }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        containerColor = Rose.Panel,
+        scrimColor = Rose.Scrim,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Text(
+                stringResource(R.string.chat_bot_sheet_title),
+                style = RoseType.Body.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+            if (shouldShowBotSheetSearch(bots.size)) {
+                SearchField(query, { query = it }, stringResource(R.string.chat_bot_search_hint), Modifier.padding(bottom = 12.dp))
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(filtered, key = { it.name }) { bot ->
+                    val selected = bot.name == selectedBot
+                    val count = remember(bot, chats) { botChatCount(bot, chats) }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selected) Rose.Bubble else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable(role = Role.Button) { onSelect(bot.name) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BotAvatar(avatar(bot.name), 40.dp)
+                        Text(
+                            "@${bot.title}",
+                            style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 12.dp).weight(1f),
+                        )
+                        Text("$count", style = RoseType.Meta, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                        if (selected) {
+                            Icon(Icons.Rounded.Check, stringResource(R.string.chat_selected), tint = Rose.Deep, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabChip(
+    label: String,
+    image: ImageBitmap?,
+    selected: Boolean,
+    picture: Boolean = true,
+    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier.heightIn(min = 50.dp).clip(RoundedCornerShape(25.dp)).background(if (selected) Rose.Bubble else Rose.Field)
             .border(1.dp, if (selected) Rose.Rose else Rose.Border, RoundedCornerShape(25.dp))
-            .clickable(role = Role.Tab, onClick = onClick).padding(start = if (picture) 5.dp else 16.dp, end = if (picture) 14.dp else 16.dp),
+            .clickable(role = Role.Tab, onClick = onClick).padding(start = if (picture) 5.dp else 16.dp, end = if (picture || trailingIcon != null) 14.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (picture) BotAvatar(image, 40.dp)
         Text(label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) Rose.ChipText else Rose.Text, maxLines = 1, modifier = Modifier.padding(start = if (picture) 7.dp else 0.dp))
+        if (trailingIcon != null) {
+            Icon(trailingIcon, null, tint = if (selected) Rose.ChipText else Rose.Muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
+        }
     }
 }
 
@@ -465,7 +670,11 @@ private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, tag: String?, onLongC
     val haptics = LocalHapticFeedback.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick?.let { act -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); act() } })
+            .combinedClickable(
+                onClick = onClick,
+                onLongClickLabel = if (onLongClick != null) stringResource(R.string.chat_row_long_click_label) else null,
+                onLongClick = onLongClick?.let { act -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); act() } },
+            )
             .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -473,8 +682,8 @@ private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, tag: String?, onLongC
         BotAvatar(image, 46.dp)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (row.pinned && row.kind != ChatKind.BOT) Icon(Icons.Rounded.PushPin, "고정됨", tint = Rose.Rose, modifier = Modifier.padding(end = 5.dp).size(14.dp))
-                Text(row.title ?: "제목 없는 대화", style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = if (row.unread) FontWeight.Bold else FontWeight.Medium),
+                if (row.pinned && row.kind != ChatKind.BOT) Icon(Icons.Rounded.PushPin, stringResource(R.string.chat_pinned_cd), tint = Rose.Rose, modifier = Modifier.padding(end = 5.dp).size(14.dp))
+                Text(row.title ?: stringResource(R.string.chat_untitled), style = RoseType.Body.copy(fontSize = 15.5.sp, fontWeight = if (row.unread) FontWeight.Bold else FontWeight.Medium),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (tag != null) Text(tag, style = RoseType.Meta.copy(color = Rose.ChipText), maxLines = 1,
                     modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(8.dp)).background(Rose.Soft).padding(horizontal = 6.dp, vertical = 2.dp))
@@ -485,7 +694,8 @@ private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, tag: String?, onLongC
             }
             row.preview?.let { Text(it, style = RoseType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)) }
         }
-        row.lastActiveAt?.let { Text(ago(it), style = RoseType.Meta, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
+        val strings = rememberStringResolver()
+        row.lastActiveAt?.let { Text(ago(it, strings), style = RoseType.Meta, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
     }
 }
 
@@ -506,10 +716,10 @@ private fun ColumnScope.ChatPane(
     val connecting = state.link is AssistantLink.Minting || state.link is AssistantLink.Connecting || state.link is AssistantLink.Attaching
     val fresh = state.storedId == null && state.turns.isEmpty()
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "대화 목록", onClick = onBack)
+        RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.chat_list_cd), onClick = onBack)
         if (bot != null) BotAvatar(bot.image, 42.dp, Modifier.padding(start = 2.dp))
         Column(Modifier.padding(start = if (bot != null) 9.dp else 4.dp).weight(1f)) {
-            Text(state.title ?: if (fresh) "새 대화" else "대화", style = RoseType.Body.copy(fontSize = 16.5.sp, fontWeight = FontWeight.Bold),
+            Text(state.title ?: stringResource(if (fresh) R.string.chat_action_new else R.string.chat_title_default), style = RoseType.Body.copy(fontSize = 16.5.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val (label, color) = if (turn != null) "WRITING" to Rose.Deep else linkLabel(state.link)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -519,7 +729,7 @@ private fun ColumnScope.ChatPane(
             }
         }
         if (fresh) ModelChip(models, actions)
-        else RoundIcon(Icons.Rounded.Add, "새 대화", filled = true, onClick = onNew)
+        else RoundIcon(Icons.Rounded.Add, stringResource(R.string.chat_action_new), filled = true, onClick = onNew)
     }
     Box(Modifier.weight(1f).padding(horizontal = 20.dp)) {
         when {
@@ -527,10 +737,10 @@ private fun ColumnScope.ChatPane(
             state.opening -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ThinkingIndicator() }
             else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("반가워요", style = RoseType.Label)
+                    Text(stringResource(R.string.chat_greeting_eyebrow), style = RoseType.Label)
                     BeatingHeart(Modifier.padding(start = 6.dp))
                 }
-                Text("무엇을 도와드릴까요?", style = RoseType.Greeting, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+                Text(stringResource(R.string.chat_greeting_prompt), style = RoseType.Greeting, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(80.dp))
             }
         }
@@ -538,14 +748,20 @@ private fun ColumnScope.ChatPane(
     Footer(state, draft, mode, photos, preparing, conversation = true, actions = actions)
 }
 
+private val SHORT_DATE_FORMATS = ThreadLocal.withInitial { mutableMapOf<String, SimpleDateFormat>() }
+
 /** How long ago [seconds] (Unix time) was, in the short form a list row has room for. */
-internal fun ago(seconds: Double, now: Long = System.currentTimeMillis()): String {
+internal fun ago(seconds: Double, strings: StringResolver, now: Long = System.currentTimeMillis()): String {
     val minutes = (now / 1_000 - seconds.toLong()) / 60
     return when {
-        minutes < 1 -> "방금"
-        minutes < 60 -> "${minutes}분 전"
-        minutes < 24 * 60 -> "${minutes / 60}시간 전"
-        minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)}일 전"
-        else -> SimpleDateFormat("M월 d일", Locale.KOREA).format(Date(seconds.toLong() * 1_000))
+        minutes < 1 -> strings.get(R.string.chat_time_just_now)
+        minutes < 60 -> strings.get(R.string.chat_time_minutes_ago, minutes)
+        minutes < 24 * 60 -> strings.get(R.string.chat_time_hours_ago, minutes / 60)
+        minutes < 7 * 24 * 60 -> strings.get(R.string.chat_time_days_ago, minutes / (24 * 60))
+        else -> {
+            val pattern = strings.get(R.string.chat_time_short_date)
+            val format = SHORT_DATE_FORMATS.get()!!.getOrPut(pattern) { SimpleDateFormat(pattern, Locale.KOREA) }
+            format.format(Date(seconds.toLong() * 1_000))
+        }
     }
 }

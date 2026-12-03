@@ -22,6 +22,8 @@ sealed interface AssistantFrame {
         val sessionId: String? = null,
         val storedId: String? = null,
         val running: Boolean? = null,
+        /** `session.resume` status (e.g. "complete", "error", "interrupted", "idle", "running"). */
+        val status: String? = null,
         /** `profiles.describe`의 SOUL.md 본문. 앱은 읽기만 한다. */
         val soul: String? = null,
         /** The newest assistant text of a transcript reply, and the user text it answered. */
@@ -39,6 +41,8 @@ sealed interface AssistantFrame {
         val asset: String? = null,
         /** The whole `result` object, for replies read by their own fields (slash commands). */
         val result: JSONObject? = null,
+        /** An error's `data` object (`groups.send` marks a refusal that posted nothing `admitted: false`). */
+        val errorData: JSONObject? = null,
     ) : AssistantFrame {
         val ok: Boolean get() = errorCode == null && errorMessage == null
     }
@@ -60,6 +64,9 @@ sealed interface AssistantFrame {
 
     /** A request only a window showing the session can answer; the panel declines it. */
     data class WindowRequest(val rpcId: RpcId) : AssistantFrame
+
+    /** `groups.changed` broadcast; [roomIds] is null on process-wide changes (every open room re-reads). */
+    data class GroupsChanged(val roomIds: Set<String>?) : AssistantFrame
 }
 
 /**
@@ -79,7 +86,7 @@ object AssistantProtocol {
     /** [setup] pins this chat's model and reasoning only; Hermes's own settings are left as they are. */
     fun create(id: Int, authority: Boolean, requestId: String, setup: ChatSetup = ChatSetup(), profile: String? = null): String =
         call(id, "session.create", profile, JSONObject().apply {
-            if (authority) put("request_id", requestId)
+            if (authority) put("request_id", requestId) else put("idempotency_key", requestId)
             setup.model?.let { put("model", it.model).put("provider", it.provider) }
             setup.effort?.let { put("reasoning_effort", it) }
         })
@@ -184,6 +191,19 @@ object AssistantProtocol {
         GatewayProtocol.choiceFor(if (allow) Decision.ALLOW else Decision.DENY, request.choices)
             ?.let { GatewayProtocol.encodeApprovalAnswer(request.rpcId, it) }
 
+    /** Encodes a clarify response for [request]; returns null if no question carries a valid qid or answer. */
+    fun clarifyAnswer(request: GatewayEvent.ClarifyRequested, answers: Map<String, String>): String? {
+        val validQids = request.questions.mapNotNull { it.qid }.toSet()
+        if (validQids.isEmpty()) return null
+        val filtered = linkedMapOf<String, String>()
+        for (qid in validQids) {
+            val value = answers[qid]?.trim()
+            if (!value.isNullOrEmpty()) filtered[qid] = value
+        }
+        if (filtered.isEmpty()) return null
+        return GatewayProtocol.encodeClarifyAnswers(request.rpcId, filtered)
+    }
+
     fun notShown(rpcId: RpcId): String = GatewayProtocol.encodeNotShown(rpcId)
 
     fun ping(id: String): String = GatewayProtocol.encodePing(id)
@@ -212,9 +232,16 @@ object AssistantProtocol {
                     if (sessionId == null || chunk.isNullOrEmpty()) return null
                     return AssistantFrame.Delta(sessionId, chunk, int(payload, "segment"), int(payload, "offset"))
                 }
+                "groups.changed" -> {
+                    val arr = payload.optJSONArray("room_ids")
+                    val roomIds = if (arr == null) null else (0 until arr.length()).mapNotNull {
+                        (arr.opt(it) as? String)?.takeIf { id -> id.isNotBlank() }
+                    }.toSet()
+                    return AssistantFrame.GroupsChanged(roomIds)
+                }
             }
         }
-        return when (val event = GatewayProtocol.parseInbound(raw)) {
+        return when (val event = GatewayProtocol.parseInbound(frame)) {
             is GatewayEvent.TurnEnded -> AssistantFrame.Completed(event.sessionId, event.outcome, event.text, event.error)
             is GatewayEvent.PromptRequest -> AssistantFrame.Request(event)
             is GatewayEvent.RequestCancelled -> AssistantFrame.Withdrawn(event.sessionId, event.rpcId, null)
@@ -224,9 +251,15 @@ object AssistantProtocol {
     }
 
     private fun parseReply(frame: JSONObject): AssistantFrame.Reply? {
-        val id = frame.opt("id") as? Int ?: return null
+        val id = when (val rawId = frame.opt("id")) {
+            is Int -> rawId
+            is Number -> rawId.toInt()
+            is String -> rawId.toIntOrNull()
+            else -> null
+        } ?: return null
         frame.optJSONObject("error")?.let { error ->
-            return AssistantFrame.Reply(id, errorCode = error.opt("code") as? Int ?: -1, errorMessage = text(error, "message"))
+            return AssistantFrame.Reply(id, errorCode = (error.opt("code") as? Number)?.toInt() ?: -1, errorMessage = text(error, "message"),
+                errorData = error.optJSONObject("data"))
         }
         val result = frame.optJSONObject("result") ?: return AssistantFrame.Reply(id)
         val info = result.optJSONObject("info") ?: JSONObject()
@@ -237,6 +270,7 @@ object AssistantProtocol {
             sessionId = text(result, "session_id"),
             storedId = text(result, "stored_session_id") ?: text(result, "session_key") ?: text(info, "stored_session_id"),
             running = (result.opt("running") as? Boolean) ?: (info.opt("running") as? Boolean),
+            status = text(result, "status") ?: text(info, "status"),
             lastAnswer = lastAnswer?.first,
             lastQuestion = lastText(messages, "user", before = lastAnswer?.second)?.first,
             attached = result.opt("attached") as? Boolean,

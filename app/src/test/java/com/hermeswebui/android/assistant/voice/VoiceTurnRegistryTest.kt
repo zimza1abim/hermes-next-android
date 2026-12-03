@@ -57,4 +57,12 @@ class VoiceTurnRegistryTest {
         assertThat(delivered).containsExactly("first:null")
         assertThat(registry.isWaiting("voice-call-1")).isFalse()
     }
+    @Test fun `clear cancels delivery without discarding later waiters`() {
+        registry.expect("old", waiter("old"))
+        registry.clear()
+        registry.expect("new", waiter("new"))
+        assertThat(registry.take("old")).isNull()
+        registry.take("new")!!.invoke(VoiceTurn("answer", null))
+        assertThat(delivered).containsExactly("new:answer")
+    }
 }

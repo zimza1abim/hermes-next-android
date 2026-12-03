@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.hermeswebui.android.MainActivity
@@ -21,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -72,7 +75,7 @@ class HermesReconnectService : Service() {
             return START_NOT_STICKY
         }
         val sessionTargetUrl = intent?.getStringExtra(EXTRA_SESSION_TARGET_URL)
-        val cookieHeader = intent?.getStringExtra(EXTRA_COOKIE_HEADER)
+        val cookieHeader = readCookieHeader(serverUrl)
         val sseTransportEnabled = intent?.getBooleanExtra(EXTRA_SSE_TRANSPORT_ENABLED, false) == true
         val isReconnecting = intent?.getBooleanExtra(EXTRA_IS_RECONNECTING, false) == true
         val showFullTextOnLockScreen =
@@ -111,16 +114,22 @@ class HermesReconnectService : Service() {
             isReconnecting = isReconnecting,
             approvalRequest = currentApprovalRequest
         )
-        HermesNotificationSlot.startService(this, notification, currentApprovalRequest != null) { combined ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    RECONNECT_NOTIFICATION_ID,
-                    combined,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                )
-            } else {
-                startForeground(RECONNECT_NOTIFICATION_ID, combined)
+        val started = startForegroundSafely {
+            HermesNotificationSlot.startService(this, notification, currentApprovalRequest != null) { combined ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        RECONNECT_NOTIFICATION_ID,
+                        combined,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    )
+                } else {
+                    startForeground(RECONNECT_NOTIFICATION_ID, combined)
+                }
             }
+        }
+        if (!started) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (intent?.action == ACTION_RESPOND_APPROVAL) {
@@ -144,6 +153,12 @@ class HermesReconnectService : Service() {
             )
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        runCatching { Log.w(TAG, "Reconnect foreground service hit system timeout (type=$fgsType); stopping") }
+        cancelSessionStream()
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -244,29 +259,31 @@ class HermesReconnectService : Service() {
 
         if (allowChoice != null) {
             builder.addAction(
-                0,
-                ApprovalActionSupport.labelForChoice(allowChoice),
-                buildApprovalActionPendingIntent(
-                    serverUrl = serverUrl,
-                    sessionId = sessionId,
-                    cookieHeader = activeCookieHeader,
-                    targetUrl = targetUrl,
-                    approvalId = approval.approvalId,
-                    choice = allowChoice
+                buildApprovalNotificationAction(
+                    label = ApprovalActionSupport.labelForChoice(allowChoice),
+                    pendingIntent = buildApprovalActionPendingIntent(
+                        serverUrl = serverUrl,
+                        sessionId = sessionId,
+                        targetUrl = targetUrl,
+                        approvalId = approval.approvalId,
+                        choice = allowChoice
+                    ),
+                    requireAuthentication = true
                 )
             )
         }
         if (denyChoice != null) {
             builder.addAction(
-                0,
-                getString(R.string.approval_action_deny),
-                buildApprovalActionPendingIntent(
-                    serverUrl = serverUrl,
-                    sessionId = sessionId,
-                    cookieHeader = activeCookieHeader,
-                    targetUrl = targetUrl,
-                    approvalId = approval.approvalId,
-                    choice = denyChoice
+                buildApprovalNotificationAction(
+                    label = getString(R.string.approval_action_deny),
+                    pendingIntent = buildApprovalActionPendingIntent(
+                        serverUrl = serverUrl,
+                        sessionId = sessionId,
+                        targetUrl = targetUrl,
+                        approvalId = approval.approvalId,
+                        choice = denyChoice
+                    ),
+                    requireAuthentication = false
                 )
             )
         }
@@ -275,7 +292,6 @@ class HermesReconnectService : Service() {
     private fun buildApprovalActionPendingIntent(
         serverUrl: String,
         sessionId: String,
-        cookieHeader: String?,
         targetUrl: String?,
         approvalId: String,
         choice: String
@@ -286,7 +302,6 @@ class HermesReconnectService : Service() {
             putExtra(EXTRA_SERVER_URL, serverUrl)
             putExtra(EXTRA_SESSION_ID, sessionId)
             putExtra(EXTRA_SESSION_TARGET_URL, targetUrl)
-            putExtra(EXTRA_COOKIE_HEADER, cookieHeader)
             putExtra(EXTRA_POLL_INTERVAL_SECONDS, activePollIntervalSeconds)
             putExtra(EXTRA_SSE_TRANSPORT_ENABLED, activeSseTransportEnabled)
             putExtra(EXTRA_IS_RECONNECTING, activeIsReconnecting)
@@ -351,7 +366,7 @@ class HermesReconnectService : Service() {
         ).orEmpty()
         val serverUrl = intent.getStringExtra(EXTRA_SERVER_URL)?.trim().orEmpty()
         val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)?.trim().orEmpty()
-        val cookieHeader = activeCookieHeader
+        val cookieHeader = readCookieHeader(serverUrl) ?: activeCookieHeader
 
         if (approvalId.isBlank() || requestedChoice.isBlank() || serverUrl.isBlank() || sessionId.isBlank()) {
             publishServiceState(
@@ -457,7 +472,7 @@ class HermesReconnectService : Service() {
         }
     }
 
-    private fun streamSessionUpdates(
+    private suspend fun streamSessionUpdates(
         baseUrl: String?,
         sessionId: String?,
         cookieHeader: String?,
@@ -469,66 +484,75 @@ class HermesReconnectService : Service() {
         streamGeneration: Long
     ) {
         if (!sseTransportEnabled || baseUrl.isNullOrBlank() || sessionId.isNullOrBlank()) {
-            if (!isReconnecting) {
-                stopSessionStream(streamGeneration)
-            }
+            stopSessionStream(streamGeneration)
             return
         }
 
         // Connect to the persistent /api/session/stream endpoint for real-time session updates.
         // This is the same endpoint the Hermes WebUI frontend uses for live chat rendering.
         // It remains open across multiple agent turns and provides durable session-scoped events.
-        val encodedSessionId = runCatching { URLEncoder.encode(sessionId, Charsets.UTF_8.name()) }.getOrNull() ?: return
-        val url = runCatching {
-            URI(baseUrl.trimEnd('/')).resolve("/api/session/stream?session_id=$encodedSessionId").toURL()
-        }.getOrNull() ?: return
-
-        val connection = (runCatching { url.openConnection() as HttpURLConnection }.getOrNull()) ?: return
-        activeStreamConnection = connection
-        try {
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 4_000
-            connection.readTimeout = 45_000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Accept", "text/event-stream")
-            if (!cookieHeader.isNullOrBlank()) {
-                connection.setRequestProperty("Cookie", cookieHeader)
-            }
-
-            val responseCode = connection.responseCode
-            val contentType = connection.contentType.orEmpty()
-            if (responseCode !in 200..299 || !contentType.contains("text/event-stream", ignoreCase = true)) {
-                if (!isReconnecting) {
-                    stopSessionStream(streamGeneration)
-                }
-                return
-            }
-
-            connection.inputStream.bufferedReader().use { reader ->
-                val shouldStop = consumeSse(
-                    reader = reader,
-                    baseUrl = baseUrl,
-                    sessionTargetUrl = sessionTargetUrl,
-                    pollIntervalSeconds = pollIntervalSeconds,
-                    showFullTextOnLockScreen = showFullTextOnLockScreen,
-                    isReconnecting = isReconnecting,
-                    streamGeneration = streamGeneration
-                )
-                if (shouldStop || !isReconnecting) {
-                    stopSessionStream(streamGeneration)
-                }
-            }
-        } catch (_: Exception) {
-            if (!isReconnecting) {
-                stopSessionStream(streamGeneration)
-            }
+        val encodedSessionId = runCatching { URLEncoder.encode(sessionId, Charsets.UTF_8.name()) }.getOrNull() ?: run {
+            stopSessionStream(streamGeneration)
             return
-        } finally {
-            // Only clear the shared reference if it still points at this connection: a concurrent
-            // relaunch may have already installed a newer one that must stay cancelable.
-            if (activeStreamConnection === connection) activeStreamConnection = null
-            connection.disconnect()
         }
+        val url = runCatching {
+            com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, "/api/session/stream?session_id=$encodedSessionId").toURL()
+        }.getOrNull() ?: run {
+            stopSessionStream(streamGeneration)
+            return
+        }
+
+        val maxAttempts = if (isReconnecting) MAX_STREAM_RECONNECT_ATTEMPTS else 1
+        var attempt = 0
+        while (attempt < maxAttempts && sessionStreamGeneration == streamGeneration) {
+            if (attempt > 0) {
+                delay(streamReconnectDelayMs(attempt))
+                if (sessionStreamGeneration != streamGeneration) return
+            }
+            attempt++
+            val freshCookie = readCookieHeader(baseUrl) ?: cookieHeader
+            val connection = (runCatching { url.openConnection() as HttpURLConnection }.getOrNull()) ?: continue
+            activeStreamConnection = connection
+            var terminalReached = false
+            try {
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 4_000
+                connection.readTimeout = 45_000
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("Accept", "text/event-stream")
+                if (!freshCookie.isNullOrBlank()) {
+                    connection.setRequestProperty("Cookie", freshCookie)
+                }
+
+                val responseCode = connection.responseCode
+                val contentType = connection.contentType.orEmpty()
+                if (responseCode !in 200..299 || !contentType.contains("text/event-stream", ignoreCase = true)) {
+                    if (!isReconnecting) break
+                    continue
+                }
+
+                connection.inputStream.bufferedReader().use { reader ->
+                    terminalReached = consumeSse(
+                        reader = reader,
+                        baseUrl = baseUrl,
+                        sessionTargetUrl = sessionTargetUrl,
+                        pollIntervalSeconds = pollIntervalSeconds,
+                        showFullTextOnLockScreen = showFullTextOnLockScreen,
+                        isReconnecting = isReconnecting,
+                        streamGeneration = streamGeneration
+                    )
+                }
+                if (terminalReached || !isReconnecting) break
+            } catch (_: Exception) {
+                if (!isReconnecting) break
+            } finally {
+                // Only clear the shared reference if it still points at this connection: a concurrent
+                // relaunch may have already installed a newer one that must stay cancelable.
+                if (activeStreamConnection === connection) activeStreamConnection = null
+                runCatching { connection.disconnect() }
+            }
+        }
+        stopSessionStream(streamGeneration)
     }
 
     private fun consumeSse(
@@ -661,7 +685,6 @@ class HermesReconnectService : Service() {
         private const val EXTRA_SERVER_URL = "extra.SERVER_URL"
         private const val EXTRA_SESSION_ID = "extra.SESSION_ID"
         private const val EXTRA_SESSION_TARGET_URL = "extra.SESSION_TARGET_URL"
-        private const val EXTRA_COOKIE_HEADER = "extra.COOKIE_HEADER"
         private const val EXTRA_SSE_TRANSPORT_ENABLED = "extra.SSE_TRANSPORT_ENABLED"
         private const val EXTRA_IS_RECONNECTING = "extra.IS_RECONNECTING"
         private const val EXTRA_SHOW_FULL_TEXT_ON_LOCK_SCREEN = "extra.SHOW_FULL_TEXT_ON_LOCK_SCREEN"
@@ -675,6 +698,38 @@ class HermesReconnectService : Service() {
         private const val ACTION_OPEN_NOTIFICATION_URL = "com.hermeswebui.android.OPEN_NOTIFICATION_URL"
         private const val EXTRA_NOTIFICATION_URL = "com.hermeswebui.android.extra.NOTIFICATION_URL"
         private const val TAG = "HermesReconnectService"
+        internal const val MAX_STREAM_RECONNECT_ATTEMPTS = 5
+
+        internal fun streamReconnectDelayMs(attempt: Int): Long {
+            val shift = (attempt - 1).coerceIn(0, 4)
+            return (2_000L shl shift).coerceAtMost(30_000L)
+        }
+
+        internal fun buildApprovalNotificationAction(
+            label: String,
+            pendingIntent: PendingIntent?,
+            requireAuthentication: Boolean
+        ): NotificationCompat.Action = NotificationCompat.Action.Builder(0, label, pendingIntent)
+            .setAuthenticationRequired(requireAuthentication)
+            .build()
+
+        internal fun startForegroundSafely(block: () -> Unit): Boolean = try {
+            block()
+            true
+        } catch (error: IllegalStateException) {
+            runCatching { Log.w(TAG, "Reconnect service could not enter the foreground", error) }
+            false
+        } catch (error: SecurityException) {
+            runCatching { Log.w(TAG, "Reconnect service foreground start refused", error) }
+            false
+        }
+
+        private fun readCookieHeader(serverUrl: String?): String? {
+            if (serverUrl.isNullOrBlank()) return null
+            return runCatching { CookieManager.getInstance().getCookie(serverUrl) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        }
 
         fun start(
             context: Context,
@@ -682,7 +737,7 @@ class HermesReconnectService : Service() {
             serverUrl: String,
             sessionId: String?,
             sessionTargetUrl: String?,
-            cookieHeader: String?,
+            @Suppress("UNUSED_PARAMETER") cookieHeader: String?,
             sseTransportEnabled: Boolean,
             isReconnecting: Boolean,
             showFullTextOnLockScreen: Boolean
@@ -692,12 +747,11 @@ class HermesReconnectService : Service() {
                 putExtra(EXTRA_SERVER_URL, serverUrl)
                 putExtra(EXTRA_SESSION_ID, sessionId)
                 putExtra(EXTRA_SESSION_TARGET_URL, sessionTargetUrl)
-                putExtra(EXTRA_COOKIE_HEADER, cookieHeader)
                 putExtra(EXTRA_SSE_TRANSPORT_ENABLED, sseTransportEnabled)
                 putExtra(EXTRA_IS_RECONNECTING, isReconnecting)
                 putExtra(EXTRA_SHOW_FULL_TEXT_ON_LOCK_SCREEN, showFullTextOnLockScreen)
             }
-            ContextCompat.startForegroundService(context, intent)
+            startForegroundSafely { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stop(context: Context) {

@@ -40,9 +40,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.RoseType
+import com.hermeswebui.android.assistant.StringResolver
+import com.hermeswebui.android.assistant.rememberStringResolver
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -74,33 +78,34 @@ fun CallTopBar(
             modifier = Modifier.combinedClickable(
                 onClick = {},
                 onLongClick = onSettings,
-                onLongClickLabel = "음성 설정",
+                onLongClickLabel = stringResource(R.string.voice_topbar_settings_label),
                 role = Role.Button,
             ),
         )
         Spacer(Modifier.size(CallTokens.StatusGap + 2.dp))
+        val strings = rememberStringResolver()
         Row(
             Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(CallTokens.StatusGap),
         ) {
             StatusDot(state, accent, CallTokens.StatusDot)
-            Text(callStatus(state), style = RoseType.Label.copy(fontSize = type.status, color = CallTokens.TextMuted), maxLines = 1)
+            Text(callStatus(state, strings), style = RoseType.Label.copy(fontSize = type.status, color = CallTokens.TextMuted), maxLines = 1)
         }
         CallTimer(startedAt)
     }
 }
 
 /** 기존 statusLine에서 Delegating의 요청문을 뺐다(칩으로 옮김). */
-fun callStatus(state: VoiceState): String = when (val p = state.phase) {
-    is VoicePhase.Delegating -> "Hermes가 확인 중"
+internal fun callStatus(state: VoiceState, strings: StringResolver): String = when (state.phase) {
+    is VoicePhase.Delegating -> strings.get(R.string.voice_status_delegating)
     VoicePhase.Listening -> when {
-        state.muted -> "음소거됨"
-        state.awaitingReply -> "생각하는 중"
-        else -> "듣고 있어요"
+        state.muted -> strings.get(R.string.voice_status_muted)
+        state.awaitingReply -> strings.get(R.string.voice_status_thinking)
+        else -> strings.get(R.string.voice_status_listening)
     }
-    VoicePhase.Connecting -> "연결하는 중"
-    else -> statusLine(state)
+    VoicePhase.Connecting -> strings.get(R.string.voice_status_connecting)
+    else -> statusLine(state, strings)
 }
 
 /** 타이머만 1초마다 재구성된다(화면 전체가 아니라). */
@@ -116,10 +121,11 @@ fun CallTimer(startedAt: Long) {
     }
     val text = formatClock(if (startedAt == 0L) 0 else now - startedAt)
     val shape = RoundedCornerShape(CallTokens.TimerRadius)
+    val elapsedCd = stringResource(R.string.voice_topbar_elapsed_cd, text)
     Box(
         Modifier.clip(shape).background(CallTokens.TimerBg).border(1.dp, CallTokens.TimerBorder, shape)
             .padding(horizontal = CallTokens.TimerPadH, vertical = CallTokens.TimerPadV)
-            .semantics { contentDescription = "통화 시간 $text" },
+            .semantics { contentDescription = elapsedCd },
     ) {
         Text(
             text,

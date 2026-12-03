@@ -81,10 +81,14 @@ class AssistantController private constructor(private val context: Context, priv
     }
 
     /** [done] runs on the main thread with the reply, or null when it failed. Null when no server is set. */
-    private fun readApi(path: String, done: (org.json.JSONObject?) -> Unit): SignInGate.Handle? {
+    private fun readApi(
+        path: String,
+        maxBodyBytes: Int = SignInGate.DEFAULT_MAX_BODY_BYTES,
+        done: (org.json.JSONObject?) -> Unit,
+    ): SignInGate.Handle? {
         val server = repository.getSettings("", "").serverUrl.takeIf { it.isNotBlank() } ?: return null
         val endpoint = MonitorEndpoint.from(server) ?: return null
-        return SignInGate.getJson(endpoint, path, server) { reply -> handler.post { done(reply) } }
+        return SignInGate.getJson(endpoint, path, server, maxBodyBytes = maxBodyBytes) { reply -> handler.post { done(reply) } }
     }
 
     fun setDraft(text: String) {
@@ -200,6 +204,8 @@ class AssistantController private constructor(private val context: Context, priv
         settleVoiceWaiters()
     }
 
+    fun cancelVoiceWaiters() = voiceTurns.clear()
+
     /** Called on every state change: answers the voice call for a turn that finished. */
     private fun settleVoiceWaiters() {
         if (voiceTurns.size == 0) return
@@ -282,7 +288,11 @@ class AssistantController private constructor(private val context: Context, priv
         return true
     }
 
-    private fun canLeave(leave: Boolean) = _state.value.let { !it.busy || (leave && it.leavable) }
+    private fun voiceOwnsChat() = this === Companion.chats &&
+        com.hermeswebui.android.assistant.voice.LiveController.running() != null
+
+    private fun canLeave(leave: Boolean) = !voiceOwnsChat() &&
+        _state.value.let { !it.busy || (leave && it.leavable) }
 
     /** Each bot's picture by profile name. The files are kept, so the pictures show before the socket is up. */
     val avatars = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
@@ -325,31 +335,49 @@ class AssistantController private constructor(private val context: Context, priv
             ?.asImageBitmap()
     }.getOrNull()
 
-    /** Images messages name, by source; at most a few dozen large pictures are kept. */
-    private val pictures = object : android.util.LruCache<String, ImageBitmap>(96 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
-    }
     /** Callers waiting for a source that is being fetched, so one image is fetched once. */
     private val waiting = mutableMapOf<String, MutableList<(ImageBitmap?) -> Unit>>()
+    private val imageCancels = mutableMapOf<String, () -> Unit>()
     private val fetcher = Executors.newFixedThreadPool(2) { Thread(it, "hermes-chat-images").apply { isDaemon = true } }
 
     /**
      * The image a message names: a `data:` URL, a web address, or a file on the Hermes machine, read with
-     * the sign-in. [done] runs on the main thread, with null when it cannot be read.
+     * the sign-in. [done] runs on the main thread, with null when it cannot be read. Returns a cancel handle.
      */
-    fun loadImage(source: String, done: (ImageBitmap?) -> Unit) {
-        pictures.get(source)?.let { return done(it) }
-        waiting[source]?.let { it += done; return }
+    fun loadImage(source: String, done: (ImageBitmap?) -> Unit): () -> Unit {
+        pictures.get(source)?.let {
+            done(it)
+            return {}
+        }
+        val cancel: () -> Unit = {
+            handler.post {
+                val waiters = waiting[source]
+                if (waiters != null) {
+                    waiters.remove(done)
+                    if (waiters.isEmpty()) {
+                        waiting.remove(source)
+                        imageCancels.remove(source)?.invoke()
+                    }
+                }
+            }
+        }
+        waiting[source]?.let {
+            it += done
+            return cancel
+        }
         waiting[source] = mutableListOf(done)
-        fetchBytes(source) { bytes ->
+        imageCancels[source] = fetchBytes(source) { bytes ->
+            if (!waiting.containsKey(source)) return@fetchBytes
             fetcher.execute {
                 val image = bytes?.let { AssistantMedia.picture(it) }
                 handler.post {
+                    imageCancels.remove(source)
                     image?.let { pictures.put(source, it) }
                     waiting.remove(source)?.forEach { it(image) }
                 }
             }
         }
+        return cancel
     }
 
     /**
@@ -394,38 +422,66 @@ class AssistantController private constructor(private val context: Context, priv
         return false
     }
 
-    /** The bytes an image source names, read on the main thread's behalf; [done] runs on the main thread. */
-    private fun fetchBytes(source: String, done: (ByteArray?) -> Unit) {
-        val finish: (ByteArray?) -> Unit = { bytes -> handler.post { done(bytes) } }
-        when {
-            source.startsWith("data:") -> finish(AssistantMedia.decodeDataUrl(source))
-            source.startsWith("http://") || source.startsWith("https://") -> fetcher.execute {
-                val direct = runCatching {
-                    (java.net.URL(source).openConnection() as java.net.HttpURLConnection).run {
-                        connectTimeout = 10_000
-                        readTimeout = 20_000
-                        try { if (responseCode == 200) inputStream.use { it.readBytes() } else null } finally { disconnect() }
-                    }
-                }.getOrNull()?.takeIf { AssistantMedia.picture(it, side = 32) != null }
-                if (direct != null) return@execute finish(direct)
-                // A phone that cannot reach the image host asks the Hermes machine that made the image.
+    /** The bytes an image source names, read on the main thread's behalf; [done] runs on the main thread. Returns a cancel function. */
+    private fun fetchBytes(source: String, done: (ByteArray?) -> Unit): () -> Unit {
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        var handle: SignInGate.Handle? = null
+        val finish: (ByteArray?) -> Unit = { bytes ->
+            if (!cancelled.get()) {
                 handler.post {
-                    readApi("/api/media/proxy?url=" + java.net.URLEncoder.encode(source, "UTF-8")) { reply ->
-                        finish(((reply?.opt("dataUrl") ?: reply?.opt("data_url")) as? String)?.let(AssistantMedia::decodeDataUrl))
-                    } ?: finish(null)
+                    if (!cancelled.get()) done(bytes?.takeIf { it.size <= MAX_MEDIA_BYTES })
+                }
+            }
+        }
+        when {
+            source.startsWith("data:") -> fetcher.execute {
+                if (!cancelled.get()) finish(AssistantMedia.decodeDataUrl(source))
+            }
+            source.startsWith("http://") || source.startsWith("https://") -> {
+                // Route remote HTTP(S) image URLs through the Hermes server proxy instead of opening
+                // direct phone-to-third-party connections (prevents IP leaks, LAN SSRF, and unbounded reads).
+                val proxyPath = mediaProxyPath(source)
+                if (proxyPath == null) {
+                    finish(null)
+                } else {
+                    handle = readApi(proxyPath, maxBodyBytes = MAX_MEDIA_PROXY_JSON_BYTES) { reply ->
+                        if (cancelled.get()) return@readApi
+                        val dataUrl = (reply?.opt("dataUrl") ?: reply?.opt("data_url")) as? String
+                        if (dataUrl == null) {
+                            finish(null)
+                        } else {
+                            fetcher.execute { if (!cancelled.get()) finish(AssistantMedia.decodeDataUrl(dataUrl)) }
+                        }
+                    }
+                    if (handle == null) finish(null)
                 }
             }
             else -> {
                 val path = if (source.startsWith("file://")) runCatching { java.net.URI(source).path }.getOrNull() ?: source.removePrefix("file://") else source
                 val encoded = java.net.URLEncoder.encode(path, "UTF-8")
                 val scope = _state.value.profile?.let { "&profile=" + java.net.URLEncoder.encode(it, "UTF-8") }.orEmpty()
-                readApi("/api/fs/read-data-url?path=$encoded$scope") { reply ->
-                    val bytes = (reply?.opt("dataUrl") as? String)?.let(AssistantMedia::decodeDataUrl)
-                    if (bytes != null) finish(bytes)
-                    // Older servers serve their media folders only through /api/media.
-                    else readApi("/api/media?path=$encoded") { media -> finish((media?.opt("data_url") as? String)?.let(AssistantMedia::decodeDataUrl)) } ?: finish(null)
-                } ?: finish(null)
+                handle = readApi("/api/fs/read-data-url?path=$encoded$scope") { reply ->
+                    if (cancelled.get()) return@readApi
+                    val dataUrl = reply?.opt("dataUrl") as? String
+                    if (dataUrl != null) {
+                        fetcher.execute { if (!cancelled.get()) finish(AssistantMedia.decodeDataUrl(dataUrl)) }
+                    } else {
+                        // Older servers serve their media folders only through /api/media.
+                        handle = readApi("/api/media?path=$encoded") { media ->
+                            if (cancelled.get()) return@readApi
+                            val fallbackUrl = media?.opt("data_url") as? String
+                            if (fallbackUrl == null) finish(null)
+                            else fetcher.execute { if (!cancelled.get()) finish(AssistantMedia.decodeDataUrl(fallbackUrl)) }
+                        }
+                        if (handle == null) finish(null)
+                    }
+                }
+                if (handle == null) finish(null)
             }
+        }
+        return {
+            cancelled.set(true)
+            handle?.cancel()
         }
     }
 
@@ -501,7 +557,10 @@ class AssistantController private constructor(private val context: Context, priv
         if (ids.isEmpty() || ids.all { lastLines[it] == text }) return
         ids.forEach { lastLines[it] = text }
         while (lastLines.size > MAX_LAST_LINES) lastLines.remove(lastLines.keys.first())
-        prefs.edit().putString(KEY_LAST_LINES, org.json.JSONObject(lastLines as Map<*, *>).toString()).apply()
+        val snapshot = HashMap(lastLines)
+        worker.execute {
+            prefs.edit().putString(KEY_LAST_LINES, org.json.JSONObject(snapshot as Map<*, *>).toString()).apply()
+        }
         chats.value = decorate(chats.value)
     }
 
@@ -518,13 +577,20 @@ class AssistantController private constructor(private val context: Context, priv
 
     fun approve(request: com.hermeswebui.android.webapp.RpcId, allow: Boolean) = dispatch(AssistantInput.Approve(request, allow))
 
+    fun answerClarify(request: com.hermeswebui.android.webapp.RpcId, answers: Map<String, String>) =
+        dispatch(AssistantInput.AnswerClarify(request, answers))
+
     private fun dispatch(input: AssistantInput) {
+        if (voiceOwnsChat() && (input is AssistantInput.SelectProfile ||
+            input is AssistantInput.OpenChat || input is AssistantInput.NewChat)) return
         pending.addLast(input)
         if (dispatching) return
         dispatching = true
         try {
             while (pending.isNotEmpty()) {
-                val (next, effects) = AssistantMachine.reduce(_state.value, pending.removeFirst())
+                val input = pending.removeFirst()
+                val previous = _state.value
+                val (next, effects) = AssistantMachine.reduce(previous, input)
                 _state.value = next
                 effects.forEach(::execute)
             }
@@ -538,11 +604,15 @@ class AssistantController private constructor(private val context: Context, priv
         }
     }
 
+    // Temporary diagnostics: never record payloads, identifiers, URLs, or server-provided text.
     private fun execute(effect: AssistantEffect) {
         when (effect) {
             is AssistantEffect.Mint -> socket.mint(effect.gen)
             is AssistantEffect.Dial -> socket.dial(effect.gen, effect.ticket)
-            is AssistantEffect.Send -> if (!socket.send(effect.gen, effect.frame)) dispatch(AssistantInput.Closed(effect.gen))
+            is AssistantEffect.Send -> {
+                val sent = socket.send(effect.gen, effect.frame)
+                if (!sent) dispatch(AssistantInput.Closed(effect.gen))
+            }
             is AssistantEffect.Attach -> {
                 val image = images[effect.imageId]
                 if (image == null) dispatch(AssistantInput.Received(effect.gen,
@@ -587,6 +657,49 @@ class AssistantController private constructor(private val context: Context, priv
 
         private const val MAX_PHOTOS = 4
         private const val MAX_AVATAR_BYTES = 8 * 1024 * 1024
+        private const val MIN_PICTURE_CACHE_BYTES = 16 * 1024 * 1024
+        private const val MAX_PICTURE_CACHE_BYTES = 48 * 1024 * 1024
+        internal const val MAX_MEDIA_BYTES = 16 * 1024 * 1024
+        internal const val MAX_MEDIA_PROXY_JSON_BYTES = 24 * 1024 * 1024
+
+        /** Computes the single app-wide bitmap cache budget (1/8 of JVM heap, clamped to 16..48 MB). */
+        internal fun pictureCacheBytes(maxHeapBytes: Long): Int =
+            (maxHeapBytes / 8L).coerceIn(MIN_PICTURE_CACHE_BYTES.toLong(), MAX_PICTURE_CACHE_BYTES.toLong()).toInt()
+
+        /** One shared image cache across all AssistantController instances (panel + full chat screen). */
+        private val pictures = object : android.util.LruCache<String, ImageBitmap>(pictureCacheBytes(Runtime.getRuntime().maxMemory())) {
+            override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+        }
+
+        /** Returns the Hermes media proxy path for http/https URLs, or null for unsupported schemes. */
+        internal fun mediaProxyPath(source: String): String? {
+            val trimmed = source.trim()
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            if (uri.host.isNullOrBlank()) return null
+            return "/api/media/proxy?url=" + java.net.URLEncoder.encode(trimmed, "UTF-8")
+        }
+
+        /** Reads up to [maxBytes] from [input], returning null if the stream exceeds the cap. */
+        internal fun readBytesBounded(input: java.io.InputStream, maxBytes: Int = MAX_MEDIA_BYTES): ByteArray? =
+            SignInGate.readBytesBounded(input, maxBytes)
+
+        /**
+         * Parses a media proxy JSON stream using the exact bounded reader used by [SignInGate.getJson]
+         * and enforces [maxDecodedBytes] on the decoded data URL payload.
+         */
+        internal fun decodeMediaProxyStream(
+            input: java.io.InputStream,
+            maxBodyBytes: Int = MAX_MEDIA_PROXY_JSON_BYTES,
+            maxDecodedBytes: Int = MAX_MEDIA_BYTES,
+            decode: (String) -> ByteArray? = AssistantMedia::decodeDataUrl,
+        ): ByteArray? {
+            val body = SignInGate.readBodyStringBounded(input, maxBodyBytes) ?: return null
+            val json = runCatching { org.json.JSONTokener(body).nextValue() as? org.json.JSONObject }.getOrNull() ?: return null
+            val dataUrl = (json.opt("dataUrl") ?: json.opt("data_url")) as? String ?: return null
+            return decode(dataUrl)?.takeIf { it.size <= maxDecodedBytes }
+        }
         private const val KEY_DRAFT = "draft"
         private const val KEY_LAST_LINES = "last_lines"
         private const val MAX_LAST_LINES = 300

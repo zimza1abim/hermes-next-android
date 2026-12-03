@@ -15,15 +15,22 @@ internal enum class NotificationReplyResult { Sent, Rejected, Unconfirmed }
 internal object WebUiNotificationReplyClient {
     private val timeouts = Timer("HermesReplyTimeout", true)
 
+    internal fun scheduleTimeout(delayMs: Long, onTimeout: () -> Unit): TimerTask {
+        val task = object : TimerTask() {
+            override fun run() {
+                runCatching { onTimeout() }
+            }
+        }
+        timeouts.schedule(task, delayMs)
+        return task
+    }
+
     fun send(target: NotificationReplyTarget, message: String, cookie: String?): NotificationReplyResult {
         val sessionId = ReconnectSessionStreamSupport.sessionIdFromUrl(target.targetUrl)
             ?: return NotificationReplyResult.Rejected
         val endpoint = URI(endpointUrl(target.targetUrl)).toURL()
         val connection = endpoint.openConnection() as HttpURLConnection
-        val timeout = object : TimerTask() {
-            override fun run() { connection.disconnect() }
-        }
-        timeouts.schedule(timeout, 8_000)
+        val timeout = scheduleTimeout(8_000) { connection.disconnect() }
         return try {
             connection.apply {
                 requestMethod = "POST"
@@ -75,7 +82,7 @@ internal object WebUiNotificationReplyClient {
         } finally {
             timeout.cancel()
             timeouts.purge()
-            connection.disconnect()
+            runCatching { connection.disconnect() }
         }
     }
 

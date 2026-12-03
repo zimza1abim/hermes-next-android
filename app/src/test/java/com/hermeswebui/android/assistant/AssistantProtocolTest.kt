@@ -142,4 +142,20 @@ class AssistantProtocolTest {
         assertThat(asset.asset).isEqualTo("data:image/png;base64,AA")
         assertThat(JSONObject(AssistantProtocol.resume(1, true, "s", "bot")).getJSONObject("params").getString("profile")).isEqualTo("bot")
     }
+
+    @Test
+    fun `reply parses numeric string or long ids and groups changed events`() {
+        val longId = AssistantProtocol.parse("""{"jsonrpc":"2.0","id":42,"result":{"session_id":"s","status":"error"}}""") as AssistantFrame.Reply
+        assertThat(longId.id).isEqualTo(42)
+        assertThat(longId.status).isEqualTo("error")
+
+        val stringId = AssistantProtocol.parse("""{"jsonrpc":"2.0","id":"17","result":{"session_id":"s"}}""") as AssistantFrame.Reply
+        assertThat(stringId.id).isEqualTo(17)
+
+        val changed = AssistantProtocol.parse("""{"method":"event","params":{"type":"groups.changed","payload":{"room_ids":["r1","r2"]}}}""")
+        assertThat(changed).isEqualTo(AssistantFrame.GroupsChanged(setOf("r1", "r2")))
+
+        val globalChanged = AssistantProtocol.parse("""{"method":"event","params":{"type":"groups.changed","payload":{}}}""")
+        assertThat(globalChanged).isEqualTo(AssistantFrame.GroupsChanged(null))
+    }
 }

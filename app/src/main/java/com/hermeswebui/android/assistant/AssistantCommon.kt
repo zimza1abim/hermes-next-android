@@ -1,0 +1,78 @@
+package com.hermeswebui.android.assistant
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import com.hermeswebui.android.MainActivity
+import com.hermeswebui.android.background.HermesKeepAliveService
+import java.io.File
+
+/**
+ * Shared helpers extracted from [ChatActivity]/[AssistantActivity] and [ChatScreen]/[AssistantScreen]/[RoomScreen]
+ * so photo capture, Webapp handoff, calm-motion lookup, and link-status checks stay in one place (E2/F3/F4).
+ */
+internal object AssistantCommon {
+    private const val CAPTURE_DIR = "upload-captures"
+    private const val CAPTURE_TTL_MS = 60 * 60 * 1_000L
+
+    /** True only while a gateway link is actively establishing a connection (used for blinking status dots). */
+    fun isLinkConnecting(link: AssistantLink): Boolean =
+        link is AssistantLink.Minting || link is AssistantLink.Connecting || link is AssistantLink.Attaching
+
+    /** Creates a temporary FileProvider URI for camera capture and cleans stale captures in the background. */
+    fun prepareCaptureUri(context: Context, prefix: String): Uri {
+        val dir = File(context.cacheDir, CAPTURE_DIR).apply { mkdirs() }
+        val stale = System.currentTimeMillis() - CAPTURE_TTL_MS
+        Thread({
+            dir.listFiles { file -> file.name.startsWith(prefix) && file.lastModified() < stale }?.forEach { it.delete() }
+        }, "hermes-capture-cleanup").apply { isDaemon = true; start() }
+        val file = File(dir, "$prefix${System.currentTimeMillis()}.jpg")
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    /** Sends the current draft or pending photos through [controller] and clears the draft. */
+    fun sendDraft(controller: AssistantController) {
+        val text = controller.draft.value
+        if (text.isBlank() && controller.pendingImages.value.isEmpty()) return
+        controller.ask(controller.mode.value, text)
+        controller.setDraft("")
+    }
+
+    /** Builds the Intent that opens the Webapp page for sign-in or the current stored chat. */
+    fun openWebappIntent(context: Context, state: AssistantState, forceWebapp: Boolean): Intent =
+        Intent(context, MainActivity::class.java)
+            .setAction(HermesKeepAliveService.ACTION_OPEN_APP)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .apply {
+                if (forceWebapp) putExtra(HermesKeepAliveService.EXTRA_WEBAPP, true)
+                state.storedId?.let { putExtra(HermesKeepAliveService.EXTRA_OPEN_STORED_ID, it) }
+            }
+            .putExtra(HermesKeepAliveService.EXTRA_SIGN_IN, state.link == AssistantLink.SignedOut)
+}
+
+/** Reads the system animator scale once per composition so reduced-motion users get calm visuals. */
+@Composable
+internal fun rememberCalmMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+}
+
+/** String resource resolver so pure helpers can format Android string resources without holding Context directly. */
+internal fun interface StringResolver {
+    fun get(@androidx.annotation.StringRes id: Int, vararg args: Any): String
+}
+
+@Composable
+internal fun rememberStringResolver(): StringResolver {
+    val context = LocalContext.current
+    return remember(context) {
+        StringResolver { id, args -> if (args.isEmpty()) context.getString(id) else context.getString(id, *args) }
+    }
+}

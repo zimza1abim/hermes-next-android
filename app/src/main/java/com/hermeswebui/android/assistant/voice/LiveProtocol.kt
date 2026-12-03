@@ -149,11 +149,11 @@ object LiveProtocol {
         .toString()
 
     /** The Hermes answer, carried as the tool's result. */
-    fun toolResult(callId: String, text: String, isError: Boolean = false): String {
+    fun toolResult(callId: String, text: String, isError: Boolean = false, name: String = ASK_HERMES): String {
         val response = JSONObject().put("result", text)
         if (isError) response.put("error", text)
         return JSONObject().put("toolResponse", JSONObject().put("functionResponses", JSONArray().put(
-            JSONObject().put("id", callId).put("name", ASK_HERMES).put("response", response)
+            JSONObject().put("id", callId).put("name", name).put("response", response)
         ))).toString()
     }
 

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.hermeswebui.android.R
 
@@ -38,7 +39,6 @@ class VoiceService : Service() {
                 startedAt = System.currentTimeMillis()
                 startForegroundCompat()
             }
-            ACTION_UPDATE -> startForegroundCompat()
             ACTION_HANG_UP -> {
                 LiveController.running()?.hangUp()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -56,11 +56,14 @@ class VoiceService : Service() {
 
     private fun startForegroundCompat() {
         val notification = build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(ID, notification)
+        val started = startForegroundSafely {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(ID, notification)
+            }
         }
+        if (!started) stopSelf()
     }
 
     private fun build(): Notification {
@@ -80,8 +83,8 @@ class VoiceService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(botName.ifBlank { "Hermes" } + " 통화 중")
-            .setContentText("음성 대화가 이어지고 있어요")
+            .setContentTitle(getString(R.string.voice_service_title, botName.ifBlank { "Hermes" }))
+            .setContentText(getString(R.string.voice_service_body))
             .setWhen(startedAt)
             .setUsesChronometer(true)
             .setOngoing(true)
@@ -90,16 +93,16 @@ class VoiceService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
-            .addAction(0, "음소거", mute)
-            .addAction(0, "끊기", hangUp)
+            .addAction(0, getString(R.string.voice_pill_mute), mute)
+            .addAction(0, getString(R.string.voice_service_hang_up), hangUp)
             .build()
     }
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "음성 통화", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "음성 대화가 이어지는 동안 표시돼요"
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.voice_service_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
+                description = getString(R.string.voice_service_channel_desc)
                 setShowBadge(false)
             })
         }
@@ -109,17 +112,28 @@ class VoiceService : Service() {
         const val CHANNEL = "hermes_voice_call"
         const val ID = 4411
         const val ACTION_START = "com.hermeswebui.android.voice.START"
-        const val ACTION_UPDATE = "com.hermeswebui.android.voice.UPDATE"
         const val ACTION_STOP = "com.hermeswebui.android.voice.STOP"
         const val ACTION_HANG_UP = "com.hermeswebui.android.voice.HANG_UP"
         const val ACTION_MUTE = "com.hermeswebui.android.voice.MUTE"
         private const val EXTRA_BOT = "bot"
+        private const val TAG = "VoiceService"
+
+        internal fun startForegroundSafely(block: () -> Unit): Boolean = try {
+            block()
+            true
+        } catch (error: IllegalStateException) {
+            runCatching { Log.w(TAG, "Voice service could not enter the foreground", error) }
+            false
+        } catch (error: SecurityException) {
+            runCatching { Log.w(TAG, "Voice service foreground start refused", error) }
+            false
+        }
 
         fun start(context: Context, botName: String?) {
             val intent = Intent(context, VoiceService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_BOT, botName.orEmpty())
-            context.startForegroundService(intent)
+            startForegroundSafely { context.startForegroundService(intent) }
         }
 
         /** Ends the service without starting it: startService from the background is an exception on 12+. */

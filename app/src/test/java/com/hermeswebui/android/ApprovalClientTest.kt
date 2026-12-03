@@ -64,6 +64,26 @@ class ApprovalClientTest {
                 assertThat(pending).isNotNull()
                 assertThat(pending?.approvalId).isEqualTo("approval_q1")
                 assertThat(pending?.sessionId).isEqualTo("session_q")
-                assertThat(pending?.choices).containsExactly("session", "deny")
-        }
+        assertThat(pending?.choices).containsExactly("session", "deny")
+    }
+
+    @Test
+    fun `parse pending approval returns null for malformed JSON or missing approval_id`() {
+        assertThat(ApprovalClient.parsePendingApproval("{not valid json", "s1")).isNull()
+        assertThat(ApprovalClient.parsePendingApproval("", "s1")).isNull()
+        assertThat(ApprovalClient.parsePendingApproval("[]", "s1")).isNull()
+        assertThat(ApprovalClient.parsePendingApproval("{}", "s1")).isNull()
+        assertThat(ApprovalClient.parsePendingApproval("""{"approval_id":"   "}""", "s1")).isNull()
+    }
+
+    @Test
+    fun `fetchPendingApproval and submitApprovalResponse fail closed on invalid URL or unreachable endpoint`() {
+        assertThat(ApprovalClient.fetchPendingApproval("not-a-url", "s1", null)).isNull()
+        assertThat(ApprovalClient.submitApprovalResponse("not-a-url", "s1", "a1", "once", null)).isFalse()
+
+        // Closed local loopback port fails immediately without throwing
+        val closedPort = java.net.ServerSocket(0).use { it.localPort }
+        assertThat(ApprovalClient.fetchPendingApproval("http://127.0.0.1:$closedPort", "s1", null)).isNull()
+        assertThat(ApprovalClient.submitApprovalResponse("http://127.0.0.1:$closedPort", "s1", "a1", "once", null)).isFalse()
+    }
 }

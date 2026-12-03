@@ -40,6 +40,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import com.hermeswebui.android.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -99,18 +101,18 @@ fun CallPill(
         ) {
             PillButton(
                 icon = if (muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                label = if (muted) "음소거 해제" else "음소거",
-                state = if (muted) "마이크 꺼짐" else "마이크 켜짐",
+                label = stringResource(if (muted) R.string.voice_pill_unmute else R.string.voice_pill_mute),
+                state = stringResource(if (muted) R.string.voice_pill_mic_off else R.string.voice_pill_mic_on),
                 on = muted,
                 onClick = { CallHaptics.toggle(view); actions.onMute() },
                 onLongClick = { CallHaptics.longPress(view); actions.onSpeaker() },
-                longLabel = "스피커 전환",
+                longLabel = stringResource(R.string.voice_pill_speaker_toggle),
             )
             PillButton(
-                icon = Icons.Rounded.Keyboard, label = "글자로 입력", state = null, on = false,
+                icon = Icons.Rounded.Keyboard, label = stringResource(R.string.voice_pill_type), state = null, on = false,
                 onClick = { CallHaptics.toggle(view); actions.onType() },
                 onLongClick = { CallHaptics.longPress(view); actions.onSubtitles() },
-                longLabel = "자막 켜기 또는 끄기",
+                longLabel = stringResource(R.string.voice_pill_subtitles_toggle),
             )
             HangUpButton(enabled = !ended) { CallHaptics.hangUp(view); actions.onHangUp() }
         }
@@ -160,7 +162,7 @@ private fun PillButton(
 @Composable
 private fun HangUpButton(enabled: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(CallTokens.HangUpRadius)
-    Bouncy(onClick, "통화 끊기", enabled = enabled) {
+    Bouncy(onClick, stringResource(R.string.voice_bar_hang_up), enabled = enabled) {
         Box(
             Modifier
                 .size(CallTokens.HangUpWidth, CallTokens.HangUpHeight)

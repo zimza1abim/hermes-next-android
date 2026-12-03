@@ -58,6 +58,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.sin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /*
@@ -82,11 +83,14 @@ internal fun flowing(periodMs: Int, label: String, running: Boolean = true): Sta
         .animateFloat(0f, 1f, infiniteRepeatable(tween(periodMs, easing = LinearEasing)), label = label)
 }
 
+private val PEARL_RING = Pearl + Pearl.first()
+private val THINKING_COLORS = listOf(Color.Transparent, Lilac, Rose.Deep, Color.Transparent)
+
 /** A pearl brush that slides along x as [phase] goes 0 to 1, repeating seamlessly. */
 internal fun pearlBrush(phase: Float, span: Float = 600f): Brush {
     val shift = phase * span
     return Brush.linearGradient(
-        Pearl + Pearl.first(),
+        PEARL_RING,
         start = Offset(-shift, 0f),
         end = Offset(span - shift, span * 0.2f),
         tileMode = TileMode.Repeated,
@@ -152,10 +156,15 @@ private val HEART = listOf(
 @Composable
 internal fun AssistantAvatar(working: Boolean, answersDone: Int, size: Dp = 44.dp) {
     val calm = LocalCalmMotion.current
-    val loop = rememberInfiniteTransition(label = "avatar")
-    val float = loop.animateFloat(-1f, 1f, infiniteRepeatable(tween(1_600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "float")
-    val breath = loop.animateFloat(1f, 1.06f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath")
-    val orbit = loop.animateFloat(0f, 360f, infiniteRepeatable(tween(1_800, easing = LinearEasing)), label = "orbit")
+    val float = if (calm) remember { mutableFloatStateOf(0f) } else {
+        rememberInfiniteTransition(label = "avatar-float")
+            .animateFloat(-1f, 1f, infiniteRepeatable(tween(1_600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "float")
+    }
+    val workingLoop = if (working && !calm) rememberInfiniteTransition(label = "avatar-work") else null
+    val breath = workingLoop?.animateFloat(1f, 1.06f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath")
+        ?: remember { mutableFloatStateOf(1f) }
+    val orbit = workingLoop?.animateFloat(0f, 360f, infiniteRepeatable(tween(1_800, easing = LinearEasing)), label = "orbit")
+        ?: remember { mutableFloatStateOf(0f) }
 
     val pop = remember { Animatable(if (calm) 1f else 0f) }
     LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessLow)) }
@@ -174,7 +183,7 @@ internal fun AssistantAvatar(working: Boolean, answersDone: Int, size: Dp = 44.d
         if (working) Canvas(Modifier.size(size + 8.dp)) {
             rotate(if (calm) 0f else orbit.value) {
                 drawCircle(
-                    Brush.sweepGradient(Pearl + Pearl.first()),
+                    Brush.sweepGradient(PEARL_RING),
                     radius = this.size.minDimension / 2 - 1.5.dp.toPx(),
                     style = Stroke(3.dp.toPx()),
                 )
@@ -243,9 +252,13 @@ private fun Sparkle(color: Color, size: Dp, delayMs: Int, modifier: Modifier = M
 /** The link's square status dot; it blinks while something is in progress. */
 @Composable
 internal fun StatusDot(color: Color, blinking: Boolean) {
-    val alpha = rememberInfiniteTransition(label = "dot")
-        .animateFloat(1f, 0.25f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "blink")
     val calm = LocalCalmMotion.current
+    val alpha = if (blinking && !calm) {
+        rememberInfiniteTransition(label = "dot")
+            .animateFloat(1f, 0.25f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "blink")
+    } else {
+        remember { mutableFloatStateOf(1f) }
+    }
     Box(Modifier.size(6.dp).graphicsLayer { this.alpha = if (blinking && !calm) alpha.value else 1f }
         .clip(RoundedCornerShape(1.dp)).background(color))
 }
@@ -253,9 +266,11 @@ internal fun StatusDot(color: Color, blinking: Boolean) {
 /** The greeting's pixel heart, beating softly. */
 @Composable
 internal fun BeatingHeart(modifier: Modifier = Modifier) {
-    val beat = rememberInfiniteTransition(label = "heart")
-        .animateFloat(1f, 1.18f, infiniteRepeatable(tween(560, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "beat")
     val calm = LocalCalmMotion.current
+    val beat = if (calm) remember { mutableFloatStateOf(1f) } else {
+        rememberInfiniteTransition(label = "heart")
+            .animateFloat(1f, 1.18f, infiniteRepeatable(tween(560, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "beat")
+    }
     PixelHeart(13.dp, modifier.graphicsLayer {
         val scale = if (calm) 1f else beat.value
         scaleX = scale
@@ -267,9 +282,11 @@ internal fun BeatingHeart(modifier: Modifier = Modifier) {
 @Composable
 internal fun ThinkingIndicator() {
     val calm = LocalCalmMotion.current
-    val loop = rememberInfiniteTransition(label = "thinking")
-    val turn = loop.animateFloat(0f, 4f, infiniteRepeatable(tween(2_400, easing = LinearEasing)), label = "turn")
-    val wave = loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1_100, easing = LinearEasing)), label = "hop")
+    val loop = if (calm) null else rememberInfiniteTransition(label = "thinking")
+    val turn = loop?.animateFloat(0f, 4f, infiniteRepeatable(tween(2_400, easing = LinearEasing)), label = "turn")
+        ?: remember { mutableFloatStateOf(0f) }
+    val wave = loop?.animateFloat(0f, 1f, infiniteRepeatable(tween(1_100, easing = LinearEasing)), label = "hop")
+        ?: remember { mutableFloatStateOf(0f) }
     val light = flowing(2_000, "thinking")
     Row(verticalAlignment = Alignment.CenterVertically) {
         PixelFlower(16.dp, Modifier.graphicsLayer { rotationZ = if (calm) 0f else floor(turn.value) * 90f })
@@ -286,7 +303,7 @@ internal fun ThinkingIndicator() {
                     val x = -w + light.value * 3f * w
                     drawRect(
                         Brush.linearGradient(
-                            listOf(Color.Transparent, Lilac, Rose.Deep, Color.Transparent),
+                            THINKING_COLORS,
                             start = Offset(x, 0f),
                             end = Offset(x + w * 0.8f, 0f),
                         ),
@@ -320,13 +337,15 @@ internal fun smoothReveal(key: String, target: String): String {
     val shown = remember(key) { mutableIntStateOf(target.length) }
     val latest by rememberUpdatedState(target)
     val onScreen = remember(key) { arrayOf(target) }
-    LaunchedEffect(key, target.length, calm) {
+    LaunchedEffect(key, calm) {
         if (calm) {
-            shown.intValue = target.length
+            androidx.compose.runtime.snapshotFlow { latest }.collect { current ->
+                onScreen[0] = current
+                shown.intValue = current.length
+            }
             return@LaunchedEffect
         }
         var carry = 0f
-        var last = withFrameNanos { it }
         while (true) {
             val goal = latest
             var at = shown.intValue.coerceAtMost(goal.length)
@@ -337,18 +356,35 @@ internal fun smoothReveal(key: String, target: String): String {
             }
             if (at >= goal.length) {
                 shown.intValue = goal.length
-                break
+                carry = 0f
+                androidx.compose.runtime.snapshotFlow { latest }.first { it !== onScreen[0] || shown.intValue < it.length }
+                continue
             }
-            val now = withFrameNanos { it }
-            val seconds = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
-            last = now
-            carry += (BASE_CPS + (goal.length - at) * CATCH_UP).coerceAtMost(MAX_CPS) * seconds
-            val step = carry.toInt()
-            if (step == 0) continue
-            carry -= step
-            var next = (at + step).coerceAtMost(goal.length)
-            if (next < goal.length && Character.isHighSurrogate(goal[next - 1])) next++
-            shown.intValue = next
+            var last = withFrameNanos { it }
+            while (true) {
+                val nowGoal = latest
+                var nowAt = shown.intValue.coerceAtMost(nowGoal.length)
+                if (nowGoal !== onScreen[0]) {
+                    if (nowAt > 0 && !nowGoal.regionMatches(0, onScreen[0], 0, nowAt)) {
+                        nowAt = nowGoal.commonPrefixWith(onScreen[0]).length.coerceAtMost(nowAt)
+                    }
+                    onScreen[0] = nowGoal
+                }
+                if (nowAt >= nowGoal.length) {
+                    shown.intValue = nowGoal.length
+                    break
+                }
+                val now = withFrameNanos { it }
+                val seconds = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                last = now
+                carry += (BASE_CPS + (nowGoal.length - nowAt) * CATCH_UP).coerceAtMost(MAX_CPS) * seconds
+                val step = carry.toInt()
+                if (step == 0) continue
+                carry -= step
+                var next = (nowAt + step).coerceAtMost(nowGoal.length)
+                if (next < nowGoal.length && Character.isHighSurrogate(nowGoal[next - 1])) next++
+                shown.intValue = next
+            }
         }
     }
     return target.take(shown.intValue.coerceAtMost(target.length))

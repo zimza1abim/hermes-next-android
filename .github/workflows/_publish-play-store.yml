@@ -74,7 +74,7 @@ jobs:
           [ "$TAG_NAME" = "v$VERSION_NAME" ] || { echo "Tag/version mismatch: $TAG_NAME vs $VERSION_NAME"; exit 1; }
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid commit SHA: $COMMIT_SHA"; exit 1; }
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid build run ID: $BUILD_RUN_ID"; exit 1; }
-          [ "$ARTIFACT_NAME" = "hermes-webui-v$VERSION_NAME-play-aab" ] || {
+          [ "$ARTIFACT_NAME" = "hermes-next-v$VERSION_NAME-play-aab" ] || {
             echo "Unexpected Play artifact name: $ARTIFACT_NAME"
             exit 1
           }
@@ -108,7 +108,7 @@ jobs:
       - name: Validate Play AAB artifact
         shell: bash
         run: |
-          expected_aab="build/release/hermes-webui-v${{ inputs.version_name }}.aab"
+          expected_aab="build/release/hermes-next-v${{ inputs.version_name }}.aab"
           aab_count="$(find build/release -maxdepth 1 -type f -name '*.aab' | wc -l | tr -d ' ')"
           if [ "$aab_count" != "1" ]; then
             echo "Expected exactly one Play AAB artifact, found $aab_count."
@@ -128,7 +128,7 @@ jobs:
       - name: Verify downloaded AAB signature
         shell: bash
         run: |
-          aab_path="build/release/hermes-webui-v${{ inputs.version_name }}.aab"
+          aab_path="build/release/hermes-next-v${{ inputs.version_name }}.aab"
           jarsigner_output="$(jarsigner -verify "$aab_path" 2>&1)"
           printf '%s\n' "$jarsigner_output"
           printf '%s\n' "$jarsigner_output" | grep -F 'jar verified.' >/dev/null || {
@@ -167,8 +167,8 @@ jobs:
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
         with:
           serviceAccountJson: signing/google-play-service-account.json
-          packageName: com.hermeswebui.android
-          releaseFiles: build/release/hermes-webui-v${{ inputs.version_name }}.aab
+          packageName: dev.hermes.next
+          releaseFiles: build/release/hermes-next-v${{ inputs.version_name }}.aab
           tracks: ${{ inputs.track }}
           status: completed
           releaseName: Hermes WebUI Android v${{ inputs.version_name }}

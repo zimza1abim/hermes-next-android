@@ -1,6 +1,7 @@
 package com.hermeswebui.android.webapp
 
 import android.os.Handler
+import android.os.PowerManager
 import android.os.SystemClock
 import android.webkit.CookieManager
 import android.content.Context
@@ -45,6 +46,7 @@ internal class GatewayMonitorLink(
     private val deliver: (WebappInput) -> Unit,
 ) {
     private val sockets = SignInGate.socketClient(PING_INTERVAL_S)
+    private val powerManager = runCatching { context.getSystemService(PowerManager::class.java) }.getOrNull()
 
     private var gen = -1
     private var endpoint: MonitorEndpoint? = null
@@ -53,12 +55,12 @@ internal class GatewayMonitorLink(
     private var mintCall: SignInGate.Handle? = null
     private var refreshCall: SignInGate.Handle? = null
     private var refreshedAt = 0L
+    private var refreshAttemptAt = 0L
     private var socket: WebSocket? = null
     private val preferences = context.getSharedPreferences("hermes_monitor_cursors", Context.MODE_PRIVATE)
     private var cursorKey: String? = null
     private val saveCursors = Runnable { persistCursors() }
     private var sessionAuthority = false
-    private var pings = 0
     private val watermarks = linkedMapOf<String, Long>()
     private var replayCursors = emptyMap<String, Pair<Long, String>>()
     private val sessionEpochs = mutableMapOf<String, String>()
@@ -67,8 +69,14 @@ internal class GatewayMonitorLink(
     private val replayRequests = mutableMapOf<Int, Pair<String, Boolean>>()
     private val pollActive = object : Runnable {
         override fun run() {
-            socket?.send("""{"jsonrpc":"2.0","id":-1,"method":"session.active_list","params":{}}""")
-            handler.postDelayed(this, ACTIVE_POLL_MS)
+            val activeSocket = socket ?: return
+            val sent = activeSocket.send("""{"jsonrpc":"2.0","id":-1,"method":"session.active_list","params":{}}""")
+            if (!sent) {
+                deliver(WebappInput.MonitorClosed(gen))
+                return
+            }
+            val interactive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
+            handler.postDelayed(this, activePollIntervalMs(interactive))
         }
     }
     private val deadlines = mutableMapOf<String, Runnable>()
@@ -76,7 +84,9 @@ internal class GatewayMonitorLink(
     private val retry = Runnable { deliver(WebappInput.RetryDue(gen)) }
     private val ping = object : Runnable {
         override fun run() {
-            socket?.send(GatewayProtocol.encodePing("android-ping-${++pings}"))
+            if (socket == null) return
+            // OkHttp's protocol-level pingInterval(15s) keeps the socket alive; this timer only
+            // checks whether the 6-hour sign-in refresh is due without sending duplicate app pings.
             refreshSignInIfDue()
             handler.postDelayed(this, PING_INTERVAL_S * 1_000)
         }
@@ -104,8 +114,10 @@ internal class GatewayMonitorLink(
             return
         }
         refreshedAt = SystemClock.elapsedRealtime()
+        refreshAttemptAt = 0L
         mintCall = SignInGate.mint(target, serverUrl, cookie) { result ->
             handler.post {
+                if (gen != this.gen) return@post
                 result.cookie?.let { this.cookie = it }
                 deliver(WebappInput.TicketMinted(gen, result.ticket, signedOut = result.signedOut))
             }
@@ -121,10 +133,19 @@ internal class GatewayMonitorLink(
         val target = endpoint ?: return
         val url = cookieUrl ?: return
         val now = SystemClock.elapsedRealtime()
-        if (now - refreshedAt < SIGN_IN_REFRESH_MS) return
-        refreshedAt = now
+        if (!shouldRefreshSignIn(now, refreshedAt, refreshAttemptAt)) return
+        refreshAttemptAt = now
+        val currentGen = gen
+        refreshCall?.cancel()
         refreshCall = SignInGate.mint(target, url, cookie) { result ->
-            result.cookie?.let { fresh -> handler.post { cookie = fresh } }
+            handler.post {
+                if (currentGen != this.gen) return@post
+                result.cookie?.let { fresh -> cookie = fresh }
+                when {
+                    result.signedOut -> deliver(WebappInput.TicketMinted(currentGen, null, signedOut = true))
+                    result.ticket != null -> refreshedAt = SystemClock.elapsedRealtime()
+                }
+            }
         }
     }
 
@@ -142,7 +163,7 @@ internal class GatewayMonitorLink(
             .build()
         socket = sockets.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                keepCookies(response)
+                keepCookies(gen, response)
                 handler.post {
                     if (gen != this@GatewayMonitorLink.gen) return@post
                     handler.removeCallbacks(ping)
@@ -399,11 +420,12 @@ internal class GatewayMonitorLink(
     /** Runs [input] on the handler thread; by then a newer attempt may have made it stale, which the reducer drops. */
     // Nous sign-in rotates its single-use refresh token on any request that refreshes, so a
     // refreshed cookie dropped here makes the page replay a spent token and lose the session.
-    private fun keepCookies(response: Response) {
+    private fun keepCookies(responseGen: Int, response: Response) {
         val fresh = response.headers("Set-Cookie")
         if (fresh.isEmpty()) return
         val url = response.request.url.toString()
         handler.post {
+            if (responseGen != this.gen) return@post
             runCatching {
                 val jar = CookieManager.getInstance()
                 fresh.forEach { jar.setCookie(url, it) }
@@ -421,9 +443,23 @@ internal class GatewayMonitorLink(
         private const val PROTOCOL = "hermes-gateway-v1"
         private const val TICKET_PROTOCOL_PREFIX = "hermes-gateway-ticket."
         private const val NORMAL_CLOSURE = 1000
-        private const val ACTIVE_POLL_MS = 10_000L
-        private const val RESPONSE_TIMEOUT_MS = 30_000L
-        private const val PING_INTERVAL_S = 15L
-        private const val SIGN_IN_REFRESH_MS = 6 * 60 * 60 * 1_000L
+        internal const val ACTIVE_POLL_MS = 10_000L
+        internal const val ACTIVE_POLL_IDLE_MS = 60_000L
+        internal const val RESPONSE_TIMEOUT_MS = 30_000L
+        internal const val PING_INTERVAL_S = 15L
+        internal const val SIGN_IN_REFRESH_MS = 6 * 60 * 60 * 1_000L
+        internal const val SIGN_IN_RETRY_BACKOFF_MS = 5 * 60 * 1_000L
+
+        internal fun shouldRefreshSignIn(now: Long, refreshedAt: Long, lastAttemptAt: Long): Boolean =
+            (now - refreshedAt >= SIGN_IN_REFRESH_MS) &&
+                (lastAttemptAt == 0L || now - lastAttemptAt >= SIGN_IN_RETRY_BACKOFF_MS)
+
+        internal fun activePollIntervalMs(interactive: Boolean): Long =
+            if (interactive) ACTIVE_POLL_MS else ACTIVE_POLL_IDLE_MS
+
+        internal fun isCurrentGeneration(eventGen: Int, activeGen: Int): Boolean = eventGen == activeGen
+
+        internal fun answerTimeoutResult(id: RpcId): WebappInput.SendResult =
+            WebappInput.SendResult(id, false, uncertain = true)
     }
 }

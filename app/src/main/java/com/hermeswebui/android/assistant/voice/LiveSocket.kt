@@ -1,5 +1,7 @@
 package com.hermeswebui.android.assistant.voice
 
+import android.os.Handler
+import android.os.Looper
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -20,6 +22,12 @@ class LiveSocket(
     private val onClosed: (String?) -> Unit,
     client: OkHttpClient = defaultClient(),
 ) {
+    private val main = Handler(Looper.getMainLooper())
+    private val gate = VoiceEventGate { action -> main.post { action() } }
+    private fun deliver(gen: Long, action: () -> Unit) {
+        gate.deliver(gen) { if (!closingByUs) action() }
+    }
+
     private val client = client
     private var socket: WebSocket? = null
 
@@ -32,40 +40,40 @@ class LiveSocket(
 
     fun connect(url: String) {
         close()
+        val gen = gate.token()
         closeReported.set(false)
         closingByUs = false
         val request = Request.Builder().url(url).build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) = onOpened()
+            override fun onOpen(webSocket: WebSocket, response: Response) = deliver(gen) { onOpened() }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = onText(text)
+            override fun onMessage(webSocket: WebSocket, text: String) = deliver(gen) { onText(text) }
 
             /** The server may answer in binary frames; JSON is UTF-8 either way. */
-            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = onText(bytes.utf8())
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = deliver(gen) { onText(bytes.utf8()) }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                report(reason.ifBlank { "closed $code" })
+                report(gen, reason.ifBlank { "closed $code" })
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                report(t.message ?: "failure ${response?.code ?: 0}")
+                report(gen, "connection failure ${response?.code ?: 0}")
             }
         })
     }
 
     fun send(text: String): Boolean = socket?.send(text) == true
 
-    private fun report(reason: String) {
-        if (closingByUs) return
-        if (!closeReported.compareAndSet(false, true)) return
-        onClosed(reason)
+    private fun report(gen: Long, reason: String) = deliver(gen) {
+        if (closeReported.compareAndSet(false, true)) onClosed(reason)
     }
 
     fun close() {
+        gate.invalidate()
         closingByUs = true
         socket?.let {
             // Graceful close first; cancel() would cut the handshake the server needs to free the
@@ -76,9 +84,13 @@ class LiveSocket(
     }
 
     companion object {
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .pingInterval(20, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .pingInterval(20, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .build()
+        }
+
+        fun defaultClient(): OkHttpClient = sharedClient
     }
 }

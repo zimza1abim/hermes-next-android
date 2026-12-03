@@ -98,9 +98,13 @@ internal class AssistantSocket(
                 webSocket.close(NORMAL_CLOSURE, null)
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = closed(gen)
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                closed(gen)
+            }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = closed(gen)
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                closed(gen)
+            }
         })
     }
 

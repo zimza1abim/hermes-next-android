@@ -134,11 +134,24 @@ class AssistantMachineTest {
     }
 
     @Test
-    fun `a legacy server refusing the submission id gets the question once more without it`() {
+    fun `a standard gateway sends idempotency_key and omits submission_id while canonical falls back on 4000`() {
         connect(authority = false)
         ask()
-        assertThat(lastCall("session.create").getJSONObject("params").has("request_id")).isFalse()
+        val createParams = lastCall("session.create").getJSONObject("params")
+        assertThat(createParams.has("request_id")).isFalse()
+        assertThat(createParams.has("idempotency_key")).isTrue()
         created()
+        assertThat(lastCall("prompt.submit").getJSONObject("params").has("submission_id")).isFalse()
+        feed(reply("prompt.submit") { copy(errorCode = 4000, errorMessage = "invalid params") })
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.FAILED)
+
+        state = AssistantState()
+        sent.clear()
+        effects.clear()
+        connect(authority = true)
+        ask()
+        created()
+        assertThat(lastCall("prompt.submit").getJSONObject("params").has("submission_id")).isTrue()
         feed(reply("prompt.submit") { copy(errorCode = 4000, errorMessage = "invalid params") })
         assertThat(lastCall("prompt.submit").getJSONObject("params").has("submission_id")).isFalse()
         feed(reply("prompt.submit") { copy(errorCode = 4000, errorMessage = "invalid params") })
@@ -174,6 +187,58 @@ class AssistantMachineTest {
         assertThat(sent.count { it.optString("method") == "prompt.submit" }).isEqualTo(submits)
         assertThat(state.turns.single().status).isEqualTo(TurnStatus.DONE)
         assertThat(state.turns.single().answer).isEqualTo("Noon")
+    }
+
+    @Test
+    fun `lost resume reply is retried after reconnect before queued question is sent`() {
+        connect()
+        feed(AssistantInput.OpenChat("stored-retry", "chat"))
+        val oldGen = gen()
+        val oldResumeId = lastCall("session.resume").getInt("id")
+        ask("hello")
+        assertThat(sent.count { it.optString("method") == "prompt.submit" }).isEqualTo(0)
+
+        feed(AssistantInput.Closed(oldGen))
+        reconnect(true)
+        val resumes = sent.filter { it.optString("method") == "session.resume" }
+        assertThat(resumes).hasSize(2)
+        assertThat(resumes.last().getJSONObject("params").getString("session_id")).isEqualTo("stored-retry")
+        feed(AssistantInput.Received(oldGen, AssistantFrame.Reply(oldResumeId, sessionId = "stale")))
+        assertThat(state.runtimeId).isNull()
+        assertThat(sent.count { it.optString("method") == "prompt.submit" }).isEqualTo(0)
+
+        feed(reply("session.resume") { copy(sessionId = "live-retry", storedId = "stored-retry") })
+        assertThat(state.runtimeId).isEqualTo("live-retry")
+        assertThat(sent.count { it.optString("method") == "prompt.submit" }).isEqualTo(1)
+        assertThat(lastCall("prompt.submit").getJSONObject("params").getString("session_id")).isEqualTo("live-retry")
+    }
+
+    @Test
+    fun `hiding during connection closes an unwanted attempt and ignores stale callbacks`() {
+        feed(AssistantInput.Shown(true))
+        val oldGen = gen()
+        feed(AssistantInput.Ticket(oldGen, TicketResult("t")))
+        assertThat(state.link).isInstanceOf(AssistantLink.Connecting::class.java)
+        feed(AssistantInput.Shown(false))
+        assertThat(state.link).isEqualTo(AssistantLink.Idle)
+        assertThat(effects.filterIsInstance<AssistantEffect.Close>().last().gen).isEqualTo(oldGen)
+        feed(AssistantInput.Opened(oldGen), AssistantInput.Received(oldGen, AssistantFrame.Ready(true)))
+        assertThat(state.link).isEqualTo(AssistantLink.Idle)
+        assertThat(sent).isEmpty()
+        feed(AssistantInput.Shown(true))
+        assertThat(state.gen).isGreaterThan(oldGen)
+        assertThat(state.link).isInstanceOf(AssistantLink.Minting::class.java)
+    }
+
+    @Test
+    fun `hiding while opening a chat keeps its connecting attempt wanted`() {
+        feed(AssistantInput.Shown(true), AssistantInput.OpenChat("stored-opening", "chat"))
+        val currentGen = gen()
+        feed(AssistantInput.Ticket(currentGen, TicketResult("t")), AssistantInput.Shown(false))
+        assertThat(state.link).isInstanceOf(AssistantLink.Connecting::class.java)
+        assertThat(effects.filterIsInstance<AssistantEffect.Close>()).isEmpty()
+        feed(AssistantInput.Opened(currentGen), frame(AssistantFrame.Ready(true)))
+        assertThat(sent.count { it.optString("method") == "session.resume" }).isEqualTo(1)
     }
 
     @Test
@@ -520,5 +585,76 @@ class AssistantMachineTest {
         assertThat(state.slash.failed).isTrue()
         feed(AssistantInput.LoadSlash)
         assertThat(sent.count { it.optString("method") == "commands.catalog" }).isEqualTo(2)
+    }
+
+    @Test
+    fun `transient session resume error preserves storedId while not-found clears it`() {
+        connect()
+        ask("hello")
+        created()
+        feed(AssistantInput.Closed(gen()))
+        reconnect(true)
+        feed(reply("session.resume") { copy(errorCode = 5000, errorMessage = "temporary failure") })
+        assertThat(state.storedId).isEqualTo("stored-1")
+
+        feed(AssistantInput.Closed(gen()))
+        reconnect(true)
+        assertThat(lastCall("session.resume").getJSONObject("params").getString("session_id")).isEqualTo("stored-1")
+        feed(reply("session.resume") { copy(errorCode = 4004, errorMessage = "session not found") })
+        assertThat(state.storedId).isNull()
+    }
+
+    @Test
+    fun `reconnect after turn error or mismatched transcript does not mark turn done with previous answer`() {
+        connect()
+        ask("new question")
+        created()
+        feed(reply("prompt.submit"))
+        feed(AssistantInput.Closed(gen()))
+        reconnect(true)
+        feed(reply("session.resume") {
+            copy(sessionId = "live-2", storedId = "stored-1", running = false, status = "error", lastQuestion = "old question", lastAnswer = "old answer")
+        })
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.FAILED)
+
+        state = AssistantState()
+        sent.clear()
+        effects.clear()
+        connect()
+        ask("second question")
+        created()
+        feed(reply("prompt.submit"))
+        feed(AssistantInput.Closed(gen()))
+        reconnect(true)
+        feed(reply("session.resume") {
+            copy(sessionId = "live-3", storedId = "stored-1", running = false, lastQuestion = "first question", lastAnswer = "first answer")
+        })
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.FAILED)
+        assertThat(state.turns.single().final).isNull()
+    }
+
+    @Test
+    fun `out-of-order delta chunks are buffered and reassembled without losing prefix`() {
+        connect()
+        ask("hi")
+        created()
+        feed(reply("prompt.submit"))
+        feed(
+            frame(AssistantFrame.Delta("live-1", "world", segment = 0, offset = 6)),
+            frame(AssistantFrame.Delta("live-1", "hello ", segment = 0, offset = 0)),
+        )
+        assertThat(state.turns.single().answer).isEqualTo("hello world")
+    }
+
+    @Test
+    fun `hiding while minting closes immediately and drops late ticket`() {
+        feed(AssistantInput.Shown(true))
+        assertThat(state.link).isInstanceOf(AssistantLink.Minting::class.java)
+        val mintGen = gen()
+        feed(AssistantInput.Shown(false))
+        assertThat(state.link).isEqualTo(AssistantLink.Idle)
+        effects.clear()
+        feed(AssistantInput.Ticket(mintGen, TicketResult("late-ticket")))
+        assertThat(effects.filterIsInstance<AssistantEffect.Dial>()).isEmpty()
     }
 }

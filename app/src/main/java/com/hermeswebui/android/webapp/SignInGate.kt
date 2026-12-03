@@ -52,7 +52,7 @@ internal object SignInGate {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(pingIntervalSeconds, TimeUnit.SECONDS)
         .build()
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     class Handle internal constructor() {
         @Volatile internal var cancelled = false
@@ -82,13 +82,20 @@ internal object SignInGate {
 
     /**
      * Reads a JSON object from the server API at [path], in order with the ticket requests: any signed
-     * request may rotate the sign-in cookie. [done] gets null on failure.
+     * request may rotate the sign-in cookie. [done] gets null on failure or when the response exceeds
+     * [maxBodyBytes].
      */
-    fun getJson(endpoint: MonitorEndpoint, path: String, cookieUrl: String, done: (JSONObject?) -> Unit): Handle =
-        exchange(cookieUrl, null, done, failed = { null }, target = {
+    fun getJson(
+        endpoint: MonitorEndpoint,
+        path: String,
+        cookieUrl: String,
+        maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
+        done: (JSONObject?) -> Unit,
+    ): Handle =
+        exchange(cookieUrl, null, done, failed = { null }, maxBodyBytes = maxBodyBytes, target = {
             url(endpoint.api(path)).get().header("Origin", endpoint.origin)
         }) { code, body, _ ->
-            if (code !in 200..299) null else runCatching { JSONTokener(body).nextValue() as? JSONObject }.getOrNull()
+            if (code !in 200..299 || body == null) null else runCatching { JSONTokener(body).nextValue() as? JSONObject }.getOrNull()
         }
 
     /**
@@ -100,7 +107,7 @@ internal object SignInGate {
             val payload = (body?.toString() ?: "").toRequestBody("application/json".toMediaType())
             url(endpoint.api(path)).method(method, if (method == "GET") null else payload).header("Origin", endpoint.origin)
         }) { code, text, _ ->
-            if (code !in 200..299) null else runCatching { JSONTokener(text).nextValue() }.getOrNull()?.takeIf { it is JSONObject || it is org.json.JSONArray }
+            if (code !in 200..299 || text == null) null else runCatching { JSONTokener(text).nextValue() }.getOrNull()?.takeIf { it is JSONObject || it is org.json.JSONArray }
         }
 
     /** One request with the jar's cookie, storing any cookie the reply sets before the next request reads it. */
@@ -109,8 +116,9 @@ internal object SignInGate {
         fallbackCookie: String?,
         done: (T) -> Unit,
         failed: (cookie: String?) -> T,
+        maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
         target: Request.Builder.() -> Request.Builder,
-        parse: (code: Int, body: String, jar: String?) -> T,
+        parse: (code: Int, body: String?, jar: String?) -> T,
     ): Handle {
         val handle = Handle()
         executor.execute {
@@ -130,7 +138,12 @@ internal object SignInGate {
                         manager.flush()
                         manager.getCookie(cookieUrl)
                     } ?: cookie
-                    parse(reply.code, if (reply.isSuccessful) reply.body?.string().orEmpty() else "", jar)
+                    val bodyText = if (reply.isSuccessful) {
+                        val stream = reply.body?.byteStream()
+                        if (stream == null) "" else readBodyStringBounded(stream, maxBodyBytes)
+                    } else ""
+                    if (reply.isSuccessful && bodyText == null) failed(jar)
+                    else parse(reply.code, bodyText, jar)
                 }
             }.getOrElse { failed(cookie) }
             if (!handle.cancelled) done(result)
@@ -138,7 +151,27 @@ internal object SignInGate {
         return handle
     }
 
-    fun parseTicket(body: String): String? = runCatching {
+    internal const val DEFAULT_MAX_BODY_BYTES = 24 * 1024 * 1024
+
+    /** Reads up to [maxBytes] from [input], returning null without OOM if the stream exceeds the cap. */
+    internal fun readBytesBounded(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    internal fun readBodyStringBounded(input: java.io.InputStream, maxBytes: Int = DEFAULT_MAX_BODY_BYTES): String? =
+        readBytesBounded(input, maxBytes)?.toString(Charsets.UTF_8)
+
+    fun parseTicket(body: String?): String? = if (body == null) null else runCatching {
         (JSONTokener(body).nextValue() as? JSONObject)?.optString("ticket")?.trim()?.takeIf { it.isNotEmpty() }
     }.getOrNull()
 

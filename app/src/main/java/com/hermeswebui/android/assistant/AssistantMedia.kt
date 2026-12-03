@@ -49,6 +49,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
+import com.hermeswebui.android.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,8 +64,8 @@ import androidx.compose.ui.window.DialogProperties
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** Loads one image a message names and hands it back on the main thread; null when it cannot be read. */
-internal typealias ImageLoader = (source: String, done: (ImageBitmap?) -> Unit) -> Unit
+/** Loads one image a message names and hands it back on the main thread; returns a cancel function. */
+internal typealias ImageLoader = (source: String, done: (ImageBitmap?) -> Unit) -> (() -> Unit)
 
 /** The screen's image loader; null where nothing can load images (previews). */
 internal val LocalImageLoader = staticCompositionLocalOf<ImageLoader?> { null }
@@ -110,6 +115,74 @@ internal object AssistantMedia {
         return Extraction(cleaned, found.map { it.second }.distinct())
     }
 
+    private fun cleanText(text: CharSequence): String = BLANK_RUN.replace(PLACEHOLDER.replace(text, ""), "\n\n").trim()
+
+    /**
+     * Streaming-friendly incremental extractor (D1 follow-up): caches settled prefix chunks before the
+     * last blank-line boundary (`\n\n`) and only re-runs regex extraction on the unfinished tail.
+     * Produces output identical to [extract] on the full text.
+     */
+    class IncrementalExtractor {
+        private var cachedPrefix = ""
+        private var cachedCleaned = ""
+        private var cachedSources: List<String> = emptyList()
+        private var lastInput = ""
+        private var lastResult = Extraction("", emptyList())
+
+        fun extract(text: String): Extraction {
+            if (text == lastInput) return lastResult
+            if (!text.startsWith(cachedPrefix)) {
+                cachedPrefix = ""
+                cachedCleaned = ""
+                cachedSources = emptyList()
+            }
+            val split = findSafeBoundary(text, cachedPrefix.length)
+            if (split > cachedPrefix.length) {
+                val newlySettled = text.substring(cachedPrefix.length, split)
+                val settled = AssistantMedia.extract(newlySettled)
+                val settledClean = if (settled.sources.isNotEmpty()) settled.text else cleanText(newlySettled)
+                cachedCleaned = joinCleaned(cachedCleaned, settledClean)
+                if (settled.sources.isNotEmpty()) {
+                    cachedSources = (cachedSources + settled.sources).distinct()
+                }
+                cachedPrefix = text.substring(0, split)
+            }
+            val tail = text.substring(cachedPrefix.length)
+            val tailResult = if (tail.isEmpty()) Extraction("", emptyList()) else AssistantMedia.extract(tail)
+            val result = if (cachedSources.isEmpty() && tailResult.sources.isEmpty()) {
+                Extraction(text, emptyList())
+            } else {
+                val tailClean = when {
+                    tail.isEmpty() -> ""
+                    tailResult.sources.isNotEmpty() -> tailResult.text
+                    else -> cleanText(tail)
+                }
+                val mergedText = joinCleaned(cachedCleaned, tailClean)
+                val mergedSources = if (tailResult.sources.isEmpty()) cachedSources
+                else (cachedSources + tailResult.sources).distinct()
+                Extraction(mergedText, mergedSources)
+            }
+            lastInput = text
+            lastResult = result
+            return result
+        }
+
+        private fun findSafeBoundary(text: String, from: Int): Int {
+            val searchFrom = (from - 1).coerceAtLeast(0)
+            val idx = text.lastIndexOf("\n\n")
+            if (idx < searchFrom) return from
+            var end = idx + 2
+            while (end < text.length && text[end] == '\n') end++
+            return if (end > from) end else from
+        }
+
+        private fun joinCleaned(a: String, b: String): String = when {
+            a.isEmpty() -> b
+            b.isEmpty() -> a
+            else -> "$a\n\n$b"
+        }
+    }
+
     private fun clean(value: String) = value.trim(' ', '\t', '"', '\'', '`', '<', '>')
 
     fun isImagePath(path: String): Boolean = path.substringBefore('?').substringAfterLast('.', "").lowercase() in IMAGE_SUFFIXES
@@ -156,17 +229,21 @@ private fun MediaThumb(source: String, single: Boolean, modifier: Modifier, onOp
     val state by produceState<Result<ImageBitmap>?>(null, source, attempt) {
         value = null
         if (loader == null) { value = Result.failure(IllegalStateException()); return@produceState }
-        val image = suspendCancellableCoroutine { next -> loader(source) { if (next.isActive) next.resume(it) } }
+        val image = suspendCancellableCoroutine { next ->
+            val cancel = loader(source) { if (next.isActive) next.resume(it) }
+            next.invokeOnCancellation { cancel() }
+        }
         value = image?.let { Result.success(it) } ?: Result.failure(IllegalStateException())
     }
     val shape = RoundedCornerShape(16.dp)
     val image = state?.getOrNull()
+    val imageCd = stringResource(R.string.media_image_cd)
     Box(
         modifier
             .then(if (single && image != null) Modifier.widthIn(max = 300.dp).heightIn(max = 360.dp) else Modifier.size(if (single) 220.dp else 150.dp, 140.dp))
             .clip(shape).background(Rose.Soft).border(1.dp, Rose.Border, shape)
             .clickable(role = Role.Image) { if (image != null) onOpen(image) else if (state?.isFailure == true) attempt++ }
-            .semantics { contentDescription = "이미지" },
+            .semantics { contentDescription = imageCd },
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -174,16 +251,25 @@ private fun MediaThumb(source: String, single: Boolean, modifier: Modifier, onOp
                 modifier = if (single) Modifier.widthIn(max = 300.dp).heightIn(max = 360.dp) else Modifier.fillMaxSize())
             state?.isFailure == true -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
                 Icon(Icons.Rounded.BrokenImage, null, tint = Rose.Muted, modifier = Modifier.size(22.dp))
-                Text("이미지를 불러오지 못했어요", fontSize = 11.sp, color = Rose.Muted, modifier = Modifier.padding(top = 4.dp))
+                Text(stringResource(R.string.media_load_failed), fontSize = 12.sp, color = Rose.Muted, modifier = Modifier.padding(top = 4.dp))
             }
             else -> ThinkingIndicator()
         }
     }
 }
 
+/** Clamps pan [offset] so a zoomed image cannot be dragged completely off-screen (F6). */
+internal fun clampPanOffset(offset: Offset, scale: Float, viewportWidth: Float, viewportHeight: Float): Offset {
+    if (scale <= 1f || viewportWidth <= 0f || viewportHeight <= 0f) return Offset.Zero
+    val maxX = (viewportWidth * (scale - 1f)) / 2f
+    val maxY = (viewportHeight * (scale - 1f)) / 2f
+    return Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
+}
+
 /** One image over the whole screen: pinch to zoom, double-tap to zoom in or back, the button or Back closes it. */
 @Composable
 private fun MediaViewer(source: String, image: ImageBitmap, onClose: () -> Unit) {
+    val context = LocalContext.current
     val saver = LocalImageSaver.current
     var saving by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
@@ -197,13 +283,16 @@ private fun MediaViewer(source: String, image: ImageBitmap, onClose: () -> Unit)
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         var scale by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
+        var viewport by remember { mutableStateOf(IntSize.Zero) }
         val zoom = rememberTransformableState { change, pan, _ ->
-            scale = (scale * change).coerceIn(1f, 6f)
-            offset = if (scale == 1f) Offset.Zero else offset + pan
+            val nextScale = (scale * change).coerceIn(1f, 6f)
+            scale = nextScale
+            offset = if (nextScale <= 1f) Offset.Zero
+            else clampPanOffset(offset + pan, nextScale, viewport.width.toFloat(), viewport.height.toFloat())
         }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { viewport = it }) {
             Image(
-                image, "이미지", contentScale = ContentScale.Fit,
+                image, stringResource(R.string.media_image_cd), contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
                     .pointerInput(Unit) {
                         detectTapGestures(onDoubleTap = {
@@ -215,20 +304,20 @@ private fun MediaViewer(source: String, image: ImageBitmap, onClose: () -> Unit)
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
             )
             Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (saver != null) ViewerButton(if (saved) Icons.Rounded.Check else Icons.Rounded.Download, "갤러리에 저장") {
+                if (saver != null) ViewerButton(if (saved) Icons.Rounded.Check else Icons.Rounded.Download, stringResource(R.string.media_save_gallery_cd)) {
                     if (saving || saved) return@ViewerButton
                     saving = true
                     saver(source) { ok ->
                         saving = false
                         saved = ok
                         note = when {
-                            ok -> "갤러리의 Pictures/Hermes에 저장했어요"
-                            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q -> "Android 10 이상에서 저장할 수 있어요"
-                            else -> "저장하지 못했어요"
+                            ok -> context.getString(R.string.media_saved_gallery)
+                            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q -> context.getString(R.string.media_save_requires_android_10)
+                            else -> context.getString(R.string.media_save_failed)
                         }
                     }
                 }
-                ViewerButton(Icons.Rounded.Close, "닫기", onClose)
+                ViewerButton(Icons.Rounded.Close, stringResource(R.string.media_close_cd), onClose)
             }
             note?.let {
                 Text(it, fontSize = 14.sp, color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp)

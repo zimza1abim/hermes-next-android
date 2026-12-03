@@ -75,7 +75,7 @@ jobs:
           [ "$TAG_NAME" = "v$VERSION_NAME" ] || { echo "Tag/version mismatch: $TAG_NAME vs $VERSION_NAME"; exit 1; }
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid commit SHA: $COMMIT_SHA"; exit 1; }
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid build run ID: $BUILD_RUN_ID"; exit 1; }
-          [ "$ARTIFACT_NAME" = "hermes-webui-v$VERSION_NAME-github-apk" ] || {
+          [ "$ARTIFACT_NAME" = "hermes-next-v$VERSION_NAME-github-apk" ] || {
             echo "Unexpected GitHub artifact name: $ARTIFACT_NAME"
             exit 1
           }
@@ -97,7 +97,7 @@ jobs:
       - name: Validate GitHub APK artifact
         shell: bash
         run: |
-          expected_apk="build/release/hermes-webui-v${{ inputs.version_name }}-github.apk"
+          expected_apk="build/release/hermes-next-v${{ inputs.version_name }}-github.apk"
           apk_count="$(find build/release -maxdepth 1 -type f -name '*.apk' | wc -l | tr -d ' ')"
           if [ "$apk_count" != "1" ]; then
             echo "Expected exactly one GitHub APK artifact, found $apk_count."
@@ -110,7 +110,7 @@ jobs:
       - name: Verify downloaded APK signature
         shell: bash
         run: |
-          apk_path="build/release/hermes-webui-v${{ inputs.version_name }}-github.apk"
+          apk_path="build/release/hermes-next-v${{ inputs.version_name }}-github.apk"
           apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -x "$apksigner" || { echo "Android apksigner is unavailable"; exit 1; }
           "$apksigner" verify --verbose --print-certs "$apk_path"
@@ -122,7 +122,7 @@ jobs:
           RELEASE_COMMIT: ${{ inputs.commit_sha }}
           VERSION_NAME: ${{ inputs.version_name }}
         run: |
-          apk_path="$(find build/release -maxdepth 1 -type f -name 'hermes-webui-v*-github.apk' | head -n 1)"
+          apk_path="$(find build/release -maxdepth 1 -type f -name 'hermes-next-v*-github.apk' | head -n 1)"
           test -n "$apk_path" || { echo "No staged GitHub APK found"; exit 1; }
           apk_name="$(basename "$apk_path")"
           apk_sha256="$(sha256sum "$apk_path" | awk '{print $1}')"

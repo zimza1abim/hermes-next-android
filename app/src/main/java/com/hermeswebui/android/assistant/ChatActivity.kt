@@ -14,21 +14,26 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
 import com.hermeswebui.android.MainActivity
 import com.hermeswebui.android.assistant.voice.CallBarHost
 import com.hermeswebui.android.assistant.voice.VoiceActivity
 import com.hermeswebui.android.assistant.voice.VoiceSettingsActivity
 import com.hermeswebui.android.background.HermesKeepAliveService
 import java.io.File
+import kotlinx.coroutines.launch
 
 /**
  * The native chats: every earlier chat and a full conversation, on the gateway socket alone. No
  * Webapp page is loaded. Started by `hermes://chats` or an explicit intent.
  */
-class ChatActivity : ComponentActivity() {
+class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private val controller by lazy { AssistantController.obtainChats(this) }
+    /** The bot group chats, on their own socket. */
+    private val rooms by lazy { RoomController.obtain(this) }
     private val pane = mutableStateOf(Pane.LIST)
     private val admin by lazy { HermesAdmin(this) }
     private val fonts = kotlinx.coroutines.flow.MutableStateFlow(Listing<FontChoice>())
@@ -57,7 +62,8 @@ class ChatActivity : ComponentActivity() {
         val restored = savedInstanceState?.getString(STATE_PANE)?.let { name -> Pane.entries.firstOrNull { it.name == name } } ?: Pane.LIST
         // After the process was killed the chat itself is gone, so its screen would open blank: the list shows instead.
         val chatGone = restored == Pane.CHAT && controller.state.value.let { it.storedId == null && it.turns.isEmpty() && !it.opening }
-        pane.value = if (chatGone) Pane.LIST else restored
+        val roomGone = restored == Pane.ROOM && rooms.state.value.open == null
+        pane.value = if (chatGone || roomGone) Pane.LIST else restored
         load(pane.value)
         nativeHome.value = NativeHome.enabled(this)
         if (savedInstanceState != null) tab.value = savedInstanceState.getString(STATE_TAB)
@@ -77,6 +83,7 @@ class ChatActivity : ComponentActivity() {
             val avatars by controller.avatars.collectAsState()
             val fontList by fonts.collectAsState()
             val cron by admin.cron.collectAsState()
+            val cronRuns by admin.cronRuns.collectAsState()
             val skills by admin.skills.collectAsState()
             val toolsets by admin.toolsets.collectAsState()
             val mcp by admin.mcp.collectAsState()
@@ -85,6 +92,26 @@ class ChatActivity : ComponentActivity() {
             val mcpCatalog by admin.mcpCatalog.collectAsState()
             val installing by admin.installing.collectAsState()
             val archived by admin.archived.collectAsState()
+            val roomState by rooms.state.collectAsState()
+            val roomDraft by rooms.draft.collectAsState()
+            // Group chats join the list as rows of their own kind; they are opened by the room controller.
+            val listed = remember(chats, roomState.rooms) { chats + roomState.rooms.map(RoomProtocol::row) }
+            val currentTab = tab.value
+            val currentPane = pane.value
+            val currentListNotice = listNotice.value
+            val currentNativeHome = nativeHome.value
+            val capabilitiesOf = remember(state.profiles, currentTab) {
+                val target = tabProfile
+                "@" + (state.profiles.firstOrNull { if (target == null) it.own else it.name == target }?.title ?: target ?: "메인 봇")
+            }
+            val modelChoice = remember(favourites, setup, catalog) { ModelChoice(favourites, setup, catalog) }
+            val chatsView = remember(listed, loading, avatars, currentTab, currentPane, currentListNotice) {
+                ChatsView(listed, loading, avatars, controller::avatarKey, currentTab, currentPane, currentListNotice)
+            }
+            val menuView = remember(fontList, cron, cronRuns, skills, toolsets, mcp, plugins, mcpCatalog, installing, archived, notice, currentNativeHome, capabilitiesOf) {
+                MenuView(fontList, cron, cronRuns, skills, toolsets, mcp, plugins, mcpCatalog, installing, archived, notice, currentNativeHome, capabilitiesOf)
+            }
+            val roomModel = remember(roomState, roomDraft) { RoomScreenModel(roomState, roomDraft, roomActions) }
             Box {
                 ChatScreen(
                 state = state,
@@ -92,13 +119,13 @@ class ChatActivity : ComponentActivity() {
                 mode = mode,
                 photos = photos,
                 preparing = preparing,
-                models = ModelChoice(favourites, setup, catalog),
+                models = modelChoice,
                 actions = actions,
-                view = ChatsView(chats, loading, avatars, controller::avatarKey, tab.value, pane.value, listNotice.value),
+                view = chatsView,
                 chats = chatsActions,
-                menu = MenuView(fontList, cron, skills, toolsets, mcp, plugins, mcpCatalog, installing, archived, notice, nativeHome.value,
-                    capabilitiesOf = "@" + (state.profiles.firstOrNull { if (tabProfile == null) it.own else it.name == tabProfile }?.title ?: tabProfile ?: "메인 봇")),
+                menu = menuView,
                 menuActions = menuActions,
+                room = roomModel,
                 )
                 // A running call is visible from the conversation it was started in, and one tap returns.
                 CallBarHost(modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter))
@@ -144,10 +171,31 @@ class ChatActivity : ComponentActivity() {
             onRefresh = {
                 controller.refreshChats()
                 controller.refreshProfiles()
+                rooms.refresh()
             },
             onVoice = { VoiceActivity.start(this, controller.state.value.profile) },
             onMenu = { pane.value = Pane.MENU },
             onExit = ::finish,
+        )
+    }
+
+    private val roomActions by lazy {
+        RoomActions(
+            onBack = {
+                rooms.close()
+                pane.value = Pane.LIST
+            },
+            onDraft = { rooms.draft.value = it },
+            onSend = rooms::send,
+            onResend = rooms::resend,
+            onWithdraw = rooms::withdraw,
+            onRetry = rooms::retry,
+            onOpenApp = ::openApp,
+            onStop = rooms::stopRoom,
+            onContinue = rooms::continueDiscussion,
+            onRetryTask = rooms::retryTask,
+            onApproveTask = rooms::approveTask,
+            onNoticeShown = rooms::noticeShown,
         )
     }
 
@@ -156,6 +204,10 @@ class ChatActivity : ComponentActivity() {
      * chat is opened again; only a question still on its way keeps its chat on screen.
      */
     private fun open(row: ChatRow) {
+        if (row.kind == ChatKind.ROOM) {
+            if (rooms.open(row.id)) pane.value = Pane.ROOM
+            return
+        }
         if (!controller.openChat(row, leave = true)) {
             listNotice.value = NOT_SENT_YET
             return
@@ -170,7 +222,7 @@ class ChatActivity : ComponentActivity() {
 
     /** Tells the server the chat was read, so it stops blinking here and on other devices. */
     private fun markRead(row: ChatRow, done: () -> Unit = {}) {
-        if (row.kind == ChatKind.BOT) return done()
+        if (row.kind == ChatKind.BOT || row.kind == ChatKind.ROOM) return done()
         edit(row) { it.copy(unread = false) }
         admin.changeChat(row, ChatChange(unread = false)) { done() }
     }
@@ -182,7 +234,9 @@ class ChatActivity : ComponentActivity() {
         val row = known()
         if (row != null) open(row)
         // Its bot is in the list; a chat the list does not have is tried as one of the main bot's.
-        else controller.refreshChats { open(known() ?: ChatRow(id, null, null, null)) }
+        else controller.refreshChats {
+            if (!isFinishing && !isDestroyed) open(known() ?: ChatRow(id, null, null, null))
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -208,9 +262,20 @@ class ChatActivity : ComponentActivity() {
                 pane.value = next
                 load(next)
             },
-            onPickFont = { choice -> Thread { HermesFonts.pick(applicationContext, choice) }.start() },
+            onPickFont = { choice ->
+                Thread {
+                    val ok = runCatching { HermesFonts.pick(applicationContext, choice) }.isSuccess
+                    if (!ok) runOnUiThread {
+                        if (!isFinishing && !isDestroyed) android.widget.Toast.makeText(this, "글꼴을 바꾸지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }.start()
+            },
             onCronPaused = admin::setCronPaused,
             onCronRun = admin::runCron,
+            onCronRuns = admin::loadCronRuns,
+            onCronRunsClose = admin::clearCronRuns,
+            onCronDelete = admin::deleteCron,
+            onCronEditSchedule = admin::updateCronSchedule,
             onInstall = { admin.install(it, tabProfile) },
             onUnarchive = { row ->
                 admin.archived.value = admin.archived.value.let { list -> list.copy(rows = list.rows.filterNot { it.id == row.id && it.profile == row.profile }) }
@@ -229,6 +294,7 @@ class ChatActivity : ComponentActivity() {
             onRefreshChats = {
                 controller.refreshChats()
                 controller.refreshProfiles()
+                rooms.refresh()
             },
             onNativeHome = { on ->
                 NativeHome.set(this, on)
@@ -248,10 +314,12 @@ class ChatActivity : ComponentActivity() {
             Pane.FONT -> {
                 fonts.value = fonts.value.copy(loading = true)
                 val app = applicationContext
-                Thread {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val found = HermesFonts.installed(app)
-                    runOnUiThread { fonts.value = Listing(found) }
-                }.start()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) fonts.value = Listing(found)
+                    }
+                }
             }
             else -> Unit
         }
@@ -273,6 +341,7 @@ class ChatActivity : ComponentActivity() {
             },
             onRetry = controller::retry,
             onApprove = controller::approve,
+            onAnswerClarify = controller::answerClarify,
             onOpenApp = ::openApp,
             onReplace = {},
             onPickPhotos = ::pickPhotos,
@@ -296,48 +365,42 @@ class ChatActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         controller.show(true)
+        rooms.show(true)
         controller.refreshChats()
         controller.refreshProfiles()
     }
 
     override fun onStop() {
         controller.show(false)
+        rooms.show(false)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        admin.close()
+        super.onDestroy()
     }
 
     private fun pickPhotos() {
         runCatching { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            .onFailure { android.widget.Toast.makeText(this, "사진 선택기를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     private fun takePhoto() {
-        val dir = File(cacheDir, "upload-captures").apply { mkdirs() }
-        // Photos taken an hour ago were sent or dropped; they are not kept in the cache.
-        val stale = System.currentTimeMillis() - 60 * 60 * 1_000L
-        dir.listFiles { file -> file.name.startsWith("chat-") && file.lastModified() < stale }?.forEach { it.delete() }
-        val file = File(dir, "chat-${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        captureUri = uri
-        runCatching { takePhoto.launch(uri) }
+        runCatching {
+            val uri = AssistantCommon.prepareCaptureUri(this, "chat-")
+            captureUri = uri
+            takePhoto.launch(uri)
+        }.onFailure {
+            android.widget.Toast.makeText(this, "카메라를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
-    private fun send() {
-        val text = controller.draft.value
-        if (text.isBlank() && controller.pendingImages.value.isEmpty()) return
-        controller.ask(controller.mode.value, text)
-        controller.setDraft("")
-    }
+    private fun send() = AssistantCommon.sendDraft(controller)
 
     /** Sign-in and the questions this screen cannot answer yet still go through the Webapp page. */
     private fun openApp() {
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .setAction(HermesKeepAliveService.ACTION_OPEN_APP)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra(HermesKeepAliveService.EXTRA_WEBAPP, true)
-                // Signing in happens on the Webapp page; once it connects, the native chats come back.
-                .putExtra(HermesKeepAliveService.EXTRA_SIGN_IN, controller.state.value.link == AssistantLink.SignedOut)
-                .apply { controller.state.value.storedId?.let { putExtra(HermesKeepAliveService.EXTRA_OPEN_STORED_ID, it) } }
-        )
+        startActivity(AssistantCommon.openWebappIntent(this, controller.state.value, forceWebapp = true))
     }
 
     companion object {

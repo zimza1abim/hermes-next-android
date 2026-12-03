@@ -169,7 +169,7 @@ jobs:
 
           src_aab="$(find app/build/outputs/bundle/play -maxdepth 1 -type f -name '*.aab' | head -n 1)"
           test -n "$src_aab" || { echo "No release AAB found"; exit 1; }
-          cp "$src_aab" "build/release/hermes-webui-v${{ steps.release_version.outputs.version_name }}.aab"
+          cp "$src_aab" "build/release/hermes-next-v${{ steps.release_version.outputs.version_name }}.aab"
 
           find build/release -maxdepth 1 -type f -name '*.apk' -print
           find build/release -maxdepth 1 -type f -name '*.aab' -print
@@ -177,8 +177,8 @@ jobs:
       - name: Validate staged release artifacts
         shell: bash
         run: |
-          expected_apk="build/release/hermes-webui-v${{ steps.release_version.outputs.version_name }}-github.apk"
-          expected_aab="build/release/hermes-webui-v${{ steps.release_version.outputs.version_name }}.aab"
+          expected_apk="build/release/hermes-next-v${{ steps.release_version.outputs.version_name }}-github.apk"
+          expected_aab="build/release/hermes-next-v${{ steps.release_version.outputs.version_name }}.aab"
           apk_count="$(find build/release -maxdepth 1 -type f -name '*.apk' | wc -l | tr -d ' ')"
           aab_count="$(find build/release -maxdepth 1 -type f -name '*.aab' | wc -l | tr -d ' ')"
 
@@ -199,8 +199,8 @@ jobs:
       - name: Verify release artifact signatures
         shell: bash
         run: |
-          apk_path="build/release/hermes-webui-v${{ steps.release_version.outputs.version_name }}-github.apk"
-          aab_path="build/release/hermes-webui-v${{ steps.release_version.outputs.version_name }}.aab"
+          apk_path="build/release/hermes-next-v${{ steps.release_version.outputs.version_name }}-github.apk"
+          aab_path="build/release/hermes-next-v${{ steps.release_version.outputs.version_name }}.aab"
           apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -x "$apksigner" || { echo "Android apksigner is unavailable"; exit 1; }
           "$apksigner" verify --verbose --print-certs "$apk_path"
@@ -214,7 +214,7 @@ jobs:
       - name: Verify GitHub APK identity (package, version, SHA-256, signing cert)
         shell: bash
         run: |
-          apk_path="$(find build/release -maxdepth 1 -type f -name 'hermes-webui-v${{ steps.release_version.outputs.version_name }}-github.apk')"
+          apk_path="$(find build/release -maxdepth 1 -type f -name 'hermes-next-v${{ steps.release_version.outputs.version_name }}-github.apk')"
           test -n "$apk_path" || { echo "Staged GitHub APK not found for verification"; exit 1; }
 
           # versionCode follows the semver formula in app/build.gradle.kts: major*10000 + minor*100 + patch
@@ -223,7 +223,7 @@ jobs:
           summary_tmp="$(mktemp)"
           if ! python3 tools/verify_release_apk.py \
             --apk "$apk_path" \
-            --expected-package com.hermeswebui.android.github \
+            --expected-package dev.hermes.next.github \
             --expected-version-name "${{ steps.release_version.outputs.version_name }}-github" \
             --expected-version-code "$expected_version_code" > "$summary_tmp"; then
             cat "$summary_tmp" >> "$GITHUB_STEP_SUMMARY"
@@ -238,8 +238,8 @@ jobs:
         id: artifact_names
         shell: bash
         run: |
-          echo "github_apk_artifact_name=hermes-webui-v${{ steps.release_version.outputs.version_name }}-github-apk" >> "$GITHUB_OUTPUT"
-          echo "play_aab_artifact_name=hermes-webui-v${{ steps.release_version.outputs.version_name }}-play-aab" >> "$GITHUB_OUTPUT"
+          echo "github_apk_artifact_name=hermes-next-v${{ steps.release_version.outputs.version_name }}-github-apk" >> "$GITHUB_OUTPUT"
+          echo "play_aab_artifact_name=hermes-next-v${{ steps.release_version.outputs.version_name }}-play-aab" >> "$GITHUB_OUTPUT"
 
       - name: Write manual publish retry details
         shell: bash

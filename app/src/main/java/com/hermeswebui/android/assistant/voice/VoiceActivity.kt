@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
  * Leaving no longer just finishes: the whole screen shrinks into the strip the conversation is already
  * drawing, and the two share the same rectangle, so the transition reads as one surface.
  */
-class VoiceActivity : ComponentActivity() {
+class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
 
     private val key by lazy { GeminiKey(this) }
     private val store by lazy { VoiceSettingsStore(this) }
@@ -53,7 +53,7 @@ class VoiceActivity : ComponentActivity() {
         if (granted) beginCall()
         // Without the permission there is nothing to listen with; the call is closed with a sentence
         // rather than opening a socket first and failing after it connected.
-        else controller.fail(VoiceEndReason.ERROR, "마이크 권한을 허용해야 통화할 수 있어요. 설정에서 허용해 주세요.")
+        else controller.fail(VoiceEndReason.ERROR, getString(com.hermeswebui.android.R.string.voice_permission_mic_required))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -1,6 +1,8 @@
 package com.hermeswebui.android.assistant.voice
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 
 /**
  * 미리 듣기: the chosen voice and tone say one short sentence, over the same live pipeline a call uses,
@@ -8,9 +10,12 @@ import android.content.Context
  */
 class VoicePreview(context: Context, private val key: GeminiKey) {
 
+    private val handler = Handler(Looper.getMainLooper())
     private val audio = LiveAudio(context)
     private var socket: LiveSocket? = null
     private var previewing = false
+    private var timeoutRunnable: Runnable? = null
+    private var drainRunnable: Runnable? = null
 
     val SENTENCE: String = "안녕, 나야. 오늘 하루도 정말 고생 많았어. 잠깐 쉬어 가자."
 
@@ -35,6 +40,11 @@ class VoicePreview(context: Context, private val key: GeminiKey) {
             sessionResumption = false,
             contextWindowCompression = false,
         )
+        val timeout = Runnable {
+            if (previewing) finish(onDone, "미리듣기 응답 시간이 초과됐어요.")
+        }
+        timeoutRunnable = timeout
+        handler.postDelayed(timeout, PREVIEW_TIMEOUT_MS)
         socket = LiveSocket(
             onOpened = { socket?.send(LiveProtocol.setup(config)) },
             onText = { text ->
@@ -53,6 +63,7 @@ class VoicePreview(context: Context, private val key: GeminiKey) {
 
     fun stop() {
         previewing = false
+        cancelTimers()
         socket?.close()
         socket = null
         audio.release()
@@ -61,10 +72,39 @@ class VoicePreview(context: Context, private val key: GeminiKey) {
     private fun finish(onDone: (String?) -> Unit, reason: String?) {
         if (!previewing) return
         previewing = false
+        timeoutRunnable?.let(handler::removeCallbacks)
+        timeoutRunnable = null
         socket?.close()
         socket = null
-        // The audio track keeps its buffered chunk; releasing it at once would cut the last word.
-        audio.stopMicrophone()
+        // Wait briefly for buffered playback to drain so the last word is not cut, then release audio.
+        scheduleDrainRelease(attemptsRemaining = MAX_DRAIN_CHECKS)
         onDone(reason)
+    }
+
+    private fun scheduleDrainRelease(attemptsRemaining: Int) {
+        drainRunnable?.let(handler::removeCallbacks)
+        if (audio.playbackIdle() || attemptsRemaining <= 0) {
+            drainRunnable = null
+            audio.release()
+            return
+        }
+        val check = Runnable {
+            if (!previewing) scheduleDrainRelease(attemptsRemaining - 1)
+        }
+        drainRunnable = check
+        handler.postDelayed(check, DRAIN_POLL_MS)
+    }
+
+    private fun cancelTimers() {
+        timeoutRunnable?.let(handler::removeCallbacks)
+        timeoutRunnable = null
+        drainRunnable?.let(handler::removeCallbacks)
+        drainRunnable = null
+    }
+
+    companion object {
+        internal const val PREVIEW_TIMEOUT_MS = 15_000L
+        internal const val DRAIN_POLL_MS = 100L
+        internal const val MAX_DRAIN_CHECKS = 50
     }
 }

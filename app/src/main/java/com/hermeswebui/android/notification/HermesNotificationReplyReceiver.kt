@@ -79,12 +79,23 @@ internal object NotificationReplyActions {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         )
-        return NotificationCompat.Action.Builder(0, context.getString(R.string.notification_reply_action), pendingIntent)
-            .addRemoteInput(RemoteInput.Builder(INPUT_KEY).setLabel(context.getString(R.string.notification_reply_hint)).build())
-            .setAllowGeneratedReplies(false)
-            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
-            .build()
+        return buildReplyAction(
+            label = context.getString(R.string.notification_reply_action),
+            hint = context.getString(R.string.notification_reply_hint),
+            pendingIntent = pendingIntent
+        )
     }
+
+    internal fun buildReplyAction(
+        label: String,
+        hint: String,
+        pendingIntent: PendingIntent?
+    ): NotificationCompat.Action = NotificationCompat.Action.Builder(0, label, pendingIntent)
+        .addRemoteInput(RemoteInput.Builder(INPUT_KEY).setLabel(hint).build())
+        .setAuthenticationRequired(true)
+        .setAllowGeneratedReplies(false)
+        .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+        .build()
 
     @Synchronized
     fun consume(intent: Intent): NotificationReplyTarget? {
@@ -112,7 +123,9 @@ class HermesNotificationReplyReceiver : BroadcastReceiver() {
             showResult(context, target, context.getString(R.string.notification_reply_expired))
             return
         }
-        val cookie = CookieManager.getInstance().getCookie(WebUiNotificationReplyClient.endpointUrl(target.targetUrl))
+        val cookie = runCatching {
+            CookieManager.getInstance().getCookie(WebUiNotificationReplyClient.endpointUrl(target.targetUrl))
+        }.getOrNull()
         val pending = goAsync()
         scope.launch {
             try {

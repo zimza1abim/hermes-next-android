@@ -160,19 +160,22 @@ object HermesApiClient {
      */
     suspend fun isServerReachable(baseUrl: String, timeoutMs: Int = TIMEOUT_MS): Boolean = withContext(Dispatchers.IO) {
         try {
-            val url = URI(baseUrl.trimEnd('/')).resolve("/api/status").toURL()
+            val url = com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, "/api/status").toURL()
             val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = timeoutMs
-            conn.readTimeout = timeoutMs
-            conn.instanceFollowRedirects = false
-            conn.applySessionCookie(url.toString(), null)
-            val code = conn.responseCode
-            val redirectOrigin = ProxyAuthNavigation.safeRedirectOrigin(
-                url.toString(), code, conn.getHeaderField("Location")
-            )
-            conn.disconnect()
-            code in 200..299 || code == 401 || code == 403 || redirectOrigin != null
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
+                conn.instanceFollowRedirects = false
+                conn.applySessionCookie(url.toString(), null)
+                val code = conn.responseCode
+                val redirectOrigin = ProxyAuthNavigation.safeRedirectOrigin(
+                    url.toString(), code, conn.getHeaderField("Location")
+                )
+                code in 200..299 || code == 401 || code == 403 || redirectOrigin != null
+            } finally {
+                conn.disconnect()
+            }
         } catch (_: Exception) {
             false
         }
@@ -180,25 +183,33 @@ object HermesApiClient {
 
     suspend fun checkServerReadiness(baseUrl: String): ServerReadinessResult = withContext(Dispatchers.IO) {
         val probedUrl = runCatching {
-            URI(baseUrl.trimEnd('/')).resolve("/api/status").toString()
+            com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, "/api/status").toString()
         }.getOrDefault("$baseUrl/api/status")
         try {
-            val url = URI(baseUrl.trimEnd('/')).resolve("/api/status").toURL()
+            val url = com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, "/api/status").toURL()
             val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.instanceFollowRedirects = false
-            conn.setRequestProperty("Accept", "application/json")
-            conn.applySessionCookie(url.toString(), null)
+            val code: Int
+            val contentType: String?
+            val locationHeader: String?
+            val serverHeader: String?
+            val body: String
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = TIMEOUT_MS
+                conn.readTimeout = TIMEOUT_MS
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Accept", "application/json")
+                conn.applySessionCookie(url.toString(), null)
 
-            val code = conn.responseCode
-            val contentType = conn.contentType
-            val locationHeader = conn.getHeaderField("Location")
-            val serverHeader = conn.getHeaderField("Server")
-            val stream = if (code >= 400) conn.errorStream else conn.inputStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            conn.disconnect()
+                code = conn.responseCode
+                contentType = conn.contentType
+                locationHeader = conn.getHeaderField("Location")
+                serverHeader = conn.getHeaderField("Server")
+                val stream = if (code >= 400) conn.errorStream else conn.inputStream
+                body = readBoundedText(stream)
+            } finally {
+                conn.disconnect()
+            }
 
             if (shouldProbeRootAfterStatusFailure(code)) {
                 val rootFallback = probeHermesRootPage(baseUrl)
@@ -238,24 +249,20 @@ object HermesApiClient {
             val rootFallback = probeHermesRootPage(baseUrl)
             if (rootFallback != null) {
                 return@withContext rootFallback.copy(
-                    diagnostics = buildString {
-                        appendLine("Probed: $probedUrl")
-                        appendLine("Exception: ${exception::class.java.simpleName}")
-                        val msg = exception.message?.take(300)
-                        if (!msg.isNullOrBlank()) appendLine("Message: $msg")
-                        appendLine("Fallback: Root page fingerprint matched Hermes WebUI.")
-                    }.trim()
+                    diagnostics = buildExceptionDiagnostics(
+                        probedUrl = probedUrl,
+                        exception = exception,
+                        extra = "Fallback: Root page fingerprint matched Hermes WebUI."
+                    )
                 )
             }
 
             val baseResult = buildUnreachableResult(baseUrl, exception)
             baseResult.copy(
-                diagnostics = buildString {
-                    appendLine("Probed: $probedUrl")
-                    appendLine("Exception: ${exception::class.java.simpleName}")
-                    val msg = exception.message?.take(300)
-                    if (!msg.isNullOrBlank()) appendLine("Message: $msg")
-                }.trim()
+                diagnostics = buildExceptionDiagnostics(
+                    probedUrl = probedUrl,
+                    exception = exception
+                )
             )
         }
     }
@@ -315,7 +322,62 @@ object HermesApiClient {
         }
     }
 
-    private fun buildDiagnostics(
+    internal fun sanitizeUrlForDiagnostics(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return trimmed
+        return runCatching {
+            val uri = java.net.URI(trimmed)
+            val scheme = uri.scheme
+            val host = uri.host
+            if (scheme.isNullOrBlank() || host.isNullOrBlank()) return trimmed
+            val sanitizedQuery = uri.rawQuery?.split('&')?.joinToString("&") { part ->
+                val eq = part.indexOf('=')
+                if (eq <= 0) part
+                else {
+                    val key = part.substring(0, eq)
+                    if (SENSITIVE_QUERY_KEYS.any { key.contains(it, ignoreCase = true) }) "$key=REDACTED" else part
+                }
+            }
+            java.net.URI(
+                scheme,
+                null,
+                host,
+                uri.port,
+                uri.rawPath,
+                sanitizedQuery,
+                null
+            ).toASCIIString()
+        }.getOrElse {
+            trimmed.replace(Regex("(https?://)[^/@\\s]+@"), "$1")
+        }
+    }
+
+    private val SENSITIVE_QUERY_KEYS = setOf("token", "key", "secret", "password", "passwd", "auth", "ticket", "cookie", "session")
+    private val EMBEDDED_URL_REGEX = Regex("https?://[^\\s\"'<>]+")
+
+    /** Most recent G8-sanitized connection diagnostics string, reused by native banners without re-probing. */
+    @Volatile
+    internal var lastDiagnostics: String? = null
+
+    internal fun buildExceptionDiagnostics(
+        probedUrl: String,
+        exception: Exception,
+        extra: String? = null
+    ): String {
+        val safeProbedUrl = sanitizeUrlForDiagnostics(probedUrl)
+        val rawMsg = exception.message?.take(300)
+        val safeMsg = rawMsg?.let { msg ->
+            EMBEDDED_URL_REGEX.replace(msg) { match -> sanitizeUrlForDiagnostics(match.value) }
+        }
+        return buildString {
+            appendLine("Probed: $safeProbedUrl")
+            appendLine("Exception: ${exception::class.java.simpleName}")
+            if (!safeMsg.isNullOrBlank()) appendLine("Message: $safeMsg")
+            if (!extra.isNullOrBlank()) appendLine(extra)
+        }.trim().also { lastDiagnostics = it }
+    }
+
+    internal fun buildDiagnostics(
         probedUrl: String,
         httpStatus: Int,
         contentType: String?,
@@ -324,9 +386,11 @@ object HermesApiClient {
         body: String,
         extra: String? = null
     ): String {
+        val safeProbedUrl = sanitizeUrlForDiagnostics(probedUrl)
+        val safeLocation = locationHeader?.let(::sanitizeUrlForDiagnostics)
         val snippet = body.replace(Regex("\\s+"), " ").trim().take(500)
         return buildString {
-            appendLine("Probed: $probedUrl")
+            appendLine("Probed: $safeProbedUrl")
             appendLine("HTTP: $httpStatus")
             if (!contentType.isNullOrBlank()) appendLine("Content-Type: $contentType")
             if (!serverHeader.isNullOrBlank()) appendLine("Server: $serverHeader")
@@ -334,30 +398,37 @@ object HermesApiClient {
                 val origin = ProxyAuthNavigation.safeRedirectOrigin(probedUrl, httpStatus, locationHeader)
                 appendLine("Redirect origin: ${origin ?: "missing or unsafe"}")
             } else {
-                if (!locationHeader.isNullOrBlank()) appendLine("Location: $locationHeader")
+                if (!safeLocation.isNullOrBlank()) appendLine("Location: $safeLocation")
                 if (snippet.isNotBlank()) appendLine("Body[0..500]: $snippet")
             }
             if (!extra.isNullOrBlank()) appendLine(extra)
-        }.trim()
+        }.trim().also { lastDiagnostics = it }
     }
 
     private suspend fun probeHermesRootPage(baseUrl: String): ServerReadinessResult? = withContext(Dispatchers.IO) {
         try {
-            val rootUrl = URI(baseUrl.trimEnd('/')).resolve("/").toURL()
+            val rootUrl = com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, "/").toURL()
             val conn = rootUrl.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.instanceFollowRedirects = false
-            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            conn.applySessionCookie(rootUrl.toString(), null)
+            val code: Int
+            val contentType: String?
+            val serverHeader: String?
+            val body: String
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = TIMEOUT_MS
+                conn.readTimeout = TIMEOUT_MS
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                conn.applySessionCookie(rootUrl.toString(), null)
 
-            val code = conn.responseCode
-            val contentType = conn.contentType
-            val serverHeader = conn.getHeaderField("Server")
-            val stream = if (code >= 400) conn.errorStream else conn.inputStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            conn.disconnect()
+                code = conn.responseCode
+                contentType = conn.contentType
+                serverHeader = conn.getHeaderField("Server")
+                val stream = if (code >= 400) conn.errorStream else conn.inputStream
+                body = readBoundedText(stream)
+            } finally {
+                conn.disconnect()
+            }
 
             interpretHermesRootResponse(
                 httpStatus = code,
@@ -563,21 +634,24 @@ object HermesApiClient {
      */
     private suspend fun probeReconnectSseEndpoint(baseUrl: String, sessionCookie: String? = null): SseStreamProbeResult? = withContext(Dispatchers.IO) {
         try {
-            val url = URI(baseUrl.trimEnd('/')).resolve(RECONNECT_SSE_PATH).toURL()
+            val url = com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, RECONNECT_SSE_PATH).toURL()
             val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.instanceFollowRedirects = false
-            conn.setRequestProperty("Accept", "text/event-stream")
-            conn.applySessionCookie(baseUrl, sessionCookie)
-            val code = conn.responseCode
-            val contentType = conn.contentType
-            conn.disconnect()
-            SseStreamProbeResult(
-                httpStatus = code,
-                contentType = contentType
-            )
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = TIMEOUT_MS
+                conn.readTimeout = TIMEOUT_MS
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Accept", "text/event-stream")
+                conn.applySessionCookie(baseUrl, sessionCookie)
+                val code = conn.responseCode
+                val contentType = conn.contentType
+                SseStreamProbeResult(
+                    httpStatus = code,
+                    contentType = contentType
+                )
+            } finally {
+                conn.disconnect()
+            }
         } catch (_: Exception) {
             null
         }
@@ -596,18 +670,23 @@ object HermesApiClient {
      */
     private suspend fun probeGatewayStreamEndpoint(baseUrl: String, sessionCookie: String? = null): GatewayProbeResult? = withContext(Dispatchers.IO) {
         try {
-            val url = URI(baseUrl.trimEnd('/')).resolve("/api/sessions/gateway/stream?probe=1").toURL()
+            val url = com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, "/api/sessions/gateway/stream?probe=1").toURL()
             val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.instanceFollowRedirects = false
-            conn.setRequestProperty("Accept", "application/json")
-            conn.applySessionCookie(baseUrl, sessionCookie)
-            val code = conn.responseCode
-            val stream = if (code >= 400) conn.errorStream else conn.inputStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            conn.disconnect()
+            val code: Int
+            val body: String
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = TIMEOUT_MS
+                conn.readTimeout = TIMEOUT_MS
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("Accept", "application/json")
+                conn.applySessionCookie(baseUrl, sessionCookie)
+                code = conn.responseCode
+                val stream = if (code >= 400) conn.errorStream else conn.inputStream
+                body = readBoundedText(stream)
+            } finally {
+                conn.disconnect()
+            }
             interpretGatewayProbe(code, body)
         } catch (_: Exception) {
             null
@@ -634,20 +713,21 @@ object HermesApiClient {
         var statusReportsSse = false
         var statusHttpStatus: Int? = null
         try {
-            val statusUrl = URI(baseUrl.trimEnd('/')).resolve("/api/status").toURL()
+            val statusUrl = com.hermeswebui.android.core.network.webUiEndpoint(baseUrl, "/api/status").toURL()
             val conn = statusUrl.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.instanceFollowRedirects = false
-            conn.applySessionCookie(baseUrl, sessionCookie)
-            val code = conn.responseCode
-            statusHttpStatus = code
-            if (code in 200..299) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
-                statusReportsSse = parseSseFeatureFlag(body)
-            } else {
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = TIMEOUT_MS
+                conn.readTimeout = TIMEOUT_MS
+                conn.instanceFollowRedirects = false
+                conn.applySessionCookie(baseUrl, sessionCookie)
+                val code = conn.responseCode
+                statusHttpStatus = code
+                if (code in 200..299) {
+                    val body = readBoundedText(conn.inputStream)
+                    statusReportsSse = parseSseFeatureFlag(body)
+                }
+            } finally {
                 conn.disconnect()
             }
         } catch (_: Exception) { /* fall through to gateway probe */ }
@@ -777,5 +857,17 @@ object HermesApiClient {
         }
 
         return inspect(root) == true
+    }
+
+    internal const val MAX_PROBE_BODY_BYTES = 64 * 1024
+
+    /** Reads at most [maxBytes] from [stream] via [SignInGate.readBytesBounded]; returns "" if null or over cap. */
+    internal fun readBoundedText(stream: java.io.InputStream?, maxBytes: Int = MAX_PROBE_BODY_BYTES): String {
+        if (stream == null) return ""
+        return stream.use { input ->
+            com.hermeswebui.android.webapp.SignInGate.readBytesBounded(input, maxBytes)
+                ?.toString(Charsets.UTF_8)
+                .orEmpty()
+        }
     }
 }

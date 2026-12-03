@@ -27,7 +27,7 @@ import com.hermeswebui.android.launcher.LauncherIconManager
  * that app. Started by `hermes://assistant`, an explicit intent (Tasker, Modes and Routines) or the
  * text-selection menu.
  */
-class AssistantActivity : ComponentActivity() {
+class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
     private val controller by lazy { AssistantController.obtain(this) }
     /** The text-selection caller can take a translation back in place of its selection. */
     private val replaceable = mutableStateOf(false)
@@ -93,6 +93,7 @@ class AssistantActivity : ComponentActivity() {
                     onNewChat = controller::newChat,
                     onRetry = controller::retry,
                     onApprove = controller::approve,
+                    onAnswerClarify = controller::answerClarify,
                     onOpenApp = ::openApp,
                     onReplace = ::replace,
                     onPickPhotos = ::pickPhotos,
@@ -155,25 +156,21 @@ class AssistantActivity : ComponentActivity() {
 
     private fun pickPhotos() {
         runCatching { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            .onFailure { android.widget.Toast.makeText(this, "사진 선택기를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     /** The camera app writes into the app cache through the file provider; no camera permission is needed. */
     private fun takePhoto() {
-        val dir = File(cacheDir, CAPTURE_DIR).apply { mkdirs() }
-        val stale = System.currentTimeMillis() - CAPTURE_TTL_MS
-        dir.listFiles { file -> file.name.startsWith(CAPTURE_PREFIX) && file.lastModified() < stale }?.forEach { it.delete() }
-        val file = File(dir, "$CAPTURE_PREFIX${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        captureUri = uri
-        runCatching { takePhoto.launch(uri) }
+        runCatching {
+            val uri = AssistantCommon.prepareCaptureUri(this, CAPTURE_PREFIX)
+            captureUri = uri
+            takePhoto.launch(uri)
+        }.onFailure {
+            android.widget.Toast.makeText(this, "카메라를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
-    private fun send() {
-        val text = controller.draft.value
-        if (text.isBlank() && controller.pendingImages.value.isEmpty()) return
-        controller.ask(controller.mode.value, text)
-        controller.setDraft("")
-    }
+    private fun send() = AssistantCommon.sendDraft(controller)
 
     private fun close() {
         finish()
@@ -192,16 +189,7 @@ class AssistantActivity : ComponentActivity() {
 
     /** Opens this chat in the full app; the Webapp page is asked to show it. */
     private fun openApp() {
-        val state = controller.state.value
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .setAction(HermesKeepAliveService.ACTION_OPEN_APP)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                // The page opens chats by stored id; this socket's runtime id means nothing to it.
-                .apply { state.storedId?.let { putExtra(HermesKeepAliveService.EXTRA_OPEN_STORED_ID, it) } }
-                // Signing in happens on the Webapp page; once it connects, the native chats come back.
-                .putExtra(HermesKeepAliveService.EXTRA_SIGN_IN, state.link == AssistantLink.SignedOut)
-        )
+        startActivity(AssistantCommon.openWebappIntent(this, controller.state.value, forceWebapp = false))
         close()
     }
 

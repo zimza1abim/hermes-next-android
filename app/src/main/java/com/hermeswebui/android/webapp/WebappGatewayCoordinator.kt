@@ -189,13 +189,22 @@ class WebappGatewayCoordinator private constructor(
     fun onDocumentStarted() {
         replyProxy = null
         proxyDoc = null
+        clearPageTimers()
         val currentServerUrl = serverUrl()
         if (currentServerUrl != previousServerUrl) {
             previousServerUrl = currentServerUrl
             knownSaved = false
+            resetOriginsForServerChange()
             dispatch(WebappInput.ServerChanged)
             dispatch(WebappInput.KnownWebapp(isKnown()))
         } else dispatch(WebappInput.DocumentGone)
+    }
+
+    private fun clearPageTimers() {
+        openRetry?.let(handler::removeCallbacks)
+        openRetry = null
+        pageAnswerTimeouts.values.forEach(handler::removeCallbacks)
+        pageAnswerTimeouts.clear()
     }
 
     /** The assistant panel shows these chats (runtime and stored ids); empty when it closes. */
@@ -507,6 +516,16 @@ class WebappGatewayCoordinator private constructor(
     }
     /** Alerts held while their chat's origin is being read, by stored id. */
     private val originReads = mutableMapOf<String, MutableList<Alert>>()
+    private val originHandles = mutableMapOf<String, SignInGate.Handle>()
+    private var serverGen = 0L
+
+    private fun resetOriginsForServerChange() {
+        serverGen++
+        originHandles.values.forEach { it.cancel() }
+        originHandles.clear()
+        origins.clear()
+        originReads.clear()
+    }
 
     /**
      * Posts [alert], a finished or failed task on its chat's origin channel (Telegram, OpenBot) when it
@@ -519,9 +538,12 @@ class WebappGatewayCoordinator private constructor(
         originReads[stored]?.let { it += alert; return }
         val url = serverUrl()
         val endpoint = url?.let(MonitorEndpoint::from) ?: return notify(alert, false)
+        val requestServerGen = serverGen
         originReads[stored] = mutableListOf(alert)
-        SignInGate.getJson(endpoint, "/api/sessions/" + Uri.encode(stored), url) { row ->
+        originHandles[stored] = SignInGate.getJson(endpoint, "/api/sessions/" + Uri.encode(stored), url) { row ->
             handler.post {
+                if (requestServerGen != serverGen) return@post
+                originHandles.remove(stored)
                 val origin = row?.let {
                     AlertOrigin.of(it.optString("source").ifBlank { null }, it.optString("created_source").ifBlank { null })
                 }

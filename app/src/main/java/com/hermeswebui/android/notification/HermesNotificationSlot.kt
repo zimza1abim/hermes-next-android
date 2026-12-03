@@ -28,8 +28,9 @@ internal object HermesNotificationSlot {
     private fun restore(context: Context) {
         if (initialized) return
         initialized = true
-        val retained = context.getSystemService(NotificationManager::class.java).activeNotifications
-            .firstOrNull { it.id == ID && it.tag == null }?.notification ?: return
+        val retained = runCatching {
+            context.getSystemService(NotificationManager::class.java)?.activeNotifications
+        }.getOrNull()?.firstOrNull { it.id == ID && it.tag == null }?.notification ?: return
         if (retained.category != Notification.CATEGORY_MESSAGE) return
         val configured = com.hermeswebui.android.data.SettingsRepository(context).getSettings("", "").serverUrl
         if (retained.extras.getString(EXTRA_SERVER) != configured) return

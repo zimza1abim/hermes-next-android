@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -162,7 +163,7 @@ fun SettingsScreen(
     batteryUnrestricted: Boolean = true,
     onOpenBatterySettings: () -> Unit = {},
     onOpenLatestReleaseNotes: () -> Unit = onOpenAppUpdateRelease
-) {
+) = com.hermeswebui.android.assistant.RoseSettingsTheme {
     BackHandler(onBack = onDismiss)
 
     var showAddProfileDialog by remember { mutableStateOf(false) }
@@ -172,8 +173,8 @@ fun SettingsScreen(
     var showVpnAppPickerDialog by remember { mutableStateOf(false) }
     var showClientCertificateDialog by remember { mutableStateOf(false) }
     var showAdvancedConnectionOptions by rememberSaveable { mutableStateOf(false) }
-    var clientCertificateUri by remember(clientCertificateUri, isConfigured) { mutableStateOf(clientCertificateUri ?: "") }
-    var clientCertificatePassword by remember(clientCertificatePassword) { mutableStateOf(clientCertificatePassword ?: "") }
+    var draftCertificateUri by remember(clientCertificateUri, isConfigured) { mutableStateOf(clientCertificateUri ?: "") }
+    var draftCertificatePassword by remember(clientCertificatePassword) { mutableStateOf(clientCertificatePassword ?: "") }
     var clientCertificatePickerError by remember { mutableStateOf<String?>(null) }
     var serverUrl by remember(initialServerUrl, isConfigured) {
         mutableStateOf(if (isConfigured) initialServerUrl else "")
@@ -196,7 +197,7 @@ fun SettingsScreen(
                 true
             }.getOrDefault(false)
             if (hasPersistentReadAccess) {
-                clientCertificateUri = uri.toString()
+                draftCertificateUri = uri.toString()
                 clientCertificatePickerError = null
             } else {
                 clientCertificatePickerError =
@@ -274,28 +275,36 @@ fun SettingsScreen(
     }
     if (showClientCertificateDialog) {
         ClientCertificateDialog(
-            certificateUri = clientCertificateUri,
-            certificatePassword = clientCertificatePassword,
+            certificateUri = draftCertificateUri,
+            certificatePassword = draftCertificatePassword,
             pickerError = clientCertificatePickerError,
-            onCertificatePasswordChange = { clientCertificatePassword = it },
+            onCertificatePasswordChange = { draftCertificatePassword = it },
             onChooseCertificate = {
                 clientCertificatePickerError = null
-                clientCertificatePicker.launch(arrayOf("*/*"))
+                runCatching { clientCertificatePicker.launch(arrayOf("*/*")) }
+                    .onFailure {
+                        clientCertificatePickerError = "No file picker app is available on this device."
+                    }
             },
             onSave = {
                 onSetClientCertificateConfig(
-                    clientCertificateUri.trim().ifBlank { null },
-                    clientCertificatePassword.ifBlank { null }
+                    draftCertificateUri.trim().ifBlank { null },
+                    draftCertificatePassword.ifBlank { null }
                 )
                 showClientCertificateDialog = false
             },
             onClear = {
-                clientCertificateUri = ""
-                clientCertificatePassword = ""
+                draftCertificateUri = ""
+                draftCertificatePassword = ""
                 onClearClientCertificateConfig()
                 showClientCertificateDialog = false
             },
-            onDismiss = { showClientCertificateDialog = false }
+            onDismiss = {
+                draftCertificateUri = clientCertificateUri ?: ""
+                draftCertificatePassword = clientCertificatePassword ?: ""
+                clientCertificatePickerError = null
+                showClientCertificateDialog = false
+            }
         )
     }
 
@@ -336,6 +345,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(bgColor)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(paddingValues)
         ) {
@@ -392,15 +402,18 @@ fun SettingsScreen(
                 // ── Servers ───────────────────────────────────────────────
                 SectionHeader("Servers")
 
-                val activeProfile = serverProfiles.firstOrNull { it.isActive }
-                    ?: serverProfiles.firstOrNull { ServerProfileRules.urlsMatch(it.url, initialServerUrl) }
-                val sortedProfiles = listOfNotNull(activeProfile) +
-                    serverProfiles.filter { it.id != activeProfile?.id }
+                val activeProfile = remember(serverProfiles, initialServerUrl) {
+                    serverProfiles.firstOrNull { it.isActive }
+                        ?: serverProfiles.firstOrNull { ServerProfileRules.urlsMatch(it.url, initialServerUrl) }
+                }
+                val sortedProfiles = remember(serverProfiles, activeProfile) {
+                    listOfNotNull(activeProfile) + serverProfiles.filter { it.id != activeProfile?.id }
+                }
 
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(surfaceColor)
                         .fillMaxWidth()
                 ) {
@@ -523,7 +536,7 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(surfaceColor)
                         .fillMaxWidth()
                 ) {
@@ -538,10 +551,18 @@ fun SettingsScreen(
                             },
                             colors = ListItemDefaults.colors(containerColor = surfaceColor),
                             modifier = Modifier.clickable {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                )
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    )
+                                }.onFailure {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Notification settings could not be opened on this device.",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         )
                         HorizontalDivider(color = outlineVar.copy(alpha = 0.5f))
@@ -627,7 +648,7 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(surfaceColor)
                         .fillMaxWidth()
                 ) {
@@ -673,8 +694,10 @@ fun SettingsScreen(
                                     .padding(horizontal = 16.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                val selectedVpnApp = vpnLaunchAppOptions.firstOrNull {
-                                    it.packageName.equals(vpnLaunchPackageName, ignoreCase = true)
+                                val selectedVpnApp = remember(vpnLaunchAppOptions, vpnLaunchPackageName) {
+                                    vpnLaunchAppOptions.firstOrNull {
+                                        it.packageName.equals(vpnLaunchPackageName, ignoreCase = true)
+                                    }
                                 }
                                 Text(
                                     text = "Preferred VPN app",
@@ -943,7 +966,7 @@ fun SettingsScreen(
                             }
                             if (!sseSupportStatus.isNullOrBlank()) {
                                 val statusColor = when {
-                                    sseSupportStatus.startsWith("✅") -> Color(0xFF4CAF50)
+                                    sseSupportStatus.startsWith("✅") -> com.hermeswebui.android.assistant.Rose.Online
                                     sseSupportStatus.startsWith("Info:") -> onSurfaceVar.copy(alpha = 0.9f)
                                     sseSupportStatus.startsWith("❔") -> onSurfaceVar.copy(alpha = 0.82f)
                                     sseSupportStatus.startsWith("❌") -> MaterialTheme.colorScheme.error
@@ -977,7 +1000,7 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(surfaceColor)
                         .fillMaxWidth()
                 ) {
@@ -1019,7 +1042,7 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(surfaceColor)
                         .fillMaxWidth()
                 ) {
@@ -1049,8 +1072,13 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 AdvancedSettingsSection(
-                    clientCertificateConfigured = clientCertificateUri.isNotBlank(),
-                    onOpenClientCertificate = { showClientCertificateDialog = true }
+                    clientCertificateConfigured = !clientCertificateUri.isNullOrBlank(),
+                    onOpenClientCertificate = {
+                        draftCertificateUri = clientCertificateUri ?: ""
+                        draftCertificatePassword = clientCertificatePassword ?: ""
+                        clientCertificatePickerError = null
+                        showClientCertificateDialog = true
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -1058,7 +1086,7 @@ fun SettingsScreen(
                 SectionHeader("Appearance")
                 Surface(
                     modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = surfaceColor
                 ) {
                     LauncherIconPicker(launcherIcon, onSetLauncherIcon)
@@ -1306,7 +1334,7 @@ private fun ServerValidationStatus(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(containerColor)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1346,7 +1374,7 @@ internal fun SectionHeader(title: String) {
         text = title.uppercase(),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+        color = MaterialTheme.colorScheme.primary,
         letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp),
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
     )
@@ -1354,14 +1382,17 @@ internal fun SectionHeader(title: String) {
 
 @Composable
 internal fun ServerCurrentBadge() {
-    SuggestionChip(
-        onClick = {},
-        label = { Text("Current", style = MaterialTheme.typography.labelSmall) },
-        colors = SuggestionChipDefaults.suggestionChipColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            labelColor = MaterialTheme.colorScheme.onPrimaryContainer
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Text(
+            text = "Current",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
-    )
+    }
 }
 
 @Composable
@@ -1375,7 +1406,9 @@ internal fun EditProfileDialog(
     var name by remember(currentName) { mutableStateOf(currentName) }
     var url by remember(currentUrl) { mutableStateOf(currentUrl) }
     var type by remember(currentType) { mutableStateOf(currentType) }
-    val isValidUrl = url.isNotBlank() && (url.startsWith("http://") || url.startsWith("https://"))
+    val trimmedName = name.trim()
+    val trimmedUrl = url.trim()
+    val isValidUrl = trimmedUrl.isNotEmpty() && (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://"))
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1412,8 +1445,8 @@ internal fun EditProfileDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         confirmButton = {
             Button(
-                onClick = { if (name.isNotBlank() && isValidUrl) onConfirm(name, url, type) },
-                enabled = name.isNotBlank() && isValidUrl
+                onClick = { if (trimmedName.isNotEmpty() && isValidUrl) onConfirm(trimmedName, trimmedUrl, type) },
+                enabled = trimmedName.isNotEmpty() && isValidUrl
             ) { Text("Save") }
         }
     )

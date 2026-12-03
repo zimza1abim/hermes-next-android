@@ -45,8 +45,11 @@ data class ChatRow(
     val unread: Boolean = false,
 )
 
-/** What a list row is: the bot's standing chat, a chat started in an app, a messaging thread, or a cron job's run. */
-enum class ChatKind { BOT, CHAT, MESSAGING, CRON }
+/**
+ * What a list row is: the bot's standing chat, a chat started in an app, a messaging thread, a cron job's
+ * run, or a bot group chat (a gateway room, opened by [RoomController], not `session.resume`).
+ */
+enum class ChatKind { BOT, CHAT, MESSAGING, CRON, ROOM }
 
 /** A bot: a Hermes profile the server serves. [own] is the server's launch profile, which calls reach without naming it. */
 data class ProfileRow(
@@ -103,6 +106,8 @@ data class AssistantTurn(
     val prompt: String,
     val status: TurnStatus = TurnStatus.QUEUED,
     val segments: Map<Int, String> = emptyMap(),
+    /** Out-of-order delta chunks waiting for an earlier offset in the same segment. */
+    val pendingChunks: Map<Int, Map<Int, String>> = emptyMap(),
     /** The server's final text; it replaces the streamed segments. */
     val final: String? = null,
     val error: String? = null,
@@ -213,7 +218,9 @@ data class AssistantState(
      * Whether another chat can be opened now. A question the server has (it is being answered) goes on
      * without this screen; one that is not sent yet, or may not have arrived, would be lost.
      */
-    val leavable: Boolean get() = turns.none { it.status == TurnStatus.QUEUED || it.status == TurnStatus.UNKNOWN }
+    val leavable: Boolean get() = turns.none {
+        it.status == TurnStatus.QUEUED || it.status == TurnStatus.SENDING || it.status == TurnStatus.UNKNOWN
+    }
 }
 
 sealed interface AssistantInput {
@@ -251,6 +258,7 @@ sealed interface AssistantInput {
     /** Starts a new chat with [name] (null: the server's own profile); ignored while a turn runs. */
     data class SelectProfile(val name: String?, val leave: Boolean = false) : AssistantInput
     data class Approve(val rpcId: RpcId, val allow: Boolean) : AssistantInput
+    data class AnswerClarify(val rpcId: RpcId, val answers: Map<String, String>) : AssistantInput
     /** The slash menu opened: its commands are read once per profile. */
     data object LoadSlash : AssistantInput
     /** The user asks to reconnect now. */
@@ -319,7 +327,7 @@ object AssistantMachine {
             else state.copy(turns = (state.turns + AssistantTurn(input.id, input.mode, text, input.prompt, images = input.images, setup = input.setup,
                 command = input.mode == AssistantMode.ASK && input.images.isEmpty() && SlashCommand.parse(text) != null,
                 surface = input.surface))
-                .takeLast(MAX_TURNS)) to emptyList()
+                .trimFinished()) to emptyList()
         }
         AssistantInput.Stop -> stop(state)
         is AssistantInput.VoiceEcho -> if (input.text.isBlank()) state to emptyList()
@@ -330,7 +338,7 @@ object AssistantMachine {
                 prompt = "",
                 status = TurnStatus.DONE,
                 final = if (input.me) null else input.text,
-            )).takeLast(MAX_TURNS)) to emptyList()
+            )).trimFinished()) to emptyList()
         is AssistantInput.ClearVoiceEcho -> state.copy(
             turns = state.turns.filterNot { it.id in input.ids },
         ) to emptyList()
@@ -363,6 +371,7 @@ object AssistantMachine {
                 calls = state.calls.filterValues { it != PendingCall.Resume && it != PendingCall.Create }) to emptyList()
         }
         is AssistantInput.Approve -> approve(state, input)
+        is AssistantInput.AnswerClarify -> answerClarify(state, input)
         AssistantInput.LoadSlash -> {
             val slash = state.slash
             val fresh = slash.profile == state.profile && (slash.items != null || slash.loading)
@@ -397,7 +406,10 @@ object AssistantMachine {
                 val token = state.lingerToken + 1
                 state.copy(lingering = true, lingerToken = token) to listOf(AssistantEffect.LingerAfter(token, LINGER_MS))
             }
-            is AssistantLink.Backoff -> close(state)
+            is AssistantLink.Backoff,
+            is AssistantLink.Minting,
+            is AssistantLink.Connecting,
+            is AssistantLink.Attaching -> close(state)
             else -> state to emptyList()
         }
     }
@@ -451,7 +463,7 @@ object AssistantMachine {
         }
         if (state.activeTurn != null) return state to emptyList()
         if (queued.command) {
-            val parsed = SlashCommand.parse(queued.question) ?: return submit(state, queued.copy(command = false), identity = true)
+            val parsed = SlashCommand.parse(queued.question) ?: return submit(state, queued.copy(command = false), identity = state.authority)
             return dispatch(state, queued.id, parsed.name, parsed.arg, hops = 0)
         }
         val uploading = state.calls.values.filterIsInstance<PendingCall.Attach>().filter { it.turnId == queued.id }.map { it.imageId }
@@ -464,7 +476,7 @@ object AssistantMachine {
             ) to ids.zip(missing) { id, image -> AssistantEffect.Attach(state.gen, id, image, state.runtimeId) }
         }
         if (uploading.isNotEmpty()) return state to emptyList()
-        return submit(state, queued, identity = true)
+        return submit(state, queued, identity = state.authority)
     }
 
     private fun dispatch(state: AssistantState, turnId: String, name: String, arg: String, hops: Int): Pair<AssistantState, List<AssistantEffect>> {
@@ -543,6 +555,13 @@ object AssistantMachine {
         return state.copy(requests = state.requests - request) to listOf(AssistantEffect.Send(state.gen, frame))
     }
 
+    private fun answerClarify(state: AssistantState, input: AssistantInput.AnswerClarify): Pair<AssistantState, List<AssistantEffect>> {
+        val request = state.requests.firstOrNull { it.rpcId == input.rpcId } as? GatewayEvent.ClarifyRequested ?: return state to emptyList()
+        if (state.link != AssistantLink.Ready) return state to emptyList()
+        val frame = AssistantProtocol.clarifyAnswer(request, input.answers) ?: return state to emptyList()
+        return state.copy(requests = state.requests - request) to listOf(AssistantEffect.Send(state.gen, frame))
+    }
+
     private fun link(state: AssistantState, input: AssistantInput.LinkInput): Pair<AssistantState, List<AssistantEffect>> {
         val link = state.link
         return when (input) {
@@ -587,7 +606,8 @@ object AssistantMachine {
             is AssistantFrame.WindowRequest -> state to listOf(AssistantEffect.Send(state.gen, AssistantProtocol.notShown(frame.rpcId)))
             is AssistantFrame.Started -> ours(watching(state, frame.sessionId), frame.sessionId) { turn -> turn.copy(status = TurnStatus.STREAMING) }
             is AssistantFrame.Delta -> ours(state, frame.sessionId) { turn ->
-                turn.copy(status = TurnStatus.STREAMING, segments = appendChunk(turn.segments, frame))
+                val (segments, pendingChunks) = appendChunkWithOrder(turn.segments, turn.pendingChunks, frame)
+                turn.copy(status = TurnStatus.STREAMING, segments = segments, pendingChunks = pendingChunks)
             }
             is AssistantFrame.Completed -> ours(state, frame.sessionId) { turn ->
                 val status = when (frame.outcome) {
@@ -605,7 +625,7 @@ object AssistantMachine {
                     request.rpcId == frame.rpcId || (frame.requestIds != null && request is GatewayEvent.ApprovalRequested &&
                         (frame.requestIds.isEmpty() || request.requestId in frame.requestIds))
                 }) to emptyList()
-            is AssistantFrame.Ready -> state to emptyList()
+            is AssistantFrame.Ready, is AssistantFrame.GroupsChanged -> state to emptyList()
         }
     }
 
@@ -636,7 +656,11 @@ object AssistantMachine {
                     ids.zip(wanted) { id, row -> AssistantEffect.Send(state.gen, AssistantProtocol.avatar(id, row.name)) }
             }
             is PendingCall.Avatar -> base to listOfNotNull(frame.asset?.let { AssistantEffect.Avatar(call.profile, it) })
-            is PendingCall.Soul -> base.copy(souls = base.souls + ((call.profile ?: "") to (frame.soul ?: ""))) to emptyList()
+            is PendingCall.Soul -> if (frame.ok && frame.soul != null) {
+                base.copy(souls = base.souls + ((call.profile ?: "") to frame.soul)) to emptyList()
+            } else {
+                base to emptyList()
+            }
             PendingCall.Create -> if (frame.ok && frame.sessionId != null) base.copy(runtimeId = frame.sessionId, storedId = frame.storedId) to emptyList()
                 else base.copy(turns = base.turns.map {
                     if (it.status == TurnStatus.QUEUED) it.copy(status = TurnStatus.FAILED, error = frame.errorMessage ?: "새 대화를 만들지 못했어요") else it
@@ -662,12 +686,25 @@ object AssistantMachine {
         }
     }
 
+    /** True only when the server explicitly reports that the stored session no longer exists. */
+    private fun isSessionNotFound(frame: AssistantFrame.Reply): Boolean {
+        if (frame.errorCode == 4004 || frame.errorCode == 404) return true
+        val msg = frame.errorMessage?.lowercase().orEmpty()
+        return "not found" in msg || "no such session" in msg || "deleted" in msg
+    }
+
     /** After a reconnect: the chat's new runtime id, and how the turn that ran while away ended. */
     private fun resumed(state: AssistantState, frame: AssistantFrame.Reply): Pair<AssistantState, List<AssistantEffect>> {
         if (!frame.ok || frame.sessionId == null) {
-            return state.copy(runtimeId = null, storedId = null, opening = false, turns = state.turns.map {
-                if (it.status.active) it.copy(status = TurnStatus.FAILED, error = "대화를 다시 열지 못했어요") else it
-            }) to emptyList()
+            val dropStored = isSessionNotFound(frame)
+            return state.copy(
+                runtimeId = null,
+                storedId = if (dropStored) null else state.storedId,
+                opening = false,
+                turns = state.turns.map {
+                    if (it.status.active) it.copy(status = TurnStatus.FAILED, error = "대화를 다시 열지 못했어요") else it
+                },
+            ) to emptyList()
         }
         val attached = state.copy(runtimeId = frame.sessionId, storedId = frame.storedId ?: state.storedId, opening = false)
         // The transcript already holds this screen's own turns after a reconnect, so it is taken only for a
@@ -676,15 +713,29 @@ object AssistantMachine {
             else attached.copy(history = frame.history).let { if (frame.running == true && it.turns.isEmpty()) watching(it, frame.sessionId) else it }
         val turn = next.activeTurn ?: return next to emptyList()
         val running = frame.running == true
+        val questionMatches = frame.lastQuestion == null || frame.lastQuestion.trim() == turn.prompt.trim()
         return when {
             turn.status == TurnStatus.UNKNOWN && state.authority && !running -> submit(next, turn, identity = true)
-            turn.status == TurnStatus.UNKNOWN && running -> next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.STREAMING) }) to emptyList()
+            turn.status == TurnStatus.UNKNOWN && running ->
+                if (questionMatches) next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.STREAMING) }) to emptyList()
+                else next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.FAILED, error = "다른 기기에서 대화가 진행 중이에요") }) to emptyList()
             turn.status == TurnStatus.UNKNOWN ->
                 if (frame.lastQuestion?.trim() == turn.prompt.trim() && frame.lastAnswer != null)
                     next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.DONE, final = frame.lastAnswer) }) to emptyList()
                 // Not in the transcript: it never arrived. It ends here, so the chat is not held by it.
                 else next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.FAILED, error = "보내지 못했어요. 다시 보내 주세요") }) to emptyList()
             running -> next to emptyList()
+            frame.status == "error" -> next.copy(turns = next.turns.update(turn.id) {
+                it.copy(status = TurnStatus.FAILED, error = "답변 생성 중 오류가 발생했어요")
+            }) to emptyList()
+            frame.status == "interrupted" -> next.copy(turns = next.turns.update(turn.id) {
+                it.copy(status = TurnStatus.STOPPED, final = it.final ?: it.answer.ifEmpty { null })
+            }) to emptyList()
+            !questionMatches -> next.copy(turns = next.turns.update(turn.id) {
+                val partial = it.final ?: it.answer.ifEmpty { null }
+                if (partial != null) it.copy(status = TurnStatus.DONE, final = partial)
+                else it.copy(status = TurnStatus.FAILED, error = "답변을 받지 못했어요")
+            }) to emptyList()
             else -> next.copy(turns = next.turns.update(turn.id) {
                 it.copy(status = TurnStatus.DONE, final = frame.lastAnswer ?: it.final ?: it.answer.ifEmpty { null })
             }) to emptyList()
@@ -699,7 +750,7 @@ object AssistantMachine {
         if (sessionId != state.runtimeId || state.activeTurn != null) state
         // nextId is spent on it, so two turns started elsewhere never share an id (a list key).
         else state.copy(nextId = state.nextId + 1, turns = (state.turns + AssistantTurn("remote-${state.nextId}", AssistantMode.ASK, "", "",
-            status = TurnStatus.STREAMING)).takeLast(MAX_TURNS))
+            status = TurnStatus.STREAMING)).trimFinished())
 
     /** Applies [change] to the running turn when [sessionId] is this panel's chat. */
     private fun ours(state: AssistantState, sessionId: String, change: (AssistantTurn) -> AssistantTurn): Pair<AssistantState, List<AssistantEffect>> {
@@ -708,16 +759,41 @@ object AssistantMachine {
         return state.copy(turns = state.turns.update(turn.id, change)) to emptyList()
     }
 
-    fun appendChunk(segments: Map<Int, String>, delta: AssistantFrame.Delta): Map<Int, String> {
+    fun appendChunk(segments: Map<Int, String>, delta: AssistantFrame.Delta): Map<Int, String> =
+        appendChunkWithOrder(segments, emptyMap(), delta).first
+
+    /**
+     * Merges a streamed [delta] into [segments], buffering out-of-order chunks whose offset is beyond
+     * the current length in [pendingChunks] and draining them as soon as the missing prefix arrives.
+     */
+    fun appendChunkWithOrder(
+        segments: Map<Int, String>,
+        pendingChunks: Map<Int, Map<Int, String>>,
+        delta: AssistantFrame.Delta,
+    ): Pair<Map<Int, String>, Map<Int, Map<Int, String>>> {
         val segment = delta.segment ?: segments.keys.maxOrNull() ?: 0
-        val current = segments[segment].orEmpty()
+        var current = segments[segment].orEmpty()
         val offset = delta.offset ?: current.length
-        val merged = when {
-            offset >= current.length -> current + delta.text
-            offset + delta.text.length <= current.length -> current
-            else -> current + delta.text.substring(current.length - offset)
+        val segPending = pendingChunks[segment].orEmpty().toMutableMap()
+        if (offset > current.length) {
+            segPending[offset] = delta.text
+            return segments to (pendingChunks + (segment to segPending.toMap()))
         }
-        return segments + (segment to merged)
+        current = mergeAt(current, offset, delta.text)
+        while (segPending.isNotEmpty()) {
+            val nextOffset = segPending.keys.min()
+            if (nextOffset > current.length) break
+            val nextText = segPending.remove(nextOffset) ?: break
+            current = mergeAt(current, nextOffset, nextText)
+        }
+        val nextPending = if (segPending.isEmpty()) pendingChunks - segment else pendingChunks + (segment to segPending.toMap())
+        return (segments + (segment to current)) to nextPending
+    }
+
+    private fun mergeAt(current: String, offset: Int, text: String): String = when {
+        offset >= current.length -> current + text
+        offset + text.length <= current.length -> current
+        else -> current + text.substring(current.length - offset)
     }
 
     /** The socket is gone: calls die, the chat must be resumed, and an unreceipted question becomes unknown. */
@@ -750,6 +826,11 @@ object AssistantMachine {
         state.copy(link = AssistantLink.Backoff(attempt)) to
             listOf(AssistantEffect.RetryAfter(state.gen, GatewayMonitorMachine.retryDelayMs(attempt)))
 
+    private fun List<AssistantTurn>.trimFinished(): List<AssistantTurn> {
+        val keep = filter { !it.status.active && it.status != TurnStatus.QUEUED }
+            .takeLast(MAX_TURNS).map { it.id }.toSet()
+        return filter { it.status.active || it.status == TurnStatus.QUEUED || it.id in keep }
+    }
     private fun List<AssistantTurn>.update(id: String, change: (AssistantTurn) -> AssistantTurn): List<AssistantTurn> =
         map { if (it.id == id) change(it) else it }
 }

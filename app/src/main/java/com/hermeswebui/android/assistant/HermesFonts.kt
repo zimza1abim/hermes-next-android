@@ -2,6 +2,8 @@ package com.hermeswebui.android.assistant
 
 import android.content.Context
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,7 +31,10 @@ object HermesFonts {
         private set
     var pickedId: String? by mutableStateOf(null)
         private set
+    var pickedLabelState: String? by mutableStateOf(null)
+        private set
     private var loaded = false
+    private val previewCache = android.util.LruCache<String, Typeface>(24)
 
     /** Reads the picked font from the app's own copy. Synchronous and cheap: call before `setContent`. */
     fun preload(context: Context) {
@@ -40,11 +45,15 @@ object HermesFonts {
         val typeface = runCatching { Typeface.createFromFile(File(context.filesDir, FILE)) }.getOrNull()
         if (typeface == null || typeface == Typeface.DEFAULT) return
         pickedId = id
+        pickedLabelState = prefs.getString(KEY_LABEL, null)
         family = FontFamily(typeface)
     }
 
-    fun pickedLabel(context: Context): String? =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LABEL, null)?.takeIf { pickedId != null }
+    fun pickedLabel(context: Context): String? {
+        if (pickedId == null) return null
+        return pickedLabelState ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LABEL, null)
+            .also { pickedLabelState = it }
+    }
 
     /** The Galaxy fonts installed on this phone, by name. Reads the package list: call off the main thread. */
     fun installed(context: Context): List<FontChoice> {
@@ -56,17 +65,32 @@ object HermesFonts {
     }
 
     /** The font inside a Galaxy font package, for a preview. Call off the main thread. */
-    fun typeface(context: Context, id: String): Typeface? = runCatching {
-        val assets = context.createPackageContext(id, 0).assets
-        val name = assets.list("fonts").orEmpty().firstOrNull { it.endsWith(".ttf", true) || it.endsWith(".otf", true) } ?: return null
-        Typeface.createFromAsset(assets, "fonts/$name")
-    }.getOrNull()
+    fun typeface(context: Context, id: String): Typeface? {
+        previewCache.get(id)?.let { return it }
+        return runCatching {
+            val assets = context.createPackageContext(id, 0).assets
+            val name = assets.list("fonts").orEmpty().firstOrNull { it.endsWith(".ttf", true) || it.endsWith(".otf", true) } ?: return null
+            Typeface.createFromAsset(assets, "fonts/$name")
+        }.getOrNull()?.also { previewCache.put(id, it) }
+    }
 
     /**
      * Makes [choice] the app's font (null: the phone's own). Copies the font file into the app, so the
      * next start needs neither the package list nor the font's package. Call off the main thread;
      * returns false when the font could not be read, leaving the current one.
      */
+    @Volatile
+    internal var stateUpdater: (() -> Unit) -> Unit = { update ->
+        val mainLooper = Looper.getMainLooper()
+        if (Looper.myLooper() == mainLooper) update() else Handler(mainLooper).post(update)
+    }
+
+    internal fun commitStagedFont(staged: File, target: File): Boolean {
+        if (staged.renameTo(target)) return true
+        staged.delete()
+        return false
+    }
+
     /** One pick at a time: two quick taps must not interleave their copies of the same file. */
     @Synchronized
     fun pick(context: Context, choice: FontChoice?): Boolean {
@@ -75,22 +99,33 @@ object HermesFonts {
         if (choice == null) {
             prefs.edit().remove(KEY_ID).remove(KEY_LABEL).apply()
             file.delete()
-            pickedId = null
-            family = null
+            stateUpdater {
+                pickedId = null
+                pickedLabelState = null
+                family = null
+            }
             return true
         }
-        val copied = runCatching {
+        val staged = File(context.filesDir, "$FILE.new")
+        val copied = try {
             val assets = context.createPackageContext(choice.id, 0).assets
             val name = assets.list("fonts").orEmpty().firstOrNull { it.endsWith(".ttf", true) || it.endsWith(".otf", true) } ?: return false
-            val staged = File(context.filesDir, "$FILE.new")
             assets.open("fonts/$name").use { input -> staged.outputStream().use { input.copyTo(it) } }
-            val typeface = Typeface.createFromFile(staged)
-            if (!staged.renameTo(file)) return false
+            if (!commitStagedFont(staged, file)) return false
+            val typeface = Typeface.createFromFile(file)
+            if (typeface == null || typeface == Typeface.DEFAULT) return false
             typeface
-        }.getOrNull() ?: return false
+        } catch (_: Exception) {
+            staged.delete()
+            return false
+        }
         prefs.edit().putString(KEY_ID, choice.id).putString(KEY_LABEL, choice.label).apply()
-        pickedId = choice.id
-        family = FontFamily(copied)
+        val fontFamily = FontFamily(copied)
+        stateUpdater {
+            pickedId = choice.id
+            pickedLabelState = choice.label
+            family = fontFamily
+        }
         return true
     }
 }

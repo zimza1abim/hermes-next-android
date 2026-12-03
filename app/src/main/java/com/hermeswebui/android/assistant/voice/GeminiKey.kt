@@ -1,8 +1,7 @@
 package com.hermeswebui.android.assistant.voice
 
 import android.content.Context
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.hermeswebui.android.data.EncryptedPrefsFactory
 
 /**
  * The Gemini key, in the app's encrypted preferences.
@@ -13,13 +12,7 @@ import androidx.security.crypto.MasterKey
  */
 class GeminiKey(context: Context) {
 
-    private val prefs = EncryptedSharedPreferences.create(
-        context,
-        FILE,
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
+    private val prefs = EncryptedPrefsFactory.create(context, FILE)
 
     fun get(): String? = prefs.getString(KEY, null)?.takeIf { it.isNotBlank() }
 

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 
-PACKAGE_NAME = "com.hermeswebui.android"
+PACKAGE_NAME = "dev.hermes.next"
 API = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{PACKAGE_NAME}/edits"
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 

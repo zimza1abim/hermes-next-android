@@ -38,11 +38,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -52,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hermeswebui.android.assistant.AssistantController
 import com.hermeswebui.android.assistant.Rose
+import androidx.compose.ui.res.stringResource
+import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.RoseType
 import kotlinx.coroutines.delay
 
@@ -61,7 +66,7 @@ import kotlinx.coroutines.delay
  * Picking a voice or a speed plays it immediately. There is no way to choose a voice without hearing it,
  * so every choice on this screen is also a preview.
  */
-class VoiceSettingsActivity : ComponentActivity() {
+class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
 
     private val key by lazy { GeminiKey(this) }
     private val store by lazy { VoiceSettingsStore(this) }
@@ -75,17 +80,16 @@ class VoiceSettingsActivity : ComponentActivity() {
             var draftKey by remember { mutableStateOf("") }
             var editingKey by remember { mutableStateOf(key.get() == null) }
             var notice by remember { mutableStateOf<String?>(null) }
-            var bots by remember { mutableStateOf(listOf<String>()) }
+            val assistant = remember { AssistantController.obtainChats(applicationContext) }
+            val chatState by assistant.state.collectAsState()
+            val bots = remember(chatState.profiles) {
+                chatState.profiles.mapNotNull { it.name.takeIf { name -> name.isNotBlank() } }
+            }
             var editingBot by remember { mutableStateOf<String?>(null) }
             var playing by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
-                val assistant = AssistantController.obtainChats(applicationContext)
                 assistant.refreshProfiles()
-                while (bots.isEmpty()) {
-                    bots = assistant.state.value.profiles.mapNotNull { it.name.takeIf { name -> name.isNotBlank() } }
-                    delay(300)
-                }
             }
 
             fun save(next: VoiceSettings) {
@@ -142,47 +146,53 @@ class VoiceSettingsActivity : ComponentActivity() {
 
                     item {
                         Card {
-                            SectionTitle("Gemini 키", if (masked == null) "아직 없어요" else "저장됨 · $masked")
+                            SectionTitle(
+                                stringResource(R.string.voice_settings_key_title),
+                                if (masked == null) stringResource(R.string.voice_settings_key_missing) else stringResource(R.string.voice_settings_key_saved_masked, masked!!),
+                            )
                             if (!editingKey) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("키가 저장되어 있어요", style = RoseType.Body, modifier = Modifier.weight(1f))
-                                    Chip("변경") { editingKey = true }
+                                    Text(stringResource(R.string.voice_settings_key_saved_label), style = RoseType.Body, modifier = Modifier.weight(1f))
+                                    Chip(stringResource(R.string.voice_settings_key_change)) { editingKey = true }
                                 }
                             } else {
                                 OutlinedTextField(
                                     value = draftKey,
+                                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                                     onValueChange = { draftKey = it },
-                                    label = { Text("새 키를 붙여 넣으세요") },
+                                    label = { Text(stringResource(R.string.voice_settings_key_input_hint)) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                                    Chip("저장", primary = true) {
+                                    Chip(stringResource(R.string.voice_settings_key_save), primary = true) {
                                         if (draftKey.isBlank()) {
-                                            notice = "키가 비어 있어요"
+                                            notice = getString(R.string.voice_settings_key_empty_notice)
                                         } else {
                                             key.save(draftKey)
                                             draftKey = ""
                                             masked = key.masked()
                                             editingKey = false
-                                            notice = "키를 저장했어요"
+                                            notice = getString(R.string.voice_settings_key_saved_notice)
                                         }
                                     }
-                                    if (masked != null) Chip("지우기") {
+                                    if (masked != null) Chip(stringResource(R.string.chat_delete_confirm)) {
                                         key.clear()
                                         masked = null
                                         editingKey = true
                                     }
                                 }
                             }
-                            Text("무료 등급은 대화 내용이 Google의 제품 개선에 쓰일 수 있어요.",
+                            Text(stringResource(R.string.voice_settings_key_free_tier_note),
                                 style = RoseType.Meta, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
 
                     item {
                         Card {
-                            SectionTitle("모델", "3.8 Live가 기본, 3.1 Flash는 더 가벼워요")
+                            SectionTitle(stringResource(R.string.voice_settings_model_title), stringResource(R.string.voice_settings_model_subtitle))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LiveModel.entries.forEach { model ->
                                     Chip(model.label, primary = settings.model == model) {
@@ -195,8 +205,8 @@ class VoiceSettingsActivity : ComponentActivity() {
 
                     item {
                         Card {
-                            SectionTitle("목소리", "누르면 바로 들려드려요")
-                            Text("${Voice.entries.size}개 · 지금 ${settings.voiceFor(editingBot).label}",
+                            SectionTitle(stringResource(R.string.voice_settings_voice_title), stringResource(R.string.voice_settings_voice_subtitle))
+                            Text(stringResource(R.string.voice_settings_voice_count, Voice.entries.size, settings.voiceFor(editingBot).label),
                                 style = RoseType.Meta)
                         }
                     }
@@ -215,22 +225,22 @@ class VoiceSettingsActivity : ComponentActivity() {
 
                     item {
                         Card {
-                            SectionTitle("말 속도", "1.0이 기본 · 지금 ${formatSpeed(settings.speed)}")
+                            SectionTitle(stringResource(R.string.voice_settings_speed_title), stringResource(R.string.voice_settings_speed_subtitle, formatSpeed(settings.speed)))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 VoiceSettings.SPEEDS.forEach { speed ->
                                     Chip(formatSpeed(speed), primary = settings.speed == speed) { pickSpeed(speed) }
                                 }
                             }
-                            Text("미리 듣기는 지금 고른 목소리·말투·속도로 읽어요.",
+                            Text(stringResource(R.string.voice_settings_preview_note),
                                 style = RoseType.Meta, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
 
                     item {
                         Card {
-                            SectionTitle("SOUL.md", "서버에서 자동으로 받아와요")
+                            SectionTitle("SOUL.md", stringResource(R.string.voice_settings_soul_subtitle))
                             Text(
-                                "통화를 시작할 때 서버의 SOUL.md를 읽어 지시문에 넣어요. 앱에서는 볼 수도, 고칠 수도 없어요.",
+                                stringResource(R.string.voice_settings_soul_note),
                                 style = RoseType.Meta,
                             )
                         }
@@ -238,11 +248,11 @@ class VoiceSettingsActivity : ComponentActivity() {
 
                     item {
                         Card {
-                            SectionTitle("통화에서 부를 이름", "비우면 '헤르메스의 음성 비서'")
+                            SectionTitle(stringResource(R.string.voice_settings_name_title), stringResource(R.string.voice_settings_name_subtitle))
                             OutlinedTextField(
                                 value = settings.assistantName,
                                 onValueChange = { text -> save(settings.copy(assistantName = text.take(20))) },
-                                label = { Text("예: 한채린") },
+                                label = { Text(stringResource(R.string.voice_settings_name_hint)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -251,11 +261,11 @@ class VoiceSettingsActivity : ComponentActivity() {
 
                     item {
                         Card {
-                            SectionTitle("대답 언어", "기본 6개 · 나머지는 코드로 직접")
+                            SectionTitle(stringResource(R.string.voice_settings_lang_title), stringResource(R.string.voice_settings_lang_subtitle))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 VoiceLanguage.entries.forEach { language ->
                                     Chip(
-                                        if (language == VoiceLanguage.CUSTOM) "직접"
+                                        if (language == VoiceLanguage.CUSTOM) stringResource(R.string.voice_settings_lang_custom_chip)
                                         else language.label,
                                         primary = settings.language == language,
                                     ) { save(settings.copy(language = language)) }
@@ -265,14 +275,14 @@ class VoiceSettingsActivity : ComponentActivity() {
                                 OutlinedTextField(
                                     value = settings.customLanguage,
                                     onValueChange = { text -> save(settings.copy(customLanguage = text.take(12))) },
-                                    label = { Text("언어 코드 (예: zh-CN, pt-BR)") },
+                                    label = { Text(stringResource(R.string.voice_settings_lang_code_hint)) },
                                     singleLine = true,
                                     isError = VoiceLanguage.normalize(settings.customLanguage) == null && settings.customLanguage.isNotBlank(),
                                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                                 )
                             }
                             Text(
-                                "대답은 고른 언어로만 해요. 알아듣는 언어는 말하는 대로 따라가요 — 인식은 서버가 정합니다.",
+                                stringResource(R.string.voice_settings_lang_note),
                                 style = RoseType.Meta,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
@@ -281,7 +291,7 @@ class VoiceSettingsActivity : ComponentActivity() {
 
                     item {
                         Card {
-                            SectionTitle("말투", "성격과 애교의 정도")
+                            SectionTitle(stringResource(R.string.voice_settings_tone_title), stringResource(R.string.voice_settings_tone_subtitle))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PersonaPreset.entries.forEach { preset ->
                                     Chip(preset.label, primary = settings.personaFor(editingBot).preset == preset) {
@@ -290,7 +300,7 @@ class VoiceSettingsActivity : ComponentActivity() {
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
-                            Text("강도 ${settings.personaFor(editingBot).warmth}/3", style = RoseType.Label)
+                            Text(stringResource(R.string.voice_settings_tone_warmth, settings.personaFor(editingBot).warmth), style = RoseType.Label)
                             Slider(
                                 value = settings.personaFor(editingBot).warmth.toFloat(),
                                 onValueChange = { value ->
@@ -311,7 +321,7 @@ class VoiceSettingsActivity : ComponentActivity() {
                                 OutlinedTextField(
                                     value = settings.persona.custom,
                                     onValueChange = { text -> save(settings.copy(persona = settings.persona.copy(custom = text))) },
-                                    label = { Text("성격과 말투를 직접 적기") },
+                                    label = { Text(stringResource(R.string.voice_settings_tone_custom_hint)) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -321,17 +331,20 @@ class VoiceSettingsActivity : ComponentActivity() {
                     if (bots.isNotEmpty()) {
                         item {
                             Card {
-                                SectionTitle("봇별 목소리", if (editingBot == null) "지금은 모든 봇이 같아요" else "${editingBot}만 따로")
+                                SectionTitle(
+                                    stringResource(R.string.voice_settings_per_bot_title),
+                                    if (editingBot == null) stringResource(R.string.voice_settings_per_bot_all) else stringResource(R.string.voice_settings_per_bot_only, editingBot!!),
+                                )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Chip("기본", primary = editingBot == null) { editingBot = null }
+                                    Chip(stringResource(R.string.assistant_effort_default), primary = editingBot == null) { editingBot = null }
                                     bots.take(4).forEach { bot ->
                                         Chip(bot, primary = editingBot == bot) { editingBot = bot }
                                     }
                                 }
                                 if (editingBot != null) {
-                                    Text("위에서 목소리·말투를 고르면 이 봇에만 저장돼요.",
+                                    Text(stringResource(R.string.voice_settings_per_bot_note),
                                         style = RoseType.Meta, modifier = Modifier.padding(top = 6.dp))
-                                    Chip("이 봇은 기본값 따르기") {
+                                    Chip(stringResource(R.string.voice_settings_per_bot_follow_default)) {
                                         save(settings.copy(perBot = settings.perBot - editingBot!!))
                                     }
                                 }
@@ -343,16 +356,16 @@ class VoiceSettingsActivity : ComponentActivity() {
                         Card {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("Hermes에게 넘기기", style = RoseType.Body)
-                                    Text("내 데이터·파일·서버·일정·검색·기억이 필요할 때", style = RoseType.Meta)
+                                    Text(stringResource(R.string.voice_settings_handoff_title), style = RoseType.Body)
+                                    Text(stringResource(R.string.voice_settings_handoff_desc), style = RoseType.Meta)
                                 }
                                 Switch(checked = settings.handOff, onCheckedChange = { save(settings.copy(handOff = it)) })
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("자막", style = RoseType.Body)
-                                    Text("통화 화면에 마지막 두 줄을 보여 줘요", style = RoseType.Meta)
+                                    Text(stringResource(R.string.voice_settings_subtitles_title), style = RoseType.Body)
+                                    Text(stringResource(R.string.voice_settings_subtitles_desc), style = RoseType.Meta)
                                 }
                                 Switch(checked = settings.subtitles, onCheckedChange = { save(settings.copy(subtitles = it)) })
                             }
@@ -385,14 +398,14 @@ private fun TopBar(playing: Boolean, onBack: () -> Unit) {
         Modifier.fillMaxWidth().padding(start = 14.dp, end = 18.dp, top = 18.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Press(onBack, "뒤로") {
+        Press(onBack, stringResource(R.string.menu_back_cd)) {
             Box(Modifier.size(40.dp).clip(CircleShape).background(Rose.Soft), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.ArrowBack, null, tint = Rose.Deep, modifier = Modifier.size(20.dp))
             }
         }
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text("음성 대화", style = RoseType.Greeting.copy(fontSize = 22.sp))
-            Text(if (playing) "미리 듣는 중…" else "목소리 · 말투 · 속도", style = RoseType.Label)
+            Text(stringResource(R.string.menu_voice_title), style = RoseType.Greeting.copy(fontSize = 22.sp))
+            Text(stringResource(if (playing) R.string.voice_settings_previewing else R.string.voice_settings_subtitle), style = RoseType.Label)
         }
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(if (playing) Rose.Deep else Rose.Soft),
@@ -487,6 +500,8 @@ private fun Press(onClick: () -> Unit, label: String, modifier: Modifier = Modif
     )
     Box(
         modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .semantics { contentDescription = label }
+            .clickable(role = androidx.compose.ui.semantics.Role.Button,
+                interactionSource = interaction, indication = null, onClick = onClick),
     ) { content() }
 }

@@ -22,7 +22,7 @@ object VoiceTrace {
             signposts += at to event
             if (signposts.size > 200) signposts.removeAt(0)
         }
-        Log.i(TAG, "$at $event${if (detail.isBlank()) "" else " $detail"}")
+        Log.i(TAG, "$at $event")
     }
 
     /** Milliseconds between two marks of this call, or null when either is missing. */

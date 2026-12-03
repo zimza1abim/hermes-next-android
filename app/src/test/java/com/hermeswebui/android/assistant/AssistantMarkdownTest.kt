@@ -49,4 +49,77 @@ class AssistantMarkdownTest {
         assertThat(tinted.spanStyles.map { it.item.fontFeatureSettings to code.substring(it.start, it.end) })
             .containsExactly("k" to "val", "n" to "42", "c" to "// count", "s" to "\"val\"").inOrder()
     }
+
+    @Test
+    fun `mismatchHost detects disguised domains and ignores matching or plain labels`() {
+        assertThat(AssistantMarkdown.mismatchHost("https://safe.example.com", "https://evil.example.net/phish"))
+            .isEqualTo("evil.example.net")
+        assertThat(AssistantMarkdown.mismatchHost("safe.example.com/login", "https://evil.example.net"))
+            .isEqualTo("evil.example.net")
+        assertThat(AssistantMarkdown.mismatchHost("www.example.com", "https://example.com/docs"))
+            .isNull()
+        assertThat(AssistantMarkdown.mismatchHost("Read documentation", "https://example.com/docs"))
+            .isNull()
+    }
+
+    @Test
+    fun `isSafeWebUrl accepts valid http or https and rejects malformed or non-web urls`() {
+        assertThat(AssistantMarkdown.isSafeWebUrl("https://example.com/path")).isTrue()
+        assertThat(AssistantMarkdown.isSafeWebUrl("http://example.org")).isTrue()
+        assertThat(AssistantMarkdown.isSafeWebUrl("javascript:alert(1)")).isFalse()
+        assertThat(AssistantMarkdown.isSafeWebUrl("https://")).isFalse()
+        assertThat(AssistantMarkdown.isSafeWebUrl("not a url")).isFalse()
+    }
+
+    @Test
+    fun `inlineText attaches link listener when provided`() {
+        var clicked: Pair<String, String>? = null
+        val styled = AssistantMarkdown.inlineText("[docs](https://example.com/a)") { label, url ->
+            clicked = label to url
+        }
+        val annotations = styled.getLinkAnnotations(0, styled.length)
+        assertThat(annotations).hasSize(1)
+        val link = annotations.single().item as androidx.compose.ui.text.LinkAnnotation.Url
+        assertThat(link.linkInteractionListener).isNotNull()
+        link.linkInteractionListener!!.onClick(link)
+        assertThat(clicked).isEqualTo("docs" to "https://example.com/a")
+    }
+
+    @Test
+    fun `IncrementalParser matches full parse at every streaming prefix and on text replacement`() {
+        val doc = """
+            ## Title
+
+            First paragraph line 1
+            line 2
+
+            - item a
+            - item b
+
+            ```kotlin
+            fun hello() {
+                // blank line inside fence must not split
+
+                println("hi")
+            }
+            ```
+
+            > quoted text
+
+            | col1 | col2 |
+            |---|---|
+            | v1 | v2 |
+
+            Final line
+        """.trimIndent()
+
+        val incremental = AssistantMarkdown.IncrementalParser()
+        for (len in 0..doc.length) {
+            val prefix = doc.substring(0, len)
+            assertThat(incremental.parse(prefix)).isEqualTo(AssistantMarkdown.parse(prefix))
+        }
+        // Replacing with an unrelated final string resets cleanly and still matches full parse.
+        val replaced = "Different final answer\n\nSecond paragraph"
+        assertThat(incremental.parse(replaced)).isEqualTo(AssistantMarkdown.parse(replaced))
+    }
 }

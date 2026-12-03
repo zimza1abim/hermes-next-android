@@ -55,7 +55,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hermeswebui.android.assistant.HermesFonts
+import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.RoseType
+import com.hermeswebui.android.assistant.StringResolver
 
 enum class CaptionRole { PAST, USER, USER_LIVE, BOT, BOT_LIVE, BOT_CUT, NOTICE, CHIP, HINT }
 
@@ -78,13 +80,14 @@ sealed interface CaptionModel {
  * VoiceState(+끼어들기 마크, +자막 타임라인 텍스트) → 화면 줄 목록.
  * [liveBotText]: captions의 이번 턴 텍스트. botPartial이 커밋으로 비어도 끝까지 그리려고 쓴다.
  */
-fun captionModel(
+internal fun captionModel(
     state: VoiceState,
     botName: String,
     interrupt: InterruptMark?,
     interruptedRecently: Boolean,
     liveBotText: String,
     clock: String,
+    strings: StringResolver,
 ): CaptionModel {
     val phase = state.phase
     val lastBot = state.transcript.lastOrNull { it.speaker == Speaker.BOT }?.text
@@ -96,20 +99,20 @@ fun captionModel(
 
     return when {
         phase is VoicePhase.Connecting || phase is VoicePhase.Idle ->
-            CaptionModel.Centered("${botName}에게", "연결하는 중…", "잠깐이면 돼요")
+            CaptionModel.Centered(strings.get(R.string.voice_caption_connecting_to, botName), strings.get(R.string.voice_status_connecting_ellipsis), strings.get(R.string.voice_caption_connecting_sub))
         phase is VoicePhase.Reconnecting ->
-            CaptionModel.Centered("잠깐 끊겼어요", "다시 연결하는 중…", "통화는 그대로 이어져요")
+            CaptionModel.Centered(strings.get(R.string.voice_caption_reconnecting_title), strings.get(R.string.voice_status_reconnecting_ellipsis), strings.get(R.string.voice_caption_reconnecting_sub))
         phase is VoicePhase.Ended ->
-            CaptionModel.Centered("통화 종료", clock, state.notice ?: "")
+            CaptionModel.Centered(strings.get(R.string.voice_status_ended), clock, state.notice ?: "")
         interruptedRecently && interrupt != null && phase is VoicePhase.Listening -> CaptionModel.Lines(listOfNotNull(
             CaptionItem("cut-${interrupt.seq}", CaptionRole.BOT_CUT, interrupt.text.trim(), cutFrom = interrupt.revealedChars),
             CaptionItem("me-live", CaptionRole.USER_LIVE, me),
-            CaptionItem("hint", CaptionRole.HINT, "말을 멈추고 듣는 중"),
+            CaptionItem("hint", CaptionRole.HINT, strings.get(R.string.voice_caption_paused_listening)),
         ))
         phase is VoicePhase.Delegating -> CaptionModel.Lines(listOfNotNull(
             (me.ifBlank { lastMe })?.let { CaptionItem("me-$base", CaptionRole.USER, it) },
             (bot.ifBlank { lastBot })?.let { CaptionItem("bot-$base", CaptionRole.BOT, it) },
-            CaptionItem("chip-${phase.callId}", CaptionRole.CHIP, toolLabel(phase.request), chipMeta = toolMeta(phase.request)),
+            CaptionItem("chip-${phase.callId}", CaptionRole.CHIP, toolLabel(phase.request, strings), chipMeta = toolMeta(phase.request)),
         ))
         phase is VoicePhase.ModelSpeaking || state.queuedChunks > 0 ||
             (bot.isNotBlank() && phase is VoicePhase.Listening && !state.awaitingReply && me.isBlank()) ->
@@ -119,16 +122,16 @@ fun captionModel(
             ))
         state.muted -> CaptionModel.Lines(listOfNotNull(
             past(lastBot),
-            CaptionItem("notice-mute", CaptionRole.NOTICE, "마이크가 꺼져 있어요"),
-            CaptionItem("hint", CaptionRole.HINT, "음소거 버튼을 누르면 다시 들을게요"),
+            CaptionItem("notice-mute", CaptionRole.NOTICE, strings.get(R.string.voice_caption_mic_muted)),
+            CaptionItem("hint", CaptionRole.HINT, strings.get(R.string.voice_caption_mic_muted_hint)),
         ))
         else -> CaptionModel.Lines(listOfNotNull(
             past(lastBot),
             CaptionItem("me-live", CaptionRole.USER_LIVE, me),
             CaptionItem("hint", CaptionRole.HINT, when {
-                state.awaitingReply -> "생각하는 중"
-                me.isNotBlank() -> "나 · 말하는 중"
-                else -> "듣고 있어요"
+                state.awaitingReply -> strings.get(R.string.voice_status_thinking)
+                me.isNotBlank() -> strings.get(R.string.voice_caption_me_speaking)
+                else -> strings.get(R.string.voice_status_listening)
             }),
         ))
     }

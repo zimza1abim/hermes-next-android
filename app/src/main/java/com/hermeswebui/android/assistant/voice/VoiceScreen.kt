@@ -52,7 +52,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.DotGrid
+import com.hermeswebui.android.assistant.StringResolver
+import com.hermeswebui.android.assistant.rememberStringResolver
 import com.hermeswebui.android.assistant.RoseType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -136,6 +140,7 @@ internal fun VoiceCallScreen(
             CallTopBar(state, botName, avatar, startedAt, accent, onSettings = actions.onSettings)
         }
 
+        val strings = rememberStringResolver()
         val model = captionModel(
             state = state,
             botName = botName,
@@ -143,6 +148,7 @@ internal fun VoiceCallScreen(
             interruptedRecently = interruptedRecently,
             liveBotText = liveBotText(),
             clock = formatClock(if (startedAt == 0L) 0 else SystemClock.elapsedRealtime() - startedAt),
+            strings = strings,
         )
         Box(
             Modifier.fillMaxWidth().graphicsLayer { alpha = contentAlpha() }
@@ -155,7 +161,7 @@ internal fun VoiceCallScreen(
                 )
             } else {
                 Text(
-                    "자막 꺼짐 · 글자로 버튼을 길게 눌러 켜기",
+                    stringResource(R.string.voice_screen_subtitles_off_hint),
                     style = RoseType.Label.copy(color = CallTokens.CaptionHint),
                     modifier = Modifier.padding(horizontal = CallTokens.CaptionHPadding, vertical = 150.dp),
                 )
@@ -179,11 +185,11 @@ internal fun VoiceCallScreen(
             if (failed) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
                     Text(
-                        state.notice ?: "통화를 이어갈 수 없어요",
+                        state.notice ?: stringResource(R.string.voice_screen_ended_fallback),
                         style = RoseType.Label.copy(color = VoiceTokens.Error),
                     )
                     Spacer(Modifier.size(10.dp))
-                    GlassChip("다시 시도") { actions.onRetry() }
+                    GlassChip(stringResource(R.string.voice_screen_retry)) { actions.onRetry() }
                 }
             }
             CallPill(
@@ -209,12 +215,12 @@ private fun ApprovalSheet(approval: VoiceApproval, actions: VoiceCallActions) {
             .border(1.dp, VoiceTokens.GlassBorder, RoundedCornerShape(22.dp))
             .padding(16.dp),
     ) {
-        Text("승인이 필요해요", style = RoseType.Body.copy(color = VoiceTokens.TextStrong, fontWeight = FontWeight.SemiBold))
+        Text(stringResource(R.string.voice_screen_approval_needed), style = RoseType.Body.copy(color = VoiceTokens.TextStrong, fontWeight = FontWeight.SemiBold))
         if (approval.tool.isNotBlank()) Text(approval.tool, style = RoseType.Meta.copy(color = VoiceTokens.TextMuted))
         Text(approval.prompt, style = RoseType.Label.copy(color = VoiceTokens.TextMuted), maxLines = 3)
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassChip("허용", Color(0xFF4F9A72), solid = true) { actions.onApprove(true) }
-            GlassChip("거절") { actions.onApprove(false) }
+            GlassChip(stringResource(R.string.voice_screen_approval_allow), Color(0xFF4F9A72), solid = true) { actions.onApprove(true) }
+            GlassChip(stringResource(R.string.assistant_approval_deny)) { actions.onApprove(false) }
         }
     }
 }
@@ -270,14 +276,14 @@ internal fun StatusDot(state: VoiceState, accent: Color, size: Dp = 7.dp) {
     Box(Modifier.size(size).graphicsLayer { alpha = pulse }.clip(CircleShape).background(colour))
 }
 
-internal fun statusLine(state: VoiceState): String = when (val phase = state.phase) {
-    VoicePhase.Idle -> "준비됨"
-    VoicePhase.Connecting -> "연결하는 중…"
-    VoicePhase.Listening -> if (state.muted) "음소거됨" else "듣고 있어요"
-    VoicePhase.ModelSpeaking -> "말하는 중"
-    is VoicePhase.Delegating -> "Hermes가 확인 중 · " + phase.request.take(18)
-    is VoicePhase.Reconnecting -> "다시 연결하는 중"
-    is VoicePhase.Ended -> "통화 종료"
+internal fun statusLine(state: VoiceState, strings: StringResolver): String = when (val phase = state.phase) {
+    VoicePhase.Idle -> strings.get(R.string.voice_status_idle)
+    VoicePhase.Connecting -> strings.get(R.string.voice_status_connecting_ellipsis)
+    VoicePhase.Listening -> strings.get(if (state.muted) R.string.voice_status_muted else R.string.voice_status_listening)
+    VoicePhase.ModelSpeaking -> strings.get(R.string.voice_status_speaking)
+    is VoicePhase.Delegating -> strings.get(R.string.voice_status_delegating_detail, phase.request.take(18))
+    is VoicePhase.Reconnecting -> strings.get(R.string.voice_status_reconnecting)
+    is VoicePhase.Ended -> strings.get(R.string.voice_status_ended)
 }
 
 internal fun formatClock(ms: Long): String {

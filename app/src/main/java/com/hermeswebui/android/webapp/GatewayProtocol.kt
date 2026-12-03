@@ -137,6 +137,8 @@ object GatewayProtocol {
 
     fun parseInbound(raw: String): GatewayEvent? = parseObject(raw)?.let(::parseFrame)
 
+    internal fun parseInbound(frame: JSONObject): GatewayEvent? = parseFrame(frame)
+
     private fun parseFrame(frame: JSONObject): GatewayEvent? {
         val params = frame.optJSONObject("params") ?: return null
         return when (string(frame, "method")) {
@@ -235,6 +237,13 @@ object GatewayProtocol {
     /** A clarify result answering one question; the gateway reads `{answers: {qid: text}}`. */
     fun encodeClarifyAnswer(rpcId: RpcId, qid: String, text: String): String =
         """{"jsonrpc":"2.0","id":${rpcId.json},"result":${JSONObject().put("answers", JSONObject().put(qid, text))}}"""
+
+    /** A clarify result answering a batch of questions; the gateway reads `{answers: {qid: text, ...}}`. */
+    fun encodeClarifyAnswers(rpcId: RpcId, answers: Map<String, String>): String {
+        val obj = JSONObject()
+        answers.forEach { (qid, text) -> obj.put(qid, text) }
+        return """{"jsonrpc":"2.0","id":${rpcId.json},"result":${JSONObject().put("answers", obj)}}"""
+    }
 
     /** Allow picks `once` when offered, else the first non-deny choice. Null when nothing fits. */
     fun choiceFor(decision: Decision, offered: List<ApprovalChoice>): ApprovalChoice? = when (decision) {
