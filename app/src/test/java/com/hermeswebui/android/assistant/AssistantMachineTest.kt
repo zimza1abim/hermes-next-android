@@ -351,6 +351,54 @@ class AssistantMachineTest {
     }
 
     @Test
+    fun `a delta the stream skipped does not hold every chunk after it`() {
+        connect()
+        ask("상태 알려줘", "a")
+        created()
+        feed(frame(AssistantFrame.Started("live-1")))
+        feed(frame(AssistantFrame.Delta("live-1", "안녕하", 0, 0)))
+        // The chunk that continued at offset 3 never arrived; the ones after it are already past the gap.
+        feed(frame(AssistantFrame.Delta("live-1", "하세요", 0, 9)))
+        assertThat(state.turns.single().answer).isEqualTo("안녕하")
+        feed(frame(AssistantFrame.Delta("live-1", ". 확인할게요", 0, 12)))
+        // A second chunk overtook the held one: the gap cannot be filled, so the text is joined on.
+        assertThat(state.turns.single().pendingChunks).isEmpty()
+        assertThat(state.turns.single().answer).startsWith("안녕하")
+        assertThat(state.turns.single().answer).contains("하세요")
+    }
+
+    @Test
+    fun `a completed turn releases a chunk its stream never filled`() {
+        connect()
+        ask("상태 알려줘", "a")
+        created()
+        feed(frame(AssistantFrame.Started("live-1")))
+        feed(frame(AssistantFrame.Delta("live-1", "안녕하", 0, 0)))
+        feed(frame(AssistantFrame.Delta("live-1", "하세요", 0, 8)))
+        assertThat(state.turns.single().answer).isEqualTo("안녕하")
+        // The server ends the turn without repeating the text: what was held is still the answer's tail.
+        feed(frame(AssistantFrame.Completed("live-1", TurnOutcome.COMPLETE, null, null)))
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.DONE)
+        assertThat(state.turns.single().answer).contains("하세요")
+        assertThat(state.turns.single().pendingChunks).isEmpty()
+    }
+
+    @Test
+    fun `a dropped socket stops holding chunks the next stream will never fill`() {
+        connect()
+        ask("상태 알려줘", "a")
+        created()
+        feed(frame(AssistantFrame.Started("live-1")))
+        feed(frame(AssistantFrame.Delta("live-1", "안녕하", 0, 0)))
+        feed(frame(AssistantFrame.Delta("live-1", "하세요", 0, 8)))
+        assertThat(state.turns.single().pendingChunks).isNotEmpty()
+        // The stream that owned the gap is gone; the buffer must not survive into the next one.
+        feed(AssistantInput.Closed(gen()))
+        assertThat(state.turns.single().pendingChunks).isEmpty()
+        assertThat(state.turns.single().answer).isEqualTo("안녕하")
+    }
+
+    @Test
     fun `the bots are read once the socket is up, each with its picture, and a chat of another bot names its profile`() {
         feed(AssistantInput.RefreshProfiles)
         assertThat(state.wanted).isTrue()

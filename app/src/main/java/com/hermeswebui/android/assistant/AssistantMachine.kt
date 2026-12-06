@@ -616,7 +616,11 @@ object AssistantMachine {
                     TurnOutcome.INTERRUPTED -> TurnStatus.STOPPED
                 }
                 turn.copy(status = status, final = frame.text?.takeIf { it.isNotBlank() } ?: turn.final,
-                    error = frame.error.takeIf { status == TurnStatus.FAILED })
+                    error = frame.error.takeIf { status == TurnStatus.FAILED },
+                    // The stream is over: chunks still waiting for a lost one are its tail, not text to
+                    // keep holding. Without this a completed answer can stay frozen on a prefix.
+                    segments = releasePendingChunks(turn.segments, turn.pendingChunks),
+                    pendingChunks = emptyMap())
             }.let { (next, effects) -> (if (frame.sessionId == state.runtimeId) next.copy(requests = emptyList()) else next) to effects }
             is AssistantFrame.Request -> if (frame.request.sessionId != state.runtimeId || state.requests.any { it.rpcId == frame.request.rpcId }) state to emptyList()
                 else state.copy(requests = state.requests + frame.request) to emptyList()
@@ -765,6 +769,12 @@ object AssistantMachine {
     /**
      * Merges a streamed [delta] into [segments], buffering out-of-order chunks whose offset is beyond
      * the current length in [pendingChunks] and draining them as soon as the missing prefix arrives.
+     *
+     * Buffering only helps while the missing prefix can still come. When a later chunk lands beyond the
+     * oldest buffered one, the chunk that was waited for never arrived (it was lost, a segment started
+     * over, or the stream jumped), so the gap is unrecoverable: the buffered text is joined on in offset
+     * order instead of being held for the rest of the answer. [releasePendingChunks] does the same when
+     * the turn ends.
      */
     fun appendChunkWithOrder(
         segments: Map<Int, String>,
@@ -772,22 +782,46 @@ object AssistantMachine {
         delta: AssistantFrame.Delta,
     ): Pair<Map<Int, String>, Map<Int, Map<Int, String>>> {
         val segment = delta.segment ?: segments.keys.maxOrNull() ?: 0
-        var current = segments[segment].orEmpty()
+        val current = segments[segment].orEmpty()
         val offset = delta.offset ?: current.length
         val segPending = pendingChunks[segment].orEmpty().toMutableMap()
         if (offset > current.length) {
+            val waiting = segPending.keys.minOrNull()
             segPending[offset] = delta.text
+            if (waiting != null && offset > waiting) {
+                // A chunk overtook the one being waited for: its text was lost, so stop holding.
+                return (segments + (segment to joinPending(current, segPending))) to (pendingChunks - segment)
+            }
             return segments to (pendingChunks + (segment to segPending.toMap()))
         }
-        current = mergeAt(current, offset, delta.text)
+        var merged = mergeAt(current, offset, delta.text)
         while (segPending.isNotEmpty()) {
             val nextOffset = segPending.keys.min()
-            if (nextOffset > current.length) break
-            val nextText = segPending.remove(nextOffset) ?: break
-            current = mergeAt(current, nextOffset, nextText)
+            if (nextOffset > merged.length) break
+            merged = mergeAt(merged, nextOffset, segPending.remove(nextOffset).orEmpty())
         }
         val nextPending = if (segPending.isEmpty()) pendingChunks - segment else pendingChunks + (segment to segPending.toMap())
-        return (segments + (segment to current)) to nextPending
+        return (segments + (segment to merged)) to nextPending
+    }
+
+    /**
+     * Joins every buffered chunk on in offset order. The stream is over, so nothing will fill the gap
+     * any more: what arrived is the answer's tail rather than text to keep waiting on.
+     */
+    fun releasePendingChunks(
+        segments: Map<Int, String>,
+        pendingChunks: Map<Int, Map<Int, String>>,
+    ): Map<Int, String> {
+        if (pendingChunks.isEmpty()) return segments
+        return segments.toMutableMap().apply {
+            pendingChunks.forEach { (segment, chunks) -> put(segment, joinPending(get(segment).orEmpty(), chunks)) }
+        }
+    }
+
+    private fun joinPending(current: String, pending: Map<Int, String>): String {
+        var joined = current
+        pending.keys.sorted().forEach { at -> joined = mergeAt(joined, at, pending.getValue(at)) }
+        return joined
     }
 
     private fun mergeAt(current: String, offset: Int, text: String): String = when {
@@ -806,13 +840,15 @@ object AssistantMachine {
             soulDue = state.soulDue,
             slash = if (state.slash.loading) state.slash.copy(loading = false, due = true) else state.slash,
             // A photo staged on the old socket's session is uploaded again with the question.
-            turns = state.turns.map {
-                when (it.status) {
+            turns = state.turns.map { turn ->
+                // Chunks held for a gap belong to the stream that just ended; nothing will fill it now.
+                val kept = turn.copy(pendingChunks = emptyMap())
+                when (kept.status) {
                     // A command the server may not have resolved is not resent as plain text.
-                    TurnStatus.SENDING -> if (it.command) it.copy(status = TurnStatus.FAILED, command = false, error = "연결이 끊겨 명령을 실행하지 못했어요")
-                        else it.copy(status = TurnStatus.UNKNOWN)
-                    TurnStatus.QUEUED -> it.copy(attached = emptyMap())
-                    else -> it
+                    TurnStatus.SENDING -> if (kept.command) kept.copy(status = TurnStatus.FAILED, command = false, error = "연결이 끊겨 명령을 실행하지 못했어요")
+                        else kept.copy(status = TurnStatus.UNKNOWN)
+                    TurnStatus.QUEUED -> kept.copy(attached = emptyMap())
+                    else -> kept
                 }
             },
         ) to emptyList()
