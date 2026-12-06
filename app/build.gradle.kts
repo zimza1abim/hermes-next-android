@@ -6,7 +6,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
 import java.util.Properties
 
-val appVersionName = "1.4.0"
+val appVersionName = "1.1.0"
 val appVersionCode = run {
     val semver = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)$")
         .matchEntire(appVersionName)
@@ -161,6 +161,8 @@ extensions.configure<ApplicationExtension>("android") {
             matchingFallbacks += listOf("release")
             applicationIdSuffix = ".github"
             versionNameSuffix = "-github"
+            // GitHub downloads are debug-signed: the release key stays off public builds.
+            signingConfig = signingConfigs.getByName("debug")
             buildConfigField("String", "UPDATE_CHANNEL", "\"github\"")
             buildConfigField(
                 "String",
