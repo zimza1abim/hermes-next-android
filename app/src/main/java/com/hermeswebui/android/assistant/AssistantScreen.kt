@@ -426,6 +426,9 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
                 turn.images.forEach { id -> PhotoThumb(actions.thumbnail(id), size = 74.dp) }
             }
             if (turn.question.isNotEmpty()) QuestionBubble(turn.question, maxLines = 8)
+            if (turn.askedAt != null && (turn.question.isNotEmpty() || turn.images.isNotEmpty())) {
+                ClockLabel(turn.askedAt, Modifier.padding(top = 4.dp, end = 4.dp))
+            }
         }
         Column(Modifier.padding(top = 14.dp)) {
             BotName()
@@ -453,6 +456,8 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
                 }
                 turn.status == TurnStatus.DONE && answer.isNotEmpty() && !writing -> AnswerActions(answer, canReplace, actions)
             }
+            // The answer's completion time, once its text has finished drawing.
+            if (!writing && turn.answeredAt != null) ClockLabel(turn.answeredAt, Modifier.padding(top = 8.dp))
         }
     }
 }
@@ -618,13 +623,23 @@ private fun HistoryItem(row: HistoryRow, named: Boolean) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (media.sources.isNotEmpty()) MediaStrip(media.sources, end = true)
                 if (media.text.isNotEmpty()) Box(Modifier.widthIn(max = 320.dp)) { QuestionBubble(media.text, maxLines = 12) }
+                row.at?.let { ClockLabel(it, Modifier.padding(top = 2.dp, end = 4.dp)) }
             }
         }
         HistoryRole.ASSISTANT -> Column {
             if (named) BotName()
             Answer(row.text, writing = false)
+            row.at?.let { ClockLabel(it, Modifier.padding(top = 8.dp)) }
         }
     }
+}
+
+/** A message's own time under its bubble: always 24-hour `HH:mm`, in the device's locale, never the server's. */
+@Composable
+private fun ClockLabel(at: Long, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val label = remember(context, at) { AssistantClock.format(context, at) }
+    Text(label, fontSize = 12.sp, color = Rose.Muted, modifier = modifier)
 }
 
 /** The answer block by block: settled prefix chunks are cached for both media extraction and Markdown parsing. */

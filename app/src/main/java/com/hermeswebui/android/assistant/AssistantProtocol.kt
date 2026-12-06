@@ -402,7 +402,7 @@ object AssistantProtocol {
             "assistant" -> HistoryRole.ASSISTANT
             else -> return@mapNotNull null
         }
-        (text(row, "text") ?: text(row, "content"))?.let { HistoryRow(role, it) }
+        (text(row, "text") ?: text(row, "content"))?.let { HistoryRow(role, it, AssistantClock.normalize(row.opt("timestamp"))) }
     }
 
     private const val MAX_PREVIEW = 160

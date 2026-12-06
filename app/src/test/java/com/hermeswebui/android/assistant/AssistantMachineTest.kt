@@ -11,9 +11,12 @@ class AssistantMachineTest {
     private val sent = mutableListOf<JSONObject>()
     private val effects = mutableListOf<AssistantEffect>()
 
+    /** The wall clock handed to the machine; tests move it by hand. */
+    private var now = 1_700_000_000_000L
+
     private fun feed(vararg inputs: AssistantInput) {
         inputs.forEach { input ->
-            val (next, out) = AssistantMachine.reduce(state, input)
+            val (next, out) = AssistantMachine.reduce(state, input, now)
             state = next
             effects += out
             out.filterIsInstance<AssistantEffect.Send>().forEach { sent += JSONObject(it.frame) }
@@ -457,6 +460,71 @@ class AssistantMachineTest {
         // A running turn keeps its chat.
         feed(AssistantInput.OpenChat("stored-2", null))
         assertThat(state.storedId).isEqualTo("stored-9")
+    }
+
+    @Test
+    fun `a turn records when it was sent and when its answer settled`() {
+        connect()
+        now = 1_700_000_100_000L
+        ask("hello")
+        // It waits in line, unsent, so it has no send time yet.
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.QUEUED)
+        assertThat(state.turns.single().askedAt).isNull()
+
+        now = 1_700_000_101_000L
+        created()
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.SENDING)
+        assertThat(state.turns.single().askedAt).isEqualTo(1_700_000_101_000L)
+        assertThat(state.turns.single().answeredAt).isNull()
+
+        now = 1_700_000_104_000L
+        feed(frame(AssistantFrame.Delta("live-1", "part", 0, 0)))
+        assertThat(state.turns.single().answeredAt).isNull()
+
+        now = 1_700_000_120_000L
+        feed(frame(AssistantFrame.Completed("live-1", TurnOutcome.COMPLETE, "done", null)))
+        assertThat(state.turns.single().askedAt).isEqualTo(1_700_000_101_000L)
+        assertThat(state.turns.single().answeredAt).isEqualTo(1_700_000_120_000L)
+
+        // A later input never moves a settled bubble's time.
+        now = 1_700_000_900_000L
+        feed(AssistantInput.Shown(true))
+        assertThat(state.turns.single().answeredAt).isEqualTo(1_700_000_120_000L)
+    }
+
+    @Test
+    fun `a failed or interrupted answer also records its completion time`() {
+        connect()
+        now = 1_700_000_200_000L
+        ask("hello")
+        created()
+        now = 1_700_000_205_000L
+        feed(frame(AssistantFrame.Completed("live-1", TurnOutcome.ERROR, null, "boom")))
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.FAILED)
+        assertThat(state.turns.single().answeredAt).isEqualTo(1_700_000_205_000L)
+
+        now = 1_700_000_300_000L
+        ask("again", id = "turn-2")
+        assertThat(lastCall("prompt.submit").getJSONObject("params").getString("submission_id")).isEqualTo("turn-2")
+        now = 1_700_000_310_000L
+        feed(frame(AssistantFrame.Completed("live-1", TurnOutcome.INTERRUPTED, "cut", null)))
+        val stopped = state.turns.last()
+        assertThat(stopped.status).isEqualTo(TurnStatus.STOPPED)
+        assertThat(stopped.answeredAt).isEqualTo(1_700_000_310_000L)
+    }
+
+    @Test
+    fun `an opened chat keeps the server's times on its transcript and times only its own question`() {
+        connect()
+        now = 1_700_000_300_000L
+        feed(AssistantInput.OpenChat("stored-9", null))
+        val history = listOf(HistoryRow(HistoryRole.USER, "q", 1_700_000_000_250L), HistoryRow(HistoryRole.ASSISTANT, "a", 1_700_000_004_000L))
+        feed(reply("session.resume") { copy(sessionId = "live-9", storedId = "stored-9", history = history) })
+        assertThat(state.history).isEqualTo(history)
+        assertThat(state.turns).isEmpty()
+
+        ask("more")
+        assertThat(state.turns.single().askedAt).isEqualTo(1_700_000_300_000L)
     }
 
     @Test

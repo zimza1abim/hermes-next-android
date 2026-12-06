@@ -144,6 +144,23 @@ class AssistantProtocolTest {
     }
 
     @Test
+    fun `a transcript keeps each row's own timestamp as epoch milliseconds`() {
+        val resumed = AssistantProtocol.parse("""{"jsonrpc":"2.0","id":5,"result":{"session_id":"live","messages":[
+            {"role":"user","text":"hello","timestamp":1700000000.25},
+            {"role":"assistant","text":"hi","timestamp":1700000030000},
+            {"role":"user","text":"again","timestamp":"1700000060"},
+            {"role":"assistant","text":"no time"},
+            {"role":"user","text":"zero","timestamp":0}]}}""") as AssistantFrame.Reply
+        assertThat(resumed.history).containsExactly(
+            HistoryRow(HistoryRole.USER, "hello", 1_700_000_000_250L),
+            HistoryRow(HistoryRole.ASSISTANT, "hi", 1_700_000_030_000L),
+            HistoryRow(HistoryRole.USER, "again", 1_700_000_060_000L),
+            HistoryRow(HistoryRole.ASSISTANT, "no time"),
+            HistoryRow(HistoryRole.USER, "zero"),
+        ).inOrder()
+    }
+
+    @Test
     fun `reply parses numeric string or long ids and groups changed events`() {
         val longId = AssistantProtocol.parse("""{"jsonrpc":"2.0","id":42,"result":{"session_id":"s","status":"error"}}""") as AssistantFrame.Reply
         assertThat(longId.id).isEqualTo(42)

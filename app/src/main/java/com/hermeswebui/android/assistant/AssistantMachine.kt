@@ -63,8 +63,8 @@ data class ProfileRow(
 
 enum class HistoryRole { USER, ASSISTANT }
 
-/** One row of a chat's earlier transcript. */
-data class HistoryRow(val role: HistoryRole, val text: String)
+/** One row of a chat's earlier transcript, with the server's own time for it (epoch milliseconds). */
+data class HistoryRow(val role: HistoryRole, val text: String, val at: Long? = null)
 
 /** The assistant socket. Each attempt runs under its own generation; older callbacks are dropped. */
 sealed interface AssistantLink {
@@ -94,6 +94,9 @@ enum class TurnStatus {
     STOPPED;
 
     val active: Boolean get() = this == SENDING || this == UNKNOWN || this == ACCEPTED || this == STREAMING
+
+    /** The answer is over: done, failed, or stopped. Its completion time is final. */
+    val finished: Boolean get() = this == DONE || this == FAILED || this == STOPPED
 }
 
 data class AssistantTurn(
@@ -127,6 +130,10 @@ data class AssistantTurn(
      * answer for speaking instead of reading.
      */
     val surface: String? = null,
+    /** When the question went to the server, in epoch milliseconds; null while it still waits in line. */
+    val askedAt: Long? = null,
+    /** When the answer finished (done, failed or stopped), in epoch milliseconds; null while it runs. */
+    val answeredAt: Long? = null,
 ) {
     val answer: String get() = final ?: segments.toSortedMap().values.joinToString("\n\n")
 }
@@ -307,11 +314,32 @@ object AssistantMachine {
     /** How long a ready socket outlives the closed panel. Pings every 15 s keep it alive meanwhile. */
     const val LINGER_MS = 3 * 60 * 1_000L
 
-    fun reduce(state: AssistantState, input: AssistantInput): Pair<AssistantState, List<AssistantEffect>> {
+    fun reduce(state: AssistantState, input: AssistantInput, nowMs: Long = System.currentTimeMillis()): Pair<AssistantState, List<AssistantEffect>> {
         val (applied, effects) = apply(state, input)
         val (connected, linkEffects) = reconcile(applied)
         val (flushed, sends) = flush(connected)
-        return flushed to (effects + linkEffects + sends)
+        return stampTimes(state, flushed, nowMs) to (effects + linkEffects + sends)
+    }
+
+    /**
+     * Stamps a turn's own wall-clock times: [AssistantTurn.askedAt] the moment a queued question goes to
+     * the server, and [AssistantTurn.answeredAt] the moment its answer settles. A time is written once
+     * and never moved, so a later input (or a reconnect) leaves a settled bubble's label alone.
+     */
+    private fun stampTimes(before: AssistantState, after: AssistantState, nowMs: Long): AssistantState {
+        if (after.turns === before.turns) return after
+        val previous = before.turns.associateBy { it.id }
+        return after.copy(turns = after.turns.map { turn ->
+            val old = previous[turn.id]
+            val asked = turn.askedAt ?: when {
+                // A turn born already sent (a spoken line, a turn another device started).
+                old == null -> nowMs.takeIf { turn.status != TurnStatus.QUEUED }
+                old.status == TurnStatus.QUEUED && turn.status != TurnStatus.QUEUED -> nowMs
+                else -> null
+            }
+            val answered = turn.answeredAt ?: nowMs.takeIf { turn.status.finished && old?.status?.finished != true }
+            if (asked == turn.askedAt && answered == turn.answeredAt) turn else turn.copy(askedAt = asked, answeredAt = answered)
+        })
     }
 
     private fun apply(state: AssistantState, input: AssistantInput): Pair<AssistantState, List<AssistantEffect>> = when (input) {
