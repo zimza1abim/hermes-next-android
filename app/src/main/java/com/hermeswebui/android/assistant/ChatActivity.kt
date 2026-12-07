@@ -136,7 +136,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private val chatsActions by lazy {
         ChatsActions(
             onOpen = ::open,
-            onNew = { if (controller.selectProfile(tabProfile, leave = true)) pane.value = Pane.CHAT else listNotice.value = NOT_SENT_YET },
+            onNew = { if (controller.selectProfile(tabProfile, leave = true)) pane.value = Pane.CHAT else listNotice.value = NOT_NOW_CALL },
             onTab = { tab.value = it },
             onDelete = { row ->
                 // Gone from the list at once; a refusal puts it back by reading the list again.
@@ -200,8 +200,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     }
 
     /**
-     * Opens [row]. An answer being written in another chat goes on at the server and is there when that
-     * chat is opened again; only a question still on its way keeps its chat on screen.
+     * Opens [row]. Whatever is still on its way is left behind: an answer goes on at the server, and a
+     * question that never left the phone is handed back to the field. Only a live call keeps its chat.
      */
     private fun open(row: ChatRow) {
         if (row.kind == ChatKind.ROOM) {
@@ -209,7 +209,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             return
         }
         if (!controller.openChat(row, leave = true)) {
-            listNotice.value = NOT_SENT_YET
+            listNotice.value = NOT_NOW_CALL
             return
         }
         pane.value = Pane.CHAT
@@ -337,7 +337,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             onAgain = controller::again,
             onClose = { pane.value = Pane.LIST },
             onNewChat = {
-                if (!controller.selectProfile(controller.state.value.profile, leave = true)) listNotice.value = NOT_SENT_YET
+                if (!controller.selectProfile(controller.state.value.profile, leave = true)) listNotice.value = NOT_NOW_CALL
             },
             onRetry = controller::retry,
             onApprove = controller::approve,
@@ -406,7 +406,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     companion object {
         /** The stored id of the chat to open. */
         const val EXTRA_CHAT = "chat"
-        private const val NOT_SENT_YET = "보내는 중인 질문이 있어요. 잠시 뒤에 다시 눌러 주세요"
+        private const val NOT_NOW_CALL = "통화 중에는 다른 대화를 열 수 없어요"
         private const val STATE_CAPTURE = "capture"
         private const val STATE_PANE = "pane"
         private const val STATE_TAB = "tab"

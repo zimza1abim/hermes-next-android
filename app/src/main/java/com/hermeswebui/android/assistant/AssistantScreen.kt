@@ -1161,7 +1161,9 @@ internal fun Footer(
         }
         if (!conversation) ModeChips(mode, actions.onMode)
         SlashMenu(draft, state.slash, actions)
-        InputPill(state.activeTurn != null, draft, mode, photos.isNotEmpty(), onAttach = { tray = !tray }, onSent = { tray = false }, actions)
+        // A queued question has no answer yet either: the same stop must be able to cancel it, or the
+        // chats screen has no way out of a question that never reaches the server.
+        InputPill(state.busy, draft, mode, photos.isNotEmpty(), onAttach = { tray = !tray }, onSent = { tray = false }, actions)
     }
 }
 

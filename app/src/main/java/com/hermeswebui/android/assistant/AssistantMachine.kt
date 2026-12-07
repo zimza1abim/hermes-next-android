@@ -222,12 +222,12 @@ data class AssistantState(
     val busy: Boolean get() = turns.any { it.status.active || it.status == TurnStatus.QUEUED }
 
     /**
-     * Whether another chat can be opened now. A question the server has (it is being answered) goes on
-     * without this screen; one that is not sent yet, or may not have arrived, would be lost.
+     * The questions this chat never sent, newest last, so leaving can hand them back to the field
+     * instead of losing them. A question that was handed to the socket is not here: the server's
+     * transcript is its record.
      */
-    val leavable: Boolean get() = turns.none {
-        it.status == TurnStatus.QUEUED || it.status == TurnStatus.SENDING || it.status == TurnStatus.UNKNOWN
-    }
+    val unsentQuestions: List<String>
+        get() = turns.filter { it.status == TurnStatus.QUEUED }.mapNotNull { turn -> turn.question.takeIf { it.isNotBlank() } }
 }
 
 sealed interface AssistantInput {
@@ -258,11 +258,11 @@ sealed interface AssistantInput {
     data class Again(val turnId: String, val newId: String) : AssistantInput
     /** Starts a new chat; ignored while a turn runs. */
     data object NewChat : AssistantInput
-    /** Opens an earlier chat of [profile] (null: the server's own) with its transcript; ignored while a turn runs. */
-    /** [leave] opens it even while an answer is being written in the chat on screen; that answer goes on at the server. */
+    /** Opens an earlier chat of [profile] (null: the server's own) with its transcript; ignored while a turn runs unless [leave]. */
+    /** [leave] opens it even while a question or an answer is still on its way; the server's copy goes on. */
     data class OpenChat(val storedId: String, val title: String?, val profile: String? = null, val leave: Boolean = false) : AssistantInput
     data object RefreshProfiles : AssistantInput
-    /** Starts a new chat with [name] (null: the server's own profile); ignored while a turn runs. */
+    /** Starts a new chat with [name] (null: the server's own profile); ignored while a turn runs unless [leave]. */
     data class SelectProfile(val name: String?, val leave: Boolean = false) : AssistantInput
     data class Approve(val rpcId: RpcId, val allow: Boolean) : AssistantInput
     data class AnswerClarify(val rpcId: RpcId, val answers: Map<String, String>) : AssistantInput
@@ -306,6 +306,8 @@ sealed interface AssistantEffect {
  *    it. On a legacy server a lost receipt leaves the turn [TurnStatus.UNKNOWN] until the transcript
  *    shows what happened.
  *  - Only events of this panel's chat change it.
+ *  - Another chat can always be opened: a question the server already has goes on without this screen,
+ *    and one that was never sent is [AssistantState.unsentQuestions] for the screen to keep.
  */
 object AssistantMachine {
     private const val MAX_ALIAS_HOPS = 3
@@ -385,12 +387,12 @@ object AssistantMachine {
                 history = emptyList(), opening = false, title = null, openedId = null) to emptyList()
         AssistantInput.RefreshProfiles -> state.copy(profilesDue = true) to emptyList()
         is AssistantInput.RefreshSoul -> state.copy(soulDue = input.profile ?: "") to emptyList()
-        is AssistantInput.SelectProfile -> if (state.busy && !(input.leave && state.leavable)) state to emptyList()
+        is AssistantInput.SelectProfile -> if (state.busy && !input.leave) state to emptyList()
             else state.copy(profile = input.name?.takeIf { it.isNotBlank() }, runtimeId = null, storedId = null, turns = emptyList(),
                 requests = emptyList(), history = emptyList(), opening = false, title = null, openedId = null,
                 calls = state.calls.filterValues { it != PendingCall.Resume && it != PendingCall.Create }) to emptyList()
         is AssistantInput.OpenChat -> when {
-            (state.busy && !(input.leave && state.leavable)) || input.storedId.isBlank() -> state to emptyList()
+            (state.busy && !input.leave) || input.storedId.isBlank() -> state to emptyList()
             // The chat already on screen: its transcript and this screen's turns stay as they are.
             input.storedId == state.openedId && (state.runtimeId != null || state.opening) -> state to emptyList()
             else -> state.copy(runtimeId = null, storedId = input.storedId, openedId = input.storedId, turns = emptyList(), requests = emptyList(),

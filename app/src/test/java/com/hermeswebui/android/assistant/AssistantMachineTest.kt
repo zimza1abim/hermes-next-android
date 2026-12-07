@@ -547,13 +547,52 @@ class AssistantMachineTest {
     }
 
     @Test
-    fun `a question not sent yet keeps its chat even when asked to leave`() {
+    fun `a question not sent yet never keeps its chat from opening another`() {
+        // The owner's rule: every chat is reachable whatever is in flight. Leaving drops the unsent turn
+        // from this screen; `unsentQuestions` is what the screen hands back to the field so none is lost.
         feed(AssistantInput.Shown(true))
         ask("first")
         assertThat(state.turns.single().status).isEqualTo(TurnStatus.QUEUED)
+        assertThat(state.unsentQuestions).containsExactly("first")
+
         feed(AssistantInput.OpenChat("stored-2", null, leave = true))
-        assertThat(state.storedId).isNull()
-        assertThat(state.turns).hasSize(1)
+        assertThat(state.storedId).isEqualTo("stored-2")
+        assertThat(state.turns).isEmpty()
+    }
+
+    @Test
+    fun `a question that may not have arrived never keeps another chat from opening`() {
+        val sending = AssistantState(turns = listOf(AssistantTurn("t", AssistantMode.ASK, "q", "q", status = TurnStatus.SENDING)))
+        val (next, _) = AssistantMachine.reduce(sending, AssistantInput.OpenChat("stored-2", null, leave = true))
+        assertThat(next.storedId).isEqualTo("stored-2")
+        // Only a question that never left the phone comes back to the field.
+        assertThat(sending.unsentQuestions).isEmpty()
+        assertThat(next.unsentQuestions).isEmpty()
+    }
+
+    @Test
+    fun `every question not sent yet is handed back, not only the last`() {
+        feed(AssistantInput.Shown(true))
+        ask("first", id = "turn-1")
+        ask("second", id = "turn-2")
+        assertThat(state.unsentQuestions).containsExactly("first", "second").inOrder()
+
+        feed(AssistantInput.OpenChat("stored-2", null, leave = true))
+        assertThat(state.storedId).isEqualTo("stored-2")
+        assertThat(state.unsentQuestions).isEmpty()
+    }
+
+    @Test
+    fun `a question not sent yet can be stopped from the composer`() {
+        // The composer shows the same stop for a queued question: it is in flight, and it can be given up.
+        feed(AssistantInput.Shown(true))
+        ask("first")
+        assertThat(state.busy).isTrue()
+
+        feed(AssistantInput.Stop)
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.STOPPED)
+        assertThat(state.busy).isFalse()
+        assertThat(state.unsentQuestions).isEmpty()
     }
 
     @Test

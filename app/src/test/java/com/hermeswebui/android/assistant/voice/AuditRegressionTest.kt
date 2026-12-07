@@ -29,10 +29,14 @@ class AuditRegressionTest {
         } finally { server.stop(0) }
     }
 
-    @Test fun sendingWithoutReceiptMustNotBeLeavable() {
+    @Test fun aQuestionThatMayNotHaveArrivedMustNotHoldTheScreen() {
+        // The owner's rule: every chat is reachable whatever is in flight. A question the socket had may
+        // already be at the server, so its chat keeps the record and nothing is handed to the field.
         val state = AssistantState(turns = listOf(AssistantTurn("pending", AssistantMode.ASK, "question", "question", status = TurnStatus.SENDING)))
-        println("sending before receipt: leavable=${state.leavable}")
-        assertFalse(state.leavable)
+        val (next, _) = AssistantMachine.reduce(state, AssistantInput.OpenChat("stored-2", null, leave = true))
+        println("sending before receipt: opened=${next.storedId}; unsent=${state.unsentQuestions}")
+        assertEquals("stored-2", next.storedId)
+        assertTrue(state.unsentQuestions.isEmpty())
     }
 
 

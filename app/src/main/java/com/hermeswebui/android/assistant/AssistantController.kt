@@ -279,11 +279,15 @@ class AssistantController private constructor(private val context: Context, priv
 
     fun refreshProfiles() = dispatch(AssistantInput.RefreshProfiles)
 
-    /** A new chat with [name]'s bot. With [leave], an answer being written is left to finish at the server. False when a question is still on its way. */
+    /**
+     * A new chat with [name]'s bot. Another chat can always be opened; [leave] only says the question or
+     * answer on screen may go on without it. False only while a live call owns this chat.
+     */
     fun selectProfile(name: String?, leave: Boolean = false): Boolean {
         if (!canLeave(leave)) return false
+        val unsent = unsentTurns()
         dispatch(AssistantInput.SelectProfile(name, leave))
-        pendingImages.value = emptyList()
+        if (!keepUnsent(unsent)) pendingImages.value = emptyList()
         trimImages()
         return true
     }
@@ -291,8 +295,24 @@ class AssistantController private constructor(private val context: Context, priv
     private fun voiceOwnsChat() = this === Companion.chats &&
         com.hermeswebui.android.assistant.voice.LiveController.running() != null
 
-    private fun canLeave(leave: Boolean) = !voiceOwnsChat() &&
-        _state.value.let { !it.busy || (leave && it.leavable) }
+    /** A live call owns this chat until it ends; every other chat can be opened, whatever is being sent. */
+    private fun canLeave(leave: Boolean) = !voiceOwnsChat() && (!_state.value.busy || leave)
+
+    private fun unsentTurns() = _state.value.turns.filter { it.status == TurnStatus.QUEUED }
+
+    /**
+     * What this chat never sent goes back to the field: nothing else holds it once the chat is left. A
+     * question the socket already had is not touched: the server's transcript is its record. Text or
+     * photos the user is preparing now stay, and nothing is restored over them.
+     */
+    private fun keepUnsent(unsent: List<AssistantTurn>): Boolean {
+        if (unsent.isEmpty() || _state.value.unsentQuestions.isNotEmpty()) return false
+        if (draft.value.isNotBlank() || pendingImages.value.isNotEmpty()) return false
+        setDraft(unsent.mapNotNull { turn -> turn.question.takeIf { it.isNotBlank() } }.joinToString("\n"))
+        val photos = unsent.flatMap { turn -> turn.images }
+        if (photos.isNotEmpty()) pendingImages.value = photos
+        return true
+    }
 
     /** Each bot's picture by profile name. The files are kept, so the pictures show before the socket is up. */
     val avatars = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
@@ -569,8 +589,9 @@ class AssistantController private constructor(private val context: Context, priv
         if (!canLeave(leave)) return false
         val own = _state.value.profiles.firstOrNull { it.own }?.name
         val profile = row.profile?.takeUnless { it == own || (own == null && row.defaultProfile) }
+        val unsent = unsentTurns()
         dispatch(AssistantInput.OpenChat(row.id, row.title, profile, leave))
-        pendingImages.value = emptyList()
+        if (!keepUnsent(unsent)) pendingImages.value = emptyList()
         trimImages()
         return true
     }
