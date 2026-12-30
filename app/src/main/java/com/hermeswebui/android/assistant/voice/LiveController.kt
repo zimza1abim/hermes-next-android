@@ -12,9 +12,12 @@ import com.hermeswebui.android.webapp.RpcId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Runs one call: owns the state machine, and is the only place that touches the socket, the audio and
@@ -75,7 +78,7 @@ class LiveController private constructor(
     /** How many transcript lines have already been echoed into the conversation. */
     private var echoed = 0
 
-    /** 첫 마디를 한 번만 보내기 위한 표시와, 통화마다 다른 인사를 고르는 씨앗. */
+    /** 첫 마디를 한 번만 보내기 위한 표시. */
     private var greeted = false
     /** The foreground service is up; a reconnect must not start it, and its clock, again. */
     private var serviceOn = false
@@ -87,14 +90,13 @@ class LiveController private constructor(
     /** The approval on the card, and the questions the call was already told about. */
     private var shownApproval: RpcId? = null
     private val toldQuestions = mutableSetOf<String>()
-    private val seed = kotlin.random.Random.nextInt()
 
     /** Which bot the call belongs to; used for its persona, avatar and name. */
     var botName: String? = null
         private set
 
-    /** The recent-conversation block the call was started with (see [CallContext]). */
-    private var pendingContext: String = ""
+    /** The chat this call was made from, read once its first connection opens; null until then. */
+    private var memory: CallContext.Memory? = null
 
     /** 서버의 SOUL.md 본문(읽기 전용). 소켓이 열린 뒤에 읽는다: 통화를 걸 때는 아직 도착하지 않았을 수 있다. */
     private var soul: () -> String = { "" }
@@ -111,12 +113,9 @@ class LiveController private constructor(
         settings: VoiceSettings,
         bot: String?,
         role: String? = null,
-        context: String? = null,
         soul: () -> String = { "" },
     ) {
         this.soul = soul
-        // 이전 대화 맥락. 재연결·재시도에서도 같은 지시문을 다시 만들어야 해서 여기 보관한다.
-        pendingContext = context.orEmpty()
         // A second start would drop the reference to the live socket and leave it streaming: the old
         // call is ended through the one teardown before the new one opens.
         if (!cleanedUp && _state.value.phase !is VoicePhase.Ended && _state.value.phase !is VoicePhase.Idle) {
@@ -157,6 +156,7 @@ class LiveController private constructor(
         firstAudioMarked = false
         echoed = 0
         greeted = false
+        memory = null
         focusLost = false
         micRestarts = 0
         shownApproval = null
@@ -351,17 +351,17 @@ class LiveController private constructor(
     private fun openSocket(handle: String?, role: String?) {
         if (cleanedUp || _state.value.cleanedUp) return
         val settings = _state.value.settings
-        fun config() = LiveSetup(
+        fun config(before: List<VoiceLine>) = LiveSetup(
             model = settings.model,
             speed = settings.speed,
             voice = settings.voiceFor(botName),
             instructions = PersonaBuilder.instructionsFor(
-                settings.nameFor(botName), role, settings, soulNote = soul(),
-            ).let { base ->
-                if (pendingContext.isBlank()) base else base + "\n\n" + pendingContext
-            },
+                settings.nameFor(botName), role, settings, soulNote = soul(), clock = CallContext.clock(System.currentTimeMillis()),
+                before = if (settings.model.takesHistory) "" else CallContext.told(before),
+            ),
             handOff = settings.handOff,
             resumeHandle = handle,
+            withHistory = settings.model.takesHistory && before.isNotEmpty(),
             languageCode = settings.languageCode(),
         )
         val apiKey = key.get()
@@ -373,10 +373,17 @@ class LiveController private constructor(
         socket = null
         val generation = callGeneration
         var created: LiveSocket? = null
+        var before = emptyList<VoiceLine>()
         created = LiveSocket(
             onOpened = {
                 if (!isCurrentSocket(cleanedUp, generation, callGeneration, socket, created)) return@LiveSocket
-                created?.send(LiveProtocol.setup(config()))
+                scope.launch {
+                    val known = remembered()
+                    if (!isCurrentSocket(cleanedUp, generation, callGeneration, socket, created)) return@launch
+                    // A resumed session still has all of it.
+                    before = if (handle == null) known else emptyList()
+                    created?.send(LiveProtocol.setup(config(before)))
+                }
             },
             onText = { text ->
                 if (!isCurrentSocket(cleanedUp, generation, callGeneration, socket, created)) return@LiveSocket
@@ -405,18 +412,10 @@ class LiveController private constructor(
                         LiveEvent.TurnComplete -> captions.endTurn()
                         LiveEvent.SetupComplete -> {
                             VoiceTrace.mark(CONNECTED)
-                            // 첫 마디를 여기서 정해 준다: 놔두면 매 통화 같은 인사로 시작한다.
+                            if (settings.model.takesHistory && before.isNotEmpty()) created?.send(LiveProtocol.history(before))
                             if (!greeted) {
                                 greeted = true
-                                created?.send(
-                                    LiveProtocol.textTurn(
-                                        LiveMachine.greeting(
-                                            hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
-                                            hasHistory = pendingContext.isNotBlank(),
-                                            seed = seed,
-                                        ),
-                                    ),
-                                )
+                                created?.send(LiveProtocol.textTurn(CallContext.opening(memory ?: CallContext.Memory(), System.currentTimeMillis())))
                             }
                         }
                         else -> Unit
@@ -444,6 +443,18 @@ class LiveController private constructor(
             onLost = { permanent -> audioFocusLost(permanent) },
             onRegained = ::audioFocusRegained,
         )
+    }
+
+    /**
+     * What a new session has to be told was said: the chat the call came from, and the call itself so far. The
+     * chat may still be on its way when the call was made from one just opened; it is waited for, not for long.
+     */
+    private suspend fun remembered(): List<VoiceLine> {
+        val chat = memory ?: run {
+            withTimeoutOrNull(CHAT_WAIT_MS) { assistant.state.first { !it.opening } }
+            CallContext.of(assistant.state.value).also { memory = it }
+        }
+        return CallContext.newest(chat.lines + _state.value.transcript)
     }
 
     private fun onSocketClosed(reason: String?) {
@@ -591,16 +602,13 @@ class LiveController private constructor(
             if (state.myPartial.isNotBlank()) add(VoiceLine(Speaker.ME, state.myPartial.trim()))
             if (state.botPartial.isNotBlank()) add(VoiceLine(Speaker.BOT, state.botPartial.trim()))
         }
-        if (lines.isEmpty()) return
         val seconds = if (callStartedAt == 0L) 0 else ((now() - callStartedAt) / 1000).toInt()
         val clock = "%02d:%02d".format(seconds / 60, seconds % 60)
-        val spoken = lines.takeLast(60).map { line ->
-            (if (line.speaker == Speaker.ME) "나: " else "${displayName ?: "Hermes"}: ") + line.text
-        }
+        val record = CallRecord.text(clock, displayName, lines, titled = memory?.lines?.isNotEmpty() == true)
         // Submitted as a turn, not written locally: only a submitted turn becomes a session the sidebar
-        // and a later restart can show. The text starts with what was said, so the session is titled
-        // from the conversation instead of from a call label.
-        assistant.recordVoiceCall(HermesHandOff.callRecord(clock, displayName, spoken))
+        // and a later restart can show.
+        assistant.recordVoiceCall(record)
+        if (record.isNotEmpty()) recorded.tryEmit(Unit)
     }
 
     companion object {
@@ -617,6 +625,9 @@ class LiveController private constructor(
 
         /** 통화가 진행 중일 때 그 컨트롤러. 채팅 화면의 띠가 구독한다. */
         val active = MutableStateFlow<LiveController?>(null)
+
+        /** A call ended and left its record, which Hermes is summing up, in the open chat. */
+        val recorded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
         fun obtain(context: Context): LiveController = shared ?: synchronized(this) {
             shared ?: LiveController(
@@ -635,6 +646,7 @@ class LiveController private constructor(
         fun running(): LiveController? = shared?.takeIf { it.state.value.phase !is VoicePhase.Ended && it.state.value.phase !is VoicePhase.Idle }
 
         private const val MAX_MIC_RESTARTS = 3
+        private const val CHAT_WAIT_MS = 1_500L
 
         /** Hermes cannot be asked until the user does something about it; a dropped line is not that. */
         internal fun unreachable(link: AssistantLink): Boolean = link == AssistantLink.SignedOut || link == AssistantLink.Unsupported

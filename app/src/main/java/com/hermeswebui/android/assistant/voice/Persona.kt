@@ -9,13 +9,14 @@ package com.hermeswebui.android.assistant.voice
  */
 object PersonaBuilder {
 
-    /** The four rules every preset carries, verbatim from the plan. */
+    /** The rules every preset carries: four from the plan, and not filling a silence with small talk. */
     val ALWAYS_RULES: List<String> = listOf(
         "연인 역할(고백, 질투, \"보고 싶었어\")은 하지 않아요.",
         "자기에게만 기대게 만들지 않고, 필요하면 쉬거나 사람들을 만나라고 권해요.",
         "모르는 건 지어내지 않고, 확인이 필요하면 Hermes에게 넘겨요.",
         "짧게, 한 번에 한두 문장. 목록이나 기호는 소리 내어 읽지 않아요.",
-        "같은 인사말이나 상투적인 위로(\"오늘 하루도 고생했어\", \"오늘 하루 어떻게 시작했어\")를 반복하지 않아요. 매번 다른 각도로 말해요.",
+        // Said without examples: the phrases it was told to avoid were the ones it went on to use.
+        "식사, 하루 일과, 날씨, 시간대로 말을 채우지 않아요. 상대가 꺼낸 이야기에서 출발하고, 할 말이 없으면 짧게 받고 기다려요.",
     )
 
     /** The hand-off rule; only when Hermes hand-off is on. */
@@ -75,6 +76,8 @@ object PersonaBuilder {
         handOff: Boolean = true,
         language: VoiceLanguage = VoiceLanguage.KOREAN,
         soulNote: String = "",
+        clock: String = "",
+        before: String = "",
     ): String {
         val blocks = mutableListOf<String>()
 
@@ -114,7 +117,11 @@ object PersonaBuilder {
         val soul = soulNote.trim()
         if (soul.isNotEmpty()) blocks += "이 사람에 대해 늘 기억할 것:\n" + soul
 
-        // 7. the language the answer must come back in. Last, so it can never be contradicted by a
+        // 7. the chat so far, when it cannot be given as turns, and the time, for when it is asked
+        if (before.isNotEmpty()) blocks += before
+        if (clock.isNotEmpty()) blocks += clock
+
+        // 8. the language the answer must come back in. Last, so it can never be contradicted by a
         //    persona that mentions its own language.
         blocks += languageRule(language)
 
@@ -127,9 +134,11 @@ object PersonaBuilder {
         role: String?,
         settings: VoiceSettings,
         soulNote: String = "",
+        clock: String = "",
+        before: String = "",
     ): String = instructions(
         botName, role, settings.personaFor(botName?.lowercase()), settings.handOff, settings.language,
-        soulNote,
+        soulNote, clock, before,
     )
 
     /**

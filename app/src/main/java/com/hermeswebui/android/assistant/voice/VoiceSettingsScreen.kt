@@ -191,7 +191,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                     item {
                         Card {
                             SectionTitle(stringResource(R.string.voice_settings_model_title), stringResource(R.string.voice_settings_model_subtitle))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LiveModel.entries.forEach { model ->
                                     Chip(model.label, primary = settings.model == model) {
                                         save(settings.copy(model = model))

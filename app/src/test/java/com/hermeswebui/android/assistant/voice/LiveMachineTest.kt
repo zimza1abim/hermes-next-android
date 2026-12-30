@@ -202,32 +202,6 @@ class LiveMachineTest {
     }
 
     @Test
-    fun `the opening knows the time of day instead of using a fixed question list`() {
-        // 고정 목록은 점심에 "아침에 뭐 했어"를 묻는 사고를 냈다.
-        assertThat(LiveMachine.greeting(8, false, 0)).contains("아침")
-        assertThat(LiveMachine.greeting(12, false, 0)).contains("점심때")
-        assertThat(LiveMachine.greeting(16, false, 0)).contains("오후")
-        assertThat(LiveMachine.greeting(20, false, 0)).contains("저녁")
-        assertThat(LiveMachine.greeting(2, false, 0)).contains("늦은 시간")
-    }
-
-    @Test
-    fun `the opening never demands an answer that may not exist`() {
-        val noHistory = LiveMachine.greeting(12, hasHistory = false, seed = 1)
-        // 아무것도 안 한 사람에게 "뭐 했어"를 캐묻지 않는다.
-        assertThat(noHistory).contains("인사만 하고")
-        assertThat(noHistory).contains("답이 없을 수 있는 질문")
-        assertThat(noHistory).contains("뭐 했어?")
-        assertThat(noHistory).doesNotContain("요즘 푹 빠져 있는지")
-
-        val withHistory = LiveMachine.greeting(12, hasHistory = true, seed = 0)
-        assertThat(withHistory).contains("최근에 나눈 대화")
-        assertThat(withHistory).contains("억지로 꺼내지는 마")
-        // 상투어 금지는 그대로 남는다.
-        assertThat(withHistory).contains("오늘 하루 어떻게 시작했어")
-    }
-
-    @Test
     fun `the end of my speech is the thinking state until the bot answers`() {
         connected()
         feed(VoiceInput.Server(LiveEvent.VoiceActivity("ACTIVITY_END")))

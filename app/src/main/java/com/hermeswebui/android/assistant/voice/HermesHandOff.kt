@@ -44,20 +44,6 @@ object HermesHandOff {
     /** The marker the server already understands: this question came from a voice call. */
     const val SURFACE: String = "voice-live"
 
-    /**
-     * What a finished call leaves in a session.
-     *
-     * The first line is something a person actually said, never a label: a session is titled from its own
-     * content, so a mechanical "🎙 음성 통화 02:11" at the top becomes the title and says nothing about the
-     * conversation. The call is marked at the end instead, where it cannot win the title.
-     */
-    fun callRecord(clock: String, bot: String?, lines: List<String>): String {
-        val spoken = lines.map { it.trim() }.filter { it.isNotBlank() }
-        if (spoken.isEmpty()) return ""
-        val mark = if (bot.isNullOrBlank()) "음성 통화 $clock" else "음성 통화 $clock · $bot"
-        return spoken.joinToString("\n") + "\n\n[$mark] 이 통화를 두 문장으로 요약해 줘."
-    }
-
     /** Past this, the caller is told the truth about not getting an answer. */
     const val TIMEOUT_MS: Long = 90_000
 

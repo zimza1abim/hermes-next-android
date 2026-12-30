@@ -1,55 +1,100 @@
 package com.hermeswebui.android.assistant.voice
 
+import com.hermeswebui.android.assistant.AssistantState
+import com.hermeswebui.android.assistant.HistoryRole
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 /**
- * What a call knows before it starts.
+ * What a call knows before it starts, and how the bot picks it up.
  *
- * The live model is a fresh session: it hears only the persona and the rule that lets it hand work to
- * Hermes. Without this, a call behaves like meeting the person for the first time — "우리 어제 얘기한
- * 거 기억해?" gets nothing. The block is deliberately small and says it is background, so the model does
- * not read the transcript aloud or pretend to remember more than it was given.
+ * The live model is a fresh session. A call from a chat that already has something in it is given that chat,
+ * as the turns they were, so "그거 지워 줘" means something. A call from a new chat is given nothing. Titles
+ * and other bots' chats are left out: a call told only that it had a past made one up.
  */
 object CallContext {
 
-    /** Roughly 1,200 characters: enough for a dozen exchanges, small enough to keep the persona intact. */
-    const val MAX_CHARS = 1_200
+    /** Enough for a dozen exchanges; what is older is Hermes's to recall (`ask_hermes`). */
+    const val MAX_CHARS = 4_000
 
-    private const val HEADER = "참고: 방금 전에 이 사람과 나눈 대화야. 맥락으로만 쓰고, 먼저 꺼내지는 마."
+    /** One message; a long answer is cut, not dropped. */
+    const val LINE_CHARS = 400
 
-    /** Lines kept per exchange line; a long answer is cut, not dropped. */
-    private const val LINE_CHARS = 180
+    /** [lastAt] is when the last of [lines] was said, in epoch milliseconds, if the server or this phone knew. */
+    data class Memory(val lines: List<VoiceLine> = emptyList(), val lastAt: Long? = null)
 
-    fun block(recent: List<Pair<Speaker, String>>, titles: List<String> = emptyList()): String {
-        val lines = recent.mapNotNull { (speaker, raw) ->
-            val text = raw.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
-            if (text.isBlank()) null else (if (speaker == Speaker.ME) "나: " else "봇: ") + text.take(LINE_CHARS)
-        }.fold(mutableListOf<String>()) { acc, line ->
-            // 같은 말이 연속으로 들어오는 경우(재전송·재개) 한 번만.
-            if (acc.lastOrNull() != line) acc += line
-            acc
+    /** The chat on screen: what the server had of it, then this screen's own turns. */
+    fun of(chat: AssistantState): Memory {
+        val lines = mutableListOf<VoiceLine>()
+        // An earlier call is told as it was spoken, so its summary, the answer to it, says nothing new.
+        var told = false
+        fun me(text: String) {
+            val call = CallRecord.parse(text)
+            told = call != null
+            if (call != null) lines += call.lines else lines += VoiceLine(Speaker.ME, text)
         }
+        fun bot(text: String) {
+            if (!told && text.isNotBlank()) lines += VoiceLine(Speaker.BOT, HermesHandOff.polish(text))
+            told = false
+        }
+        chat.history.forEach { if (it.role == HistoryRole.USER) me(it.text) else bot(it.text) }
+        chat.turns.forEach { turn ->
+            if (turn.question.isNotBlank()) me(turn.question)
+            if (turn.status.finished) bot(turn.answer)
+        }
+        val kept = newest(lines)
+        val lastAt = chat.turns.lastOrNull()?.let { it.answeredAt ?: it.askedAt } ?: chat.history.lastOrNull()?.at
+        return Memory(kept, lastAt.takeIf { kept.isNotEmpty() })
+    }
 
-        val topics = titles.mapNotNull { it.trim().takeIf { t -> t.isNotBlank() } }.distinct().take(5)
-        if (lines.isEmpty() && topics.isEmpty()) return ""
-
-        // 최신 것부터 채우고 뒤에서 자른다: 오래된 한 줄보다 방금 한 말이 중요하다.
-        val kept = ArrayList<String>()
+    /** The newest of [lines] that fit, in the order they were said. One speaker's lines in a row become one. */
+    fun newest(lines: List<VoiceLine>): List<VoiceLine> {
+        val joined = mutableListOf<VoiceLine>()
+        lines.forEach { line ->
+            val text = line.text.replace(Regex("\\s+"), " ").trim().take(LINE_CHARS)
+            val last = joined.lastOrNull()
+            when {
+                text.isEmpty() -> Unit
+                last?.speaker != line.speaker -> joined += VoiceLine(line.speaker, text)
+                // The same words twice in a row are one message that arrived twice.
+                last.text != text -> joined[joined.lastIndex] = last.copy(text = last.text + "\n" + text)
+            }
+        }
         var used = 0
-        for (line in lines.asReversed()) {
-            if (used + line.length + 1 > MAX_CHARS) break
-            kept += line
-            used += line.length + 1
-        }
-        kept.reverse()
+        return joined.takeLastWhile { line -> (used == 0 || used + line.text.length <= MAX_CHARS).also { used += line.text.length } }
+    }
 
-        return buildString {
-            append(HEADER)
-            if (kept.isNotEmpty()) {
-                append('\n')
-                kept.forEach { append('\n').append(it) }
-            }
-            if (topics.isNotEmpty() && used < MAX_CHARS - 40) {
-                append("\n지난 대화 주제: ").append(topics.joinToString(", ").take(160))
-            }
+    /**
+     * What the bot is told when the call connects. It answers a phone; it does not make conversation. Told the
+     * time of day and to greet, it asked about dinner in nearly every call, whatever the chat had been about.
+     */
+    fun opening(memory: Memory, now: Long): String {
+        if (memory.lines.isEmpty()) {
+            return "(전화가 연결됐다. 상대가 너에게 건 전화고, 너는 받는 쪽이다. 네 말투로 전화 받는 짧은 한마디만 하고, " +
+                "상대가 용건을 말할 때까지 기다린다. 다른 말이나 질문을 덧붙이지 않는다.)"
+        }
+        val last = memory.lastAt?.let { " 마지막 대화는 ${since(it, now)}이다." }.orEmpty()
+        return "(전화가 연결됐다. 상대가 너에게 건 전화고, 너는 받는 쪽이다. 위 채팅을 이어서 건 전화다.$last 네 말투로 짧게 전화를 받는다. " +
+            "그 채팅에 아직 끝나지 않은 용건이 있으면 그 용건 때문인지 짧게 덧붙이고, 이미 끝난 이야기면 전화만 받는다. " +
+            "새로운 화제는 꺼내지 않고, 이름을 모르면 부르지 않는다.)"
+    }
+
+    /** [lines] in words, for the instructions of a model that does not take them as turns. */
+    fun told(lines: List<VoiceLine>): String = if (lines.isEmpty()) "" else lines.joinToString(
+        "\n", prefix = "이 전화 직전까지 이 사람과 나눈 채팅이에요. 이어지는 이야기로 알고 있어요.\n",
+    ) { (if (it.speaker == Speaker.ME) "상대: " else "너: ") + it.text }
+
+    internal fun since(at: Long, now: Long): String {
+        val minutes = ((now - at) / 60_000).coerceAtLeast(0)
+        return when {
+            minutes < 60 -> "방금 전"
+            minutes < 24 * 60 -> "${minutes / 60}시간 전"
+            else -> "${minutes / (24 * 60)}일 전"
         }
     }
+
+    /** The clock, as a fact to answer with and never as something to open with. */
+    fun clock(now: Long): String =
+        "지금은 ${SimpleDateFormat("yyyy년 M월 d일 EEEE HH:mm", Locale.KOREA).format(Date(now))}. 물어볼 때만 쓰고 먼저 꺼내지 않아요."
 }

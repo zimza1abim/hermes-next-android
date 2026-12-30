@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
@@ -129,6 +130,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.voice.CallRecord
+import com.hermeswebui.android.assistant.voice.Speaker
 import com.hermeswebui.android.webapp.GatewayEvent
 import com.hermeswebui.android.webapp.RpcId
 import kotlinx.coroutines.delay
@@ -439,7 +442,8 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
             if (turn.images.isNotEmpty()) Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 turn.images.forEach { id -> PhotoThumb(actions.thumbnail(id), size = 74.dp) }
             }
-            if (turn.question.isNotEmpty()) QuestionBubble(turn.question, maxLines = 8)
+            val call = remember(turn.question) { CallRecord.parse(turn.question) }
+            if (call != null) CallBubble(call) else if (turn.question.isNotEmpty()) QuestionBubble(turn.question, maxLines = 8)
             if (turn.askedAt != null && (turn.question.isNotEmpty() || turn.images.isNotEmpty())) {
                 ClockLabel(turn.askedAt, Modifier.padding(top = 4.dp, end = 4.dp))
             }
@@ -563,6 +567,47 @@ internal fun QuestionBubble(text: String, maxLines: Int) {
 }
 
 /**
+ * A finished call, where its questions would be: how long it was, and what was said, on a sheet of its own. The
+ * summary is the answer under it.
+ */
+@Composable
+internal fun CallBubble(call: CallRecord) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val label = stringResource(R.string.voice_record_open)
+    val spoken = call.clock.split(':').map { it.toIntOrNull() ?: 0 }
+    val length = if (spoken[0] > 0) stringResource(R.string.voice_record_minutes, spoken[0], spoken[1]) else stringResource(R.string.voice_record_seconds, spoken[1])
+    Row(
+        Modifier.clip(BlockShape).background(Ink.Mine).clickable(role = Role.Button, onClickLabel = label) { open = true }.padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Rounded.Call, null, tint = Ink.OnMine, modifier = Modifier.size(20.dp))
+        Column {
+            Text(stringResource(R.string.voice_record_title), style = InkType.Body.copy(color = Ink.OnMine, fontWeight = FontWeight.Medium))
+            Text("$length · $label", style = InkType.Meta.copy(color = Ink.OnMine.copy(alpha = 0.72f)))
+        }
+    }
+    if (open) InkSheet({ open = false }) {
+        Text(stringResource(R.string.voice_record_title), style = InkType.Title, modifier = Modifier.padding(start = 6.dp))
+        Text(length, style = InkType.Label, modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 12.dp))
+        val me = stringResource(R.string.voice_record_me)
+        val bot = LocalBot.current?.name ?: stringResource(R.string.voice_record_bot)
+        SelectionContainer {
+            LazyColumn(
+                Modifier.fillMaxWidth().clip(BlockShape).background(Ink.Fill),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(call.lines) { line ->
+                    Column {
+                        Text(if (line.speaker == Speaker.ME) me else bot, style = InkType.Meta.copy(fontWeight = FontWeight.SemiBold))
+                        Text(line.text, style = InkType.Body, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * The whole message, already selected, so its handles can be dragged to any part of it. Laid out like
  * the app's other dialogs.
  */
@@ -620,8 +665,10 @@ private fun HistoryItem(row: HistoryRow) {
     when (row.role) {
         HistoryRole.USER -> {
             // A photo the user sent is an `@image:` line in the stored text: it shows as a picture above the words.
-            val media = remember(row.text) { AssistantMedia.extract(row.text) }
+            val call = remember(row.text) { CallRecord.parse(row.text) }
+            val media = remember(row.text) { if (call == null) AssistantMedia.extract(row.text) else AssistantMedia.Extraction("", emptyList()) }
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (call != null) Box(Modifier.widthIn(max = 320.dp)) { CallBubble(call) }
                 if (media.sources.isNotEmpty()) MediaStrip(media.sources, end = true)
                 if (media.text.isNotEmpty()) Box(Modifier.widthIn(max = 320.dp)) { QuestionBubble(media.text, maxLines = 12) }
                 row.at?.let { ClockLabel(it, Modifier.padding(top = 2.dp, end = 4.dp)) }

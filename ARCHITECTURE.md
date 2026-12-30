@@ -167,6 +167,13 @@ act. Rules that were bugs once:
 - Approvals and questions are followed by `LiveController`, not by the call screen, so they reach a folded call.
 - `LiveClose` reads why the server closed a connection. A refused key, model or quota ends the call with that
   reason; only a dropped connection is retried.
+- `CallContext` is what a call knows: the chat it was made from, given as turns, and nothing at all from a new chat.
+  It is read after the bot is selected; read before, it was another bot's chat. The opening names no hour, no
+  greeting and no phrase to avoid, since the model says what it is shown.
+- `CallRecord` is what a call leaves: one message with the transcript and a request for a summary, which must not
+  ask for anything to be done again. `parse` reads it back, and records of earlier versions, for the card and for
+  the next call. Its first line titles a new chat, so that is something the person said.
+- `LiveModel` holds what differs between models. A field a model does not know closes the connection (1007).
 
 ## Coordinator map
 

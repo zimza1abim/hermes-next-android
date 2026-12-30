@@ -22,6 +22,16 @@ class PersonaTest {
     }
 
     @Test
+    fun `the time is there to answer with, before the language rule, and small talk is ruled out without examples`() {
+        val text = PersonaBuilder.instructions("하늘", null, Persona.DEFAULT, clock = "지금은 20:14.")
+        assertThat(text.indexOf("지금은 20:14.")).isGreaterThan(text.indexOf(PersonaBuilder.HANDOFF_RULE))
+        assertThat(text.indexOf("지금은 20:14.")).isLessThan(text.indexOf(PersonaBuilder.languageRule(VoiceLanguage.KOREAN)))
+        assertThat(text).contains("말을 채우지 않아요")
+        // The model said the phrases it was shown as the ones to avoid.
+        listOf("오늘 하루도 고생했어", "어떻게 시작했어", "먹었어").forEach { assertThat(text).doesNotContain(it) }
+    }
+
+    @Test
     fun `the assembly order never changes`() {
         val text = PersonaBuilder.instructions("하늘", "서버 봇", Persona(PersonaPreset.WARM, 2), handOff = true)
         val name = text.indexOf("하늘")

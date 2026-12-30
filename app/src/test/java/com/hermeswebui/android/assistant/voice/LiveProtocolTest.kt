@@ -8,6 +8,28 @@ import java.util.Base64
 /** AC-01..AC-08: what we put on the wire, and what we make of what comes back. */
 class LiveProtocolTest {
 
+    @Test
+    fun `a chat that went before is announced in the setup and sent as the turns it was`() {
+        assertThat(setup().has("historyConfig")).isFalse()
+        assertThat(setup(LiveSetup(withHistory = true)).getJSONObject("historyConfig").getBoolean("initialHistoryInClientContent")).isTrue()
+
+        val content = JSONObject(LiveProtocol.history(listOf(VoiceLine(Speaker.ME, "백업 또 실패했어"), VoiceLine(Speaker.BOT, "디스크가 찼어")))).getJSONObject("clientContent")
+        val turns = content.getJSONArray("turns")
+        assertThat((0 until turns.length()).map { turns.getJSONObject(it).getString("role") }).containsExactly("user", "model").inOrder()
+        assertThat(turns.getJSONObject(1).getJSONArray("parts").getJSONObject(0).getString("text")).isEqualTo("디스크가 찼어")
+        // Left open, the server would go on waiting for more of it and never hear the caller.
+        assertThat(content.getBoolean("turnComplete")).isTrue()
+    }
+
+    @Test
+    fun `a model that will not start without a thinking level is given one, and no other is`() {
+        LiveModel.entries.forEach { model ->
+            val thinking = setup(LiveSetup(model = model)).getJSONObject("generationConfig").optJSONObject("thinkingConfig")
+            if (model == LiveModel.GEMINI_3_8_THINKING) assertThat(thinking!!.getString("thinkingLevel")).isEqualTo("low")
+            else assertThat(thinking).isNull()
+        }
+    }
+
     private fun setup(config: LiveSetup = LiveSetup(instructions = "지시문")): JSONObject =
         JSONObject(LiveProtocol.setup(config)).getJSONObject("setup")
 

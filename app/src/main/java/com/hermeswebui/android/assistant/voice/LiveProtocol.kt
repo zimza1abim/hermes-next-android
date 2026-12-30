@@ -57,6 +57,8 @@ data class LiveSetup(
     val sessionResumption: Boolean = true,
     /** A handle from an earlier session, to continue the same conversation after a drop. */
     val resumeHandle: String? = null,
+    /** The chat so far follows as [LiveProtocol.history]; the server takes nothing else before it. */
+    val withHistory: Boolean = false,
     /** `speechConfig.languageCode`: the language the answer comes back in. */
     val languageCode: String = "ko-KR",
     val contextWindowCompression: Boolean = true,
@@ -93,6 +95,7 @@ object LiveProtocol {
                 .put("voiceConfig", JSONObject()
                     .put("prebuiltVoiceConfig", JSONObject().put("voiceName", config.voice.id)))
                 .apply { if (config.speed != 1.0f) put("speed", config.speed.toDouble()) })
+        config.model.thinking?.let { generation.put("thinkingConfig", JSONObject().put("thinkingLevel", it)) }
 
         val payload = JSONObject()
             .put("model", "models/${config.model.id}")
@@ -101,6 +104,7 @@ object LiveProtocol {
             .put("outputAudioTranscription", JSONObject())
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", config.instructions))))
 
+        if (config.withHistory) payload.put("historyConfig", JSONObject().put("initialHistoryInClientContent", true))
         if (config.sessionResumption) {
             val resumption = JSONObject()
             if (!config.resumeHandle.isNullOrBlank()) resumption.put("handle", config.resumeHandle)
@@ -133,7 +137,21 @@ object LiveProtocol {
         return JSONObject().put("setup", payload).toString()
     }
 
-    /** A text turn, used for the greeting and for tests; production turns come from the microphone. */
+    /**
+     * What was said before this session, as the turns they were. The model does not answer it; it is only sent,
+     * and must be, to a session set up [LiveSetup.withHistory].
+     */
+    fun history(lines: List<VoiceLine>): String = JSONObject()
+        .put("clientContent", JSONObject()
+            .put("turns", JSONArray(lines.map { line ->
+                JSONObject()
+                    .put("role", if (line.speaker == Speaker.ME) "user" else "model")
+                    .put("parts", JSONArray().put(JSONObject().put("text", line.text)))
+            }))
+            .put("turnComplete", true))
+        .toString()
+
+    /** A text turn, used for the opening and for tests; production turns come from the microphone. */
     fun textTurn(text: String): String = JSONObject()
         .put("clientContent", JSONObject()
             .put("turns", JSONArray().put(JSONObject()

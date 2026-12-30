@@ -21,6 +21,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.hermeswebui.android.MainActivity
 import com.hermeswebui.android.assistant.voice.CallBarHost
+import com.hermeswebui.android.assistant.voice.LiveController
 import com.hermeswebui.android.assistant.voice.VoiceActivity
 import com.hermeswebui.android.assistant.voice.VoiceSettingsActivity
 import com.hermeswebui.android.background.HermesKeepAliveService
@@ -93,6 +94,15 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         load(pane.value)
         if (savedInstanceState != null) tab.value = savedInstanceState.getString(STATE_TAB)
         controller.loadAvatars()
+        // A call made from the list ends over it: the chat with its summary is what is there when the call screen
+        // goes. A list that is being used stays where it is.
+        lifecycleScope.launch {
+            LiveController.recorded.collect {
+                if (pane.value != Pane.LIST || lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@collect
+                shownRow = leftRow?.takeIf { it.id == controller.state.value.openedId }
+                pane.value = Pane.CHAT
+            }
+        }
         if (savedInstanceState == null) openFrom(intent)
         setContent {
             val state by controller.state.collectAsState()

@@ -502,6 +502,12 @@
     <string name="voice_working_weather">날씨 보는 중</string>
     <string name="voice_working_search">찾아보는 중</string>
     <string name="voice_working_document">문서 여는 중</string>
+    <string name="voice_record_title">음성 통화</string>
+    <string name="voice_record_minutes">%1$d분 %2$d초</string>
+    <string name="voice_record_seconds">%1$d초</string>
+    <string name="voice_record_open">대화 보기</string>
+    <string name="voice_record_me">나</string>
+    <string name="voice_record_bot">Hermes</string>
     <string name="voice_service_title">%1$s 통화 중</string>
     <string name="voice_service_body">음성 대화가 이어지고 있어요</string>
     <string name="voice_service_hang_up">끊기</string>
@@ -521,7 +527,7 @@
     <string name="voice_settings_key_saved_notice">키를 저장했어요</string>
     <string name="voice_settings_key_free_tier_note">무료 등급은 대화 내용이 Google의 제품 개선에 쓰일 수 있어요.</string>
     <string name="voice_settings_model_title">모델</string>
-    <string name="voice_settings_model_subtitle">3.8 Live가 기본, 3.1 Flash는 더 가벼워요</string>
+    <string name="voice_settings_model_subtitle">기본은 3.8 Live예요. 4 Live와 Live 1은 대답이 더 빨라요</string>
     <string name="voice_settings_voice_title">목소리</string>
     <string name="voice_settings_voice_subtitle">누르면 바로 들려드려요</string>
     <string name="voice_settings_voice_count">%1$d개 · 지금 %2$s</string>

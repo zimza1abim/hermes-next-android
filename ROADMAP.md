@@ -46,3 +46,5 @@ Nothing open.
 | UX-014 | 2026-12-30 | Native chats | Everything moves in one of three ways (`Motion.kt`): screens, cards, pages, sheets and lists, small parts, and what is under the finger. Before, each screen had timings of its own. |
 | BUG-075 | 2026-12-30 | Native chats | Home made the list jump under the conversation's edge in one frame. The list now takes the room as the edge leaves it, and no bot lights up on the way past it. |
 | BUG-076 | 2026-12-30 | Performance | A page that took long to build turned up in the middle of its way. A late frame now holds the movement up instead of skipping it. |
+| BUG-077 | 2026-12-30 | Voice call | Calls opened with "had dinner?" whatever the chat was about: the app told the bot the hour and to greet, and to keep the chat to itself. It now picks up the phone, and a call from an existing chat is given that chat (`CallContext`). |
+| UX-015 | 2026-12-30 | Voice call | After a call the chat shows a card and, under it, the point, what was asked for and what is left (`CallRecord`). Five Gemini live models can be picked instead of two. |

@@ -155,35 +155,6 @@ object LiveMachine {
     /** First reconnect delay; doubles per attempt. */
     const val RECONNECT_BASE_MS = 500L
 
-    /**
-     * 첫 마디.
-     *
-     * 고정 질문 목록은 틀린 접근이었다: 점심에 "아침에 뭐 했어"를 묻고, 빠진 게 없는 사람에게 "요즘 빠진 것"을
-     * 묻고, 아무것도 안 한 사람에게 "뭐 했어"를 물었다. 그래서 각도를 정해 주지 않고, 지금 시각과
-     * 대화 유무만 알려 준다. 질문은 모델이 그 자리에서 고르되, 답이 없을 수 있는 질문은 금지한다.
-     */
-    fun greeting(hour: Int, hasHistory: Boolean, seed: Int): String {
-        val part = when (hour) {
-            in 5..10 -> "아침"
-            in 11..13 -> "점심때"
-            in 14..17 -> "오후"
-            in 18..21 -> "저녁"
-            else -> "늦은 시간"
-        }
-        val variety = if (Math.floorMod(seed, 2) == 0) "짧은 인사" else "아주 짧게 인사"
-        return buildString {
-            append("통화가 연결됐어. 지금은 $part. 인사는 한 문장, $variety.")
-            append(" \"오늘 하루도 고생했어\", \"오늘 하루 어떻게 시작했어\", \"오늘 어땠어\" 같은 상투어는 쓰지 마.")
-            if (hasHistory) {
-                append(" 최근에 나눈 대화가 있으면 그중 하나를 가볍게 이어 가도 되지만, 억지로 꺼내지는 마.")
-            } else {
-                append(" 이어 갈 대화가 없으면 인사만 하고 사용자가 말을 걸 때까지 기다려도 돼.")
-            }
-            append(" 질문은 하나만, 답이 없을 수 있는 질문(\"뭐 했어?\", \"요즘 빠진 게 뭐야?\")은 하지 마.")
-            append(" 묻기 애매하면 그냥 인사만 해.")
-        }
-    }
-
     fun start(settings: VoiceSettings, botName: String?): VoiceState =
         VoiceState(settings = settings, botName = botName, subtitlesOn = settings.subtitles, speakerOn = settings.speakerOn)
 

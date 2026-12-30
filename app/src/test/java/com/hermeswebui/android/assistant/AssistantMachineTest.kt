@@ -84,18 +84,18 @@ class AssistantMachineTest {
     @Test
     fun `a finished voice call is submitted as a real turn, so it becomes a session`() {
         connect()
-        val record = "🎙 음성 통화 02:11 · Nova\n나: 안녕\nNova: 응, 안녕"
+        val record = "나: 안녕\nNova: 응, 안녕\n\n[음성 통화 02:11 · Nova] 정리해 줘."
         // The regression: this used to be a local-only note, so it never reached the server and the call
         // was absent from every session list once the screen was refreshed.
-        feed(AssistantInput.Ask("voice-call-1", AssistantMode.ASK, record, record,
-            surface = com.hermeswebui.android.assistant.voice.HermesHandOff.SURFACE))
+        feed(AssistantInput.Ask("voice-call-1", AssistantMode.ASK, record, record))
 
         assertThat(state.turns.single().question).isEqualTo(record)
         assertThat(lastCall("session.create")).isNotNull()
         created()
         val submit = lastCall("prompt.submit").getJSONObject("params")
         assertThat(submit.getString("text")).isEqualTo(record)
-        assertThat(submit.getString("surface")).isEqualTo("voice-live")
+        // Its answer is a summary to read, not something to say.
+        assertThat(submit.has("surface")).isFalse()
     }
 
     @Test

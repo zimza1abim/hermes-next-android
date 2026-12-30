@@ -275,22 +275,22 @@ class AssistantController private constructor(private val context: Context, priv
      * Leaves the call in a session.
      *
      * A local note is not a session: it lives only in the app's memory, so a refresh showed nothing and
-     * the call was nowhere. The transcript is submitted as an ordinary turn (surface `voice-live`), so
-     * the server stores it, the sidebar lists it, and it is still there after a restart.
+     * the call was nowhere. The transcript is submitted as an ordinary turn, so the server stores it, the
+     * sidebar lists it, and it is still there after a restart. Its answer is a summary to read, so unlike a
+     * question asked in the call it is not marked `voice-live`.
      */
     fun recordVoiceCall(text: String) {
-        if (text.isBlank()) return
         // The live lines were a preview of this record: they go, so the call appears once.
         if (voiceEcho.isNotEmpty()) {
             dispatch(AssistantInput.ClearVoiceEcho(voiceEcho.toList()))
             voiceEcho.clear()
         }
+        if (text.isBlank()) return
         dispatch(AssistantInput.Ask(
             id = UUID.randomUUID().toString(),
             mode = AssistantMode.ASK,
             question = text,
             prompt = text,
-            surface = com.hermeswebui.android.assistant.voice.HermesHandOff.SURFACE,
         ))
     }
 

@@ -220,29 +220,9 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
         if (controller.state.value.phase is VoicePhase.Idle || controller.state.value.phase is VoicePhase.Ended) {
             controller.start(
                 store.load(), botName,
-                context = recentConversation(),
                 soul = assistant::soulText,
             )
         }
-    }
-
-    /**
-     * The last dozen exchanges of the open chat, so the voice does not meet the person for the first time.
-     * Deeper recall is Hermes's job (ask_hermes), not a bigger prompt here.
-     */
-    private fun recentConversation(): String {
-        val state = assistant.state.value
-        val recent = buildList {
-            state.history.takeLast(12).forEach { row ->
-                add((if (row.role == com.hermeswebui.android.assistant.HistoryRole.USER) Speaker.ME else Speaker.BOT) to row.text)
-            }
-            state.turns.takeLast(6).forEach { turn ->
-                if (turn.question.isNotBlank()) add(Speaker.ME to turn.question)
-                turn.final?.takeIf { it.isNotBlank() }?.let { add(Speaker.BOT to it) }
-            }
-        }
-        val topics = state.profiles.mapNotNull { it.chat?.title } + listOfNotNull(state.title)
-        return CallContext.block(recent, topics)
     }
 
     override fun onDestroy() {

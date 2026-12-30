@@ -141,24 +141,6 @@ class VoiceHandOffTest {
     }
 
     @Test
-    fun `a call record starts with what was said, so the session is titled from its content`() {
-        val text = HermesHandOff.callRecord(
-            clock = "02:11",
-            bot = "Nova",
-            lines = listOf("나: 서버 디스크 얼마나 남았어?", "Nova: 132GB 남았어."),
-        )
-        // The first line decides the session's title: a "🎙 음성 통화 02:11" label there names the session
-        // after the label instead of after the conversation.
-        assertThat(text.lines().first()).isEqualTo("나: 서버 디스크 얼마나 남았어?")
-        assertThat(text).endsWith("[음성 통화 02:11 · Nova] 이 통화를 두 문장으로 요약해 줘.")
-    }
-
-    @Test
-    fun `a call with nothing said leaves no record at all`() {
-        assertThat(HermesHandOff.callRecord("00:04", "Nova", listOf("   ", ""))).isEmpty()
-    }
-
-    @Test
     fun `a failed tool result is marked as an error on the wire`() {
         val payload = JSONObject(HermesHandOff.failureResult("call-9", HandOffFailure.Timeout))
         val response = payload.getJSONObject("toolResponse").getJSONArray("functionResponses").getJSONObject(0)
