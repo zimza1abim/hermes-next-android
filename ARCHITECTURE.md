@@ -155,6 +155,14 @@ it (`runKnown`). An instruction (`session.redirect`) goes into the running answe
 what the earlier one has (`AssistantTurn.skip`). An instruction the server did not take becomes the next question; one
 whose reply was lost is never sent again on its own.
 
+## What a bot does and hands over
+
+- `tool.start`, `tool.generating` and `tool.complete` keep `AssistantTurn.tools`. They come on the same stream as the
+  text, so after a break they are read again with it (`Replay.tools`) and never carried over from before.
+- `AssistantMedia` reads `MEDIA:` tags the way the official app does. An image is drawn; any other file is a card
+  (`FileCards`) that `HermesAdmin.download` hands to Android's download manager. Nothing is decided by a file's
+  ending, and a tag whose path is still being written is not shown.
+
 ## Native voice call
 
 `LiveController` is one per process and outlives its screen. `LiveMachine` decides, `LiveAudio` and `LiveSocket`

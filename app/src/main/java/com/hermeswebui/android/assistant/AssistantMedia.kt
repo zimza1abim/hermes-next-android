@@ -76,18 +76,25 @@ internal val LocalImageSaver = staticCompositionLocalOf<ImageSaver?> { null }
 /**
  * Images inside a message's text, in the four forms the server and the bot write them: `@image:<path>`
  * lines (photos the user sent), `MEDIA:<path>` tokens (files the bot delivers), Markdown `![alt](src)`,
- * and inline `data:image/...;base64,...` text. Pure; no Android.
+ * and inline `data:image/...;base64,...` text. A delivered file that is no image is a file to download,
+ * whatever its kind. Pure; no Android.
  */
 internal object AssistantMedia {
     /** The longer side of a picture for the whole screen, and of one among many. */
     const val SCREEN = 1600
     const val TILE = 480
 
-    data class Extraction(val text: String, val sources: List<String>)
+    data class Extraction(val text: String, val sources: List<String>, val files: List<String> = emptyList())
 
     private val IMAGE_LINE = Regex("^[ \\t]*@image:[ \\t]*(.+?)[ \\t]*$", RegexOption.MULTILINE)
     private val MARKDOWN_IMAGE = Regex("!\\[[^\\]\\n]*]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)")
-    private val MEDIA_TOKEN = Regex("MEDIA:(\\S+?)(?=[.,;:!?)\\]]*(?:\\s|$))")
+    private const val MEDIA_TAG = "MEDIA:"
+    private const val QUOTES = "\"'`"
+    private const val CLOSERS = ".,;:!?)]}*_>"
+    /** An ending like `.css` or `.7z`, before the end of a word, its punctuation or a Korean particle; a number alone (`v1.2`) is no ending. */
+    private val ENDING = Regex("\\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,10}(?=[\"'`*_,;:.!?)\\]}>가-힣]|$)")
+    private val WORD = Regex("\\S+")
+    private val FENCE = Regex("```[\\s\\S]*?(?:```|$)")
     private val DATA_URL = Regex("data:image/[\\w.+-]+;base64,[A-Za-z0-9+/=]{64,}")
     private val PLACEHOLDER = Regex("^[ \\t]*\\[(?:image|screenshot)][ \\t]*$\\n?", RegexOption.MULTILINE)
     private val BLANK_RUN = Regex("\\n{3,}")
@@ -97,6 +104,7 @@ internal object AssistantMedia {
     fun extract(text: String): Extraction {
         if ("@image:" !in text && "![" !in text && "MEDIA:" !in text && "data:image/" !in text) return Extraction(text, emptyList())
         val found = mutableListOf<Pair<IntRange, String>>()
+        val files = mutableListOf<Pair<IntRange, String>>()
         fun collect(regex: Regex, group: Int, keep: (String) -> Boolean = { true }) {
             regex.findAll(text).forEach { match ->
                 // An image inside one already taken (a data URL inside a Markdown image) is not taken twice.
@@ -107,14 +115,94 @@ internal object AssistantMedia {
         }
         collect(MARKDOWN_IMAGE, 1)
         collect(IMAGE_LINE, 1)
-        collect(MEDIA_TOKEN, 1, ::isImagePath)
+        delivered(text).forEach { (range, path) ->
+            if (found.none { (taken, _) -> taken.first <= range.last && range.first <= taken.last }) (if (isImagePath(path)) found else files) += range to path
+        }
         collect(DATA_URL, 0)
-        if (found.isEmpty()) return Extraction(text, emptyList())
+        if (found.isEmpty() && files.isEmpty()) return Extraction(text, emptyList())
         found.sortBy { it.first.first }
         val rest = StringBuilder(text)
-        found.asReversed().forEach { (range, _) -> rest.delete(range.first, range.last + 1) }
+        (found + files).sortedByDescending { it.first.first }.forEach { (range, _) -> rest.delete(range.first, range.last + 1) }
         val cleaned = BLANK_RUN.replace(PLACEHOLDER.replace(rest, ""), "\n\n").trim()
-        return Extraction(cleaned, found.map { it.second }.distinct())
+        return Extraction(cleaned, found.map { it.second }.distinct(), files.map { it.second }.distinct())
+    }
+
+    /**
+     * Every `MEDIA:` tag outside a code block with the path it names, read as the official app reads them: in
+     * quotes anything goes; without, a path ends at a space unless only a later word of the line has an ending
+     * (`/tmp/My report.pdf`), and a sentence's own punctuation is not part of it. What names no path is left alone.
+     */
+    private fun delivered(text: String): List<Pair<IntRange, String>> {
+        if (MEDIA_TAG !in text) return emptyList()
+        val fences = FENCE.findAll(text).map { it.range }.toList()
+        val found = mutableListOf<Pair<IntRange, String>>()
+        var from = 0
+        while (true) {
+            val tag = text.indexOf(MEDIA_TAG, from).takeIf { it >= 0 } ?: return found
+            var start = tag + MEDIA_TAG.length
+            from = start
+            if (fences.any { tag in it }) continue
+            while (start < text.length && (text[start] == ' ' || text[start] == '\t')) start++
+            if (start >= text.length || text[start] == '\n') continue
+            val line = text.indexOf('\n', start).let { if (it < 0) text.length else it }.let { end -> text.indexOf(MEDIA_TAG, start).takeIf { it in start until end } ?: end }
+            val close = if (text[start] in QUOTES) text.indexOf(text[start], start + 1).takeIf { it in start until line } else null
+            val path: String
+            var end: Int
+            if (close != null) {
+                path = text.substring(start + 1, close)
+                end = close + 1
+            } else {
+                val rest = text.substring(start, line)
+                val word = rest.takeWhile { !it.isWhitespace() && it != '`' && it != '"' }
+                val whole = ending(word) ?: if (rest[0] != '/' && !rest.startsWith("~/")) null
+                    else WORD.findAll(rest).drop(1).firstNotNullOfOrNull { next -> ending(next.value)?.let { next.range.first + it } }
+                path = if (whole != null) rest.substring(0, whole) else trimmed(word)
+                end = start + path.length
+            }
+            if (path.isBlank() || !names(path)) continue
+            // The marks around a tag that stood in inline code or quotes go with it.
+            val opened = tag > 0 && text[tag - 1] in QUOTES && end < text.length && text[end] == text[tag - 1]
+            if (opened) end++
+            found += (if (opened) tag - 1 else tag) until end to path.trim()
+            from = end
+        }
+    }
+
+    /** Where the file name [word] ends with an ending of its own, if it does. */
+    private fun ending(word: String): Int? = ENDING.findAll(word).lastOrNull()?.range?.last?.plus(1)?.takeIf { '/' !in word.substring(it) }
+
+    private fun trimmed(word: String): String {
+        var path = word
+        while (path.isNotEmpty() && path.last() in CLOSERS && names(path.dropLast(1))) path = path.dropLast(1)
+        return path
+    }
+
+    /** Whether [value] can name a file: it has a folder in it, or a dot with something after it. */
+    private fun names(value: String): Boolean = '/' in value || '\\' in value || Regex("\\.[^.]").containsMatchIn(value)
+
+    /** [text] without a tag at its very end that is still being written: its path is not whole yet. */
+    fun withoutOpenTag(text: String): String {
+        val tag = text.lastIndexOf(MEDIA_TAG).takeIf { it >= 0 } ?: return text
+        val rest = text.substring(tag + MEDIA_TAG.length).trimStart(' ', '\t')
+        return if (rest.any { it.isWhitespace() }) text else text.substring(0, tag).trimEnd('`', '"', '\'')
+    }
+
+    /** The file of the Hermes machine a link leads to, or null when it leads anywhere else. */
+    fun linkedFile(url: String): String? {
+        fun decoded(value: String) = runCatching { java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)
+        return when {
+            url.startsWith("#media:") -> decoded(url.removePrefix("#media:"))
+            url.startsWith("file://") -> decoded(url.removePrefix("file://"))
+            url.startsWith("//") || Regex("^[A-Za-z][A-Za-z0-9+.-]+:").containsMatchIn(url) -> null
+            url.startsWith("/") || url.startsWith("~/") || ending(url) != null -> decoded(url)
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+    }
+
+    /** The name to save [path] under. */
+    fun fileName(path: String): String {
+        val last = path.substringBefore('?').trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+        return (if ('%' in last) runCatching { java.net.URLDecoder.decode(last.replace("+", "%2B"), "UTF-8") }.getOrDefault(last) else last).ifBlank { "file" }
     }
 
     private fun cleanText(text: CharSequence): String = BLANK_RUN.replace(PLACEHOLDER.replace(text, ""), "\n\n").trim()
@@ -128,6 +216,7 @@ internal object AssistantMedia {
         private var cachedPrefix = ""
         private var cachedCleaned = ""
         private var cachedSources: List<String> = emptyList()
+        private var cachedFiles: List<String> = emptyList()
         private var lastInput = ""
         private var lastResult = Extraction("", emptyList())
 
@@ -137,32 +226,31 @@ internal object AssistantMedia {
                 cachedPrefix = ""
                 cachedCleaned = ""
                 cachedSources = emptyList()
+                cachedFiles = emptyList()
             }
             val split = findSafeBoundary(text, cachedPrefix.length)
             if (split > cachedPrefix.length) {
                 val newlySettled = text.substring(cachedPrefix.length, split)
                 val settled = AssistantMedia.extract(newlySettled)
-                val settledClean = if (settled.sources.isNotEmpty()) settled.text else cleanText(newlySettled)
+                val settledClean = if (settled.sources.isNotEmpty() || settled.files.isNotEmpty()) settled.text else cleanText(newlySettled)
                 cachedCleaned = joinCleaned(cachedCleaned, settledClean)
-                if (settled.sources.isNotEmpty()) {
-                    cachedSources = (cachedSources + settled.sources).distinct()
-                }
+                cachedSources = (cachedSources + settled.sources).distinct()
+                cachedFiles = (cachedFiles + settled.files).distinct()
                 cachedPrefix = text.substring(0, split)
             }
             val tail = text.substring(cachedPrefix.length)
             val tailResult = if (tail.isEmpty()) Extraction("", emptyList()) else AssistantMedia.extract(tail)
-            val result = if (cachedSources.isEmpty() && tailResult.sources.isEmpty()) {
+            val sources = (cachedSources + tailResult.sources).distinct()
+            val files = (cachedFiles + tailResult.files).distinct()
+            val result = if (sources.isEmpty() && files.isEmpty()) {
                 Extraction(text, emptyList())
             } else {
                 val tailClean = when {
                     tail.isEmpty() -> ""
-                    tailResult.sources.isNotEmpty() -> tailResult.text
+                    tailResult.sources.isNotEmpty() || tailResult.files.isNotEmpty() -> tailResult.text
                     else -> cleanText(tail)
                 }
-                val mergedText = joinCleaned(cachedCleaned, tailClean)
-                val mergedSources = if (tailResult.sources.isEmpty()) cachedSources
-                else (cachedSources + tailResult.sources).distinct()
-                Extraction(mergedText, mergedSources)
+                Extraction(joinCleaned(cachedCleaned, tailClean), sources, files)
             }
             lastInput = text
             lastResult = result
@@ -175,6 +263,8 @@ internal object AssistantMedia {
             if (idx < searchFrom) return from
             var end = idx + 2
             while (end < text.length && text[end] == '\n') end++
+            // Never inside a code block: what is in one is read as code only with its beginning.
+            if (text.substring(from, end).split("```").size % 2 == 0) return from
             return if (end > from) end else from
         }
 

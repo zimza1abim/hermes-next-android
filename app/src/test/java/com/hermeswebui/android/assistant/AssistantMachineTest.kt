@@ -880,6 +880,44 @@ class AssistantMachineTest {
         assertThat(state.held).isEmpty()
     }
 
+    private fun tool(type: String, seq: Int, id: String?, name: String, detail: String? = null) = event("tool.$type", seq,
+        """{"name":"$name"${id?.let { ",\"tool_id\":\"$it\"" }.orEmpty()}${detail?.let { ",\"context\":\"$it\"" }.orEmpty()}}""")
+
+    @Test
+    fun `the tool in use is known from its start to its end`() {
+        cutOff()
+        resumed()
+        answered("session.events.since", """{"events":[],"snapshot_required":false}""")
+        fun now() = state.turns.single().tools.map { it.name to it.detail }
+        live(tool("generating", 12, null, "terminal"))
+        assertThat(now()).containsExactly("terminal" to null)
+        live(tool("start", 13, "t1", "terminal", "grep -r blush ."))
+        assertThat(now()).containsExactly("terminal" to "grep -r blush .")
+        live(tool("start", 14, "t2", "read_file", "a.css"))
+        live(tool("complete", 15, "t1", "terminal"))
+        assertThat(now()).containsExactly("read_file" to "a.css")
+        live(event("message.complete", 16, """{"status":"complete","text":"끝"}"""))
+        assertThat(now()).isEmpty()
+    }
+
+    @Test
+    fun `after a break the tool in use is the one the stream tells of, not the one from before`() {
+        cutOff()
+        resumed()
+        // Meanwhile one tool came and went and another began.
+        live(tool("start", 16, "t3", "web_search", "blush pink"))
+        answered("session.events.since", """{"events":[${tool("start", 12, "t1", "terminal")},${tool("complete", 13, "t1", "terminal")},
+            ${tool("start", 14, "t2", "read_file")},${tool("complete", 15, "t2", "read_file")}],"snapshot_required":false}""")
+        assertThat(state.turns.single().tools.map { it.name }).containsExactly("web_search")
+        feed(AssistantInput.Closed(gen()))
+        assertThat(state.turns.single().tools).isEmpty()
+        // It is still at it when the line is back, and only the stream says so.
+        reconnect(true)
+        resumed()
+        answered("session.events.since", """{"events":[${tool("start", 17, "t4", "terminal", "make")}],"snapshot_required":false}""")
+        assertThat(state.turns.single().tools).containsExactly(ToolUse("t4", "terminal", "make"))
+    }
+
     @Test
     fun `an answer already running when its chat is opened is read from its beginning`() {
         connect()

@@ -227,7 +227,7 @@ internal fun ChatScreen(
         state.profiles.takeIf { it.isNotEmpty() }?.let { MentionBook(RoomRoster.ofServer(it)) { name -> view.avatars[view.avatarKey(name)] } }
     }
     CompositionLocalProvider(
-        LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides { botActions.onOpen(botRow?.name ?: state.profile) }, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage,
+        LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides { botActions.onOpen(botRow?.name ?: state.profile) }, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile,
     ) {
         BackHandler {
             when (view.pane) {
@@ -1107,6 +1107,7 @@ internal fun ConversationBar(
     onList: () -> Unit,
     modifier: Modifier = Modifier,
     turnId: String? = null,
+    tool: ToolUse? = null,
     face: (@Composable () -> Unit)? = null,
     /** Where a tap on the picture leads, if not to the menu as well. */
     onFace: (() -> Unit)? = null,
@@ -1137,7 +1138,7 @@ internal fun ConversationBar(
                 ) {
                     Text(title, style = InkType.Row.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // Connected and quiet needs no words; writing an answer or a broken link does.
-                    if (turnId != null || link != AssistantLink.Ready) LinkStatus(link, turnId)
+                    if (turnId != null || link != AssistantLink.Ready) LinkStatus(link, turnId, tool)
                 }
             }
             if (menu != null) InkMenu(open, onDismiss = { open = false }) { menu { open = false } }
@@ -1196,6 +1197,7 @@ private fun ChatPane(
                 onList = onList,
                 modifier = modifier,
                 turnId = state.activeTurn?.id,
+                tool = state.activeTurn?.tools?.lastOrNull(),
                 // A new chat shows the face large, in the middle of the screen.
                 face = if (fresh) null else ({ BotAvatar(bot?.image, 58.dp, seed = bot?.seed, working = state.activeTurn != null) }),
                 onFace = page,

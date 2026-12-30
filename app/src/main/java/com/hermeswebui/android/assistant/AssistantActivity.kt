@@ -29,6 +29,8 @@ import com.hermeswebui.android.launcher.LauncherIconManager
  */
 class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
     private val controller by lazy { AssistantController.obtain(this) }
+    private val filesOf = lazy { HermesAdmin(this) }
+    private val files by filesOf
     /** The text-selection caller can take a translation back in place of its selection. */
     private val replaceable = mutableStateOf(false)
     private var captureUri: Uri? = null
@@ -104,6 +106,7 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
                     thumbnail = controller::thumbnail,
                     loadImage = controller::loadImage,
                     saveImage = controller::saveImage,
+                    saveFile = { path, said -> controller.state.value.let { files.download(applicationContext, path, AssistantMedia.fileName(path), it.profile, it.storedId, said) } },
             onSlash = controller::loadSlash,
             onVoice = ::call,
         )
@@ -129,6 +132,11 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
     override fun onStop() {
         controller.show(false)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (filesOf.isInitialized()) files.close()
+        super.onDestroy()
     }
 
     private fun handle(intent: Intent?) {

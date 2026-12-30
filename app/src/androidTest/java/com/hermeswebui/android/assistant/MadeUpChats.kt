@@ -15,6 +15,9 @@ internal class MadeUpChats(private val state: AssistantState = OPEN) {
     /** Every tab the screen said it went to. */
     val tabs = mutableStateListOf<String?>()
 
+    /** Every file that was asked for. */
+    val saved = mutableStateListOf<String>()
+
     private val rows = List(60) { i ->
         ChatRow("c$i", "가짜 대화 $i", "마지막으로 나눈 이야기의 첫 줄이 여기에 길게 보입니다 $i", lastActiveAt = 1_700_000_000.0 - i * 600, profile = if (i % 6 == 0) "main" else bots[i % 6 - 1].name, defaultProfile = i % 6 == 0)
     }
@@ -24,6 +27,7 @@ internal class MadeUpChats(private val state: AssistantState = OPEN) {
         val actions = AssistantActions(
             onDraft = {}, onMode = {}, onModel = {}, onEffort = {}, onBrowseModels = {}, onSend = {}, onStop = {}, onAgain = {}, onClose = {},
             onNewChat = {}, onRetry = {}, onApprove = { _, _ -> }, onOpenApp = {}, onReplace = {}, onPickPhotos = {}, onTakePhoto = {}, onRemovePhoto = {}, thumbnail = { null },
+            saveFile = { path, said -> saved += path; said(SAVING) },
         )
         val chats = ChatsActions(
             onOpen = { pane = Pane.CHAT; peek = true }, onNew = {}, onTab = { tab = it; tabs += it }, onDelete = {}, onRename = { _, _ -> }, onPin = { _, _ -> }, onArchive = {}, onPoll = {},
@@ -41,6 +45,8 @@ internal class MadeUpChats(private val state: AssistantState = OPEN) {
     }
 
     companion object {
+        const val SAVING = "받는 중"
+
         private val bots = listOf("nova" to "노바", "luna" to "루나", "mir" to "미르", "sol" to "솔", "haru" to "하루").map { ProfileRow(it.first, it.second, hasAvatar = false) }
 
         /** The conversation that is open unless a test brings its own. */

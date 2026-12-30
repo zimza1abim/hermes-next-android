@@ -113,6 +113,8 @@ data class AssistantTurn(
     val prompt: String,
     val status: TurnStatus = TurnStatus.QUEUED,
     val segments: Map<Int, String> = emptyMap(),
+    /** The tools in use, in the order they began; nothing is written meanwhile. */
+    val tools: List<ToolUse> = emptyList(),
     /** Out-of-order delta chunks waiting for an earlier offset in the same segment. */
     val pendingChunks: Map<Int, Map<Int, String>> = emptyMap(),
     /** The last event of the chat's stream that is in [segments]; what came later can be asked for again. */
@@ -207,7 +209,7 @@ data class AssistantState(
     /** Approvals and questions the server is waiting on in this chat. */
     val requests: List<GatewayEvent.PromptRequest> = emptyList(),
     /** Chunks of the running answer that wait for the part before them ([PendingCall.Replay]). */
-    val held: List<AssistantFrame.Delta> = emptyList(),
+    val held: List<AssistantFrame> = emptyList(),
     /** The panel is on screen. */
     val shown: Boolean = false,
     /** Bumped each time the panel goes idle off screen; only the latest linger timer may close the socket. */
@@ -709,6 +711,8 @@ object AssistantMachine {
             // While the missed part is on its way, what comes after it waits: put in now, it would leave a hole.
             is AssistantFrame.Delta -> if (frame.sessionId == state.runtimeId && state.calls.values.any { it is PendingCall.Replay && it.turnId == state.activeTurn?.id }) state.copy(held = state.held + frame) to emptyList()
                 else ours(state, frame.sessionId) { it.plus(frame) }
+            is AssistantFrame.Tool -> if (frame.sessionId == state.runtimeId && state.calls.values.any { it is PendingCall.Replay && it.turnId == state.activeTurn?.id }) state.copy(held = state.held + frame) to emptyList()
+                else ours(state, frame.sessionId) { it.using(frame) }
             is AssistantFrame.Gap -> resume(state, frame.sessionId)
             is AssistantFrame.Completed -> ours(if (frame.sessionId == state.runtimeId) state.caughtUp(null) else state, frame.sessionId) { turn ->
                 val status = when (frame.outcome) {
@@ -721,7 +725,7 @@ object AssistantMachine {
                     // The stream is over: chunks still waiting for a lost one are its tail, not text to
                     // keep holding. Without this a completed answer can stay frozen on a prefix.
                     segments = releasePendingChunks(turn.segments, turn.pendingChunks),
-                    pendingChunks = emptyMap())
+                    pendingChunks = emptyMap(), tools = emptyList())
             }.let { (next, effects) -> (if (frame.sessionId == state.runtimeId) next.copy(requests = emptyList()) else next) to effects }
             is AssistantFrame.Request -> if (frame.request.sessionId != state.runtimeId || state.requests.any { it.rpcId == frame.request.rpcId }) state to emptyList()
                 else state.copy(requests = state.requests + frame.request) to emptyList()
@@ -891,9 +895,12 @@ object AssistantMachine {
         val begun = if (usable?.fromStart == true) turn.copy(segments = emptyMap(), pendingChunks = emptyMap()) else turn
         val filled = usable?.deltas.orEmpty().fold(begun) { answer, delta -> answer.plus(delta) }
         val last = filled.cursor
-        val rest = held.filter { it.sessionId == runtimeId && (it.at == null || last == null || it.at.epoch != last.epoch || it.at.seq > last.seq) }
+        val rest = held.filterIsInstance<AssistantFrame.Delta>().filter { it.sessionId == runtimeId && (it.at == null || last == null || it.at.epoch != last.epoch || it.at.seq > last.seq) }
         return copy(held = emptyList(), calls = calls.filterValues { it !is PendingCall.Replay },
-            turns = turns.update(turn.id) { rest.fold(filled) { answer, delta -> answer.plus(delta) } })
+            turns = turns.update(turn.id) {
+                val told = usable?.tools.orEmpty() + held.filterIsInstance<AssistantFrame.Tool>().filter { it.sessionId == runtimeId }
+                told.fold(rest.fold(filled) { answer, delta -> answer.plus(delta) }.copy(tools = emptyList())) { answer, tool -> answer.using(tool) }
+            })
     }
 
     /**
@@ -925,6 +932,12 @@ object AssistantMachine {
         val delta = own(chunk) ?: return copy(cursor = chunk.at ?: cursor)
         val (grown, waiting) = appendChunkWithOrder(segments, pendingChunks, delta)
         return copy(status = TurnStatus.STREAMING, segments = grown, pendingChunks = waiting, cursor = delta.at ?: cursor)
+    }
+
+    private fun AssistantTurn.using(tool: AssistantFrame.Tool): AssistantTurn {
+        // A call that is being written down has no id yet; the one that begins next is that call.
+        val others = tools.filterNot { it.id == tool.id || it.id.isEmpty() }
+        return copy(tools = if (tool.running) others + ToolUse(tool.id, tool.name, tool.detail) else others)
     }
 
     /** Attaches to the open chat again on a socket that is still up. */
@@ -1034,7 +1047,8 @@ object AssistantMachine {
             // A photo staged on the old socket's session is uploaded again with the question.
             turns = state.turns.map { turn ->
                 // Chunks held for a gap belong to the stream that just ended; nothing will fill it now.
-                val kept = turn.copy(pendingChunks = emptyMap())
+                // What tool is in use now is told again with what was missed.
+                val kept = turn.copy(pendingChunks = emptyMap(), tools = emptyList())
                 when (kept.status) {
                     // A command the server may not have resolved is not resent as plain text.
                     TurnStatus.SENDING -> if (kept.command) kept.copy(status = TurnStatus.FAILED, command = false, error = "연결이 끊겨 명령을 실행하지 못했어요")

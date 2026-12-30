@@ -341,23 +341,25 @@ class HermesAdmin(context: Context) {
      * Hands a file of the Hermes machine to Android's download manager. The look at the file before it says
      * whether it is still there, and renews the sign-in: the download manager could not keep a renewed one.
      */
-    internal fun download(context: Context, path: String, name: String, profile: String?, chat: String?) {
+    internal fun download(context: Context, path: String, name: String, profile: String?, chat: String?, said: (String) -> Unit = { notice.value = it }) {
         val server = repository.getSettings("", "").serverUrl
-        val endpoint = MonitorEndpoint.from(server) ?: return
+        val endpoint = MonitorEndpoint.from(server) ?: return said("서버가 설정되지 않았어요")
         val file = "path=" + java.net.URLEncoder.encode(path, "UTF-8") + profile?.let { "&profile=" + java.net.URLEncoder.encode(it, "UTF-8") }.orEmpty()
-        // A bot in a container of its own has its files under the chat they were made in.
+        // As in the official app, the chat goes along: a bot in a container of its own has its files there, and so
+        // has a path that does not start at the root. A chat the server no longer has is left out.
         fun ask(queries: List<String>) {
             val query = queries.first()
             send("GET", "/api/fs/stat?$query", null) { answer ->
                 when {
-                    answer.ok -> notice.value = if (runCatching { enqueue(context, endpoint.api("/api/fs/download?$query"), server, name) }.isSuccess) "받는 중이에요. 다 받으면 알려 드려요" else "받지 못했어요"
-                    answer.code == 0 -> notice.value = "서버에 닿지 않아요"
+                    answer.ok -> said(if (runCatching { enqueue(context, endpoint.api("/api/fs/download?$query"), server, name) }.isSuccess) "받는 중이에요. 다 받으면 알려 드려요" else "받지 못했어요")
+                    answer.code == 0 -> said("서버에 닿지 않아요")
                     queries.size > 1 -> ask(queries.drop(1))
-                    else -> notice.value = "파일이 서버에 없거나 읽을 수 없어요"
+                    answer.code == 403 -> said("서버가 이 파일은 내주지 않아요")
+                    else -> said("파일이 서버에 없거나 읽을 수 없어요")
                 }
             }
         }
-        ask(listOfNotNull(file, chat?.let { file + "&session_id=" + java.net.URLEncoder.encode(it, "UTF-8") }))
+        ask(listOfNotNull(chat?.let { file + "&session_id=" + java.net.URLEncoder.encode(it, "UTF-8") }, file))
     }
 
     private fun enqueue(context: Context, url: String, server: String, name: String) {

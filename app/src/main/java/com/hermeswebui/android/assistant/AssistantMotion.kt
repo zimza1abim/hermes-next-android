@@ -103,11 +103,11 @@ internal fun LoadingIndicator(modifier: Modifier = Modifier, label: String = str
     }
 }
 
-/** The bot is thinking: its own face beats its wings beside a bubble with three dots. */
+/** The bot is thinking, or using [tool] before it has said anything: its own face beats its wings beside a bubble with three dots. */
 @Composable
-internal fun ThinkingIndicator(face: Boolean = true) {
+internal fun ThinkingIndicator(face: Boolean = true, tool: ToolUse? = null) {
     val bot = LocalBot.current
-    val label = stringResource(R.string.assistant_thinking)
+    val label = stringResource(tool?.let { ToolWork.label(it.name) } ?: R.string.assistant_thinking)
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (face) BotAvatar(bot?.image, 34.dp, seed = bot?.seed, working = true)
         Row(

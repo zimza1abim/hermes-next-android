@@ -624,6 +624,8 @@ class AssistantController private constructor(private val context: Context, priv
         if (current.busy) return
         val turn = current.turns.lastOrNull()
         val text = (turn?.answer?.takeIf { it.isNotBlank() } ?: turn?.question?.takeIf { it.isNotBlank() } ?: current.history.lastOrNull()?.text)
+            // Of a file that was handed over, its name.
+            ?.let { said -> AssistantMedia.extract(said).let { if (it.files.isEmpty()) said else listOf(it.text, it.files.joinToString(", ", transform = AssistantMedia::fileName)).filter(String::isNotBlank).joinToString(" ") } }
             ?.let(AssistantMarkdown::plain)?.take(160)?.takeIf { it.isNotBlank() } ?: return
         val ids = setOfNotNull(current.storedId, current.openedId)
         if (ids.isEmpty() || ids.all { lastLines[it] == text }) return

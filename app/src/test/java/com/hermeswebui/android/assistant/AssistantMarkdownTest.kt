@@ -72,6 +72,20 @@ class AssistantMarkdownTest {
     }
 
     @Test
+    fun `a link to a file is one only where it can be fetched`() {
+        listOf("[보고서](/tmp/a.pdf)", "[보고서](~/a.7z)", "[보고서](file:///tmp/a)", "[보고서](#media:%2Ftmp%2Fa.css)").forEach { text ->
+            val asked = AssistantMarkdown.inlineText(text) { _, _ -> }
+            assertThat(asked.text).isEqualTo("보고서")
+            assertThat(asked.getLinkAnnotations(0, asked.length)).hasSize(1)
+            val plain = AssistantMarkdown.inlineText(text)
+            assertThat(plain.text).isEqualTo("보고서")
+            assertThat(plain.getLinkAnnotations(0, plain.length)).isEmpty()
+        }
+        val script = AssistantMarkdown.inlineText("[x](javascript:alert(1))") { _, _ -> }
+        assertThat(script.getLinkAnnotations(0, script.length)).isEmpty()
+    }
+
+    @Test
     fun `inlineText attaches link listener when provided`() {
         var clicked: Pair<String, String>? = null
         val styled = AssistantMarkdown.inlineText("[docs](https://example.com/a)") { label, url ->

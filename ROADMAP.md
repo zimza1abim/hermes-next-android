@@ -48,3 +48,5 @@ Nothing open.
 | BUG-076 | 2026-12-30 | Performance | A page that took long to build turned up in the middle of its way. A late frame now holds the movement up instead of skipping it. |
 | BUG-077 | 2026-12-30 | Voice call | Calls opened with "had dinner?" whatever the chat was about: the app told the bot the hour and to greet, and to keep the chat to itself. It now picks up the phone, and a call from an existing chat is given that chat (`CallContext`). |
 | UX-015 | 2026-12-30 | Voice call | After a call the chat shows a card and, under it, the point, what was asked for and what is left (`CallRecord`). Four Gemini live models can be picked instead of two, and 4 Live has 65 Korean voices. |
+| BUG-078 | 2026-12-30 | Native chats | An answer that waited for a tool looked frozen: a cursor and nothing else. The chat now says what the bot is doing (`ToolWork`). |
+| UX-016 | 2026-12-30 | Native chats | A file a bot hands over is a card that downloads it, whatever its kind; it used to be a path in the text. |

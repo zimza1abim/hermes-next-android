@@ -69,6 +69,8 @@ sealed interface AssistantFrame {
     data class Delta(val sessionId: String, val text: String, val segment: Int?, val offset: Int?, val at: ReplayCursor? = null,
         val generation: Int? = null) : AssistantFrame
 
+    /** A tool call began or ended. An empty [id] is one the model is still writing down. */
+    data class Tool(val sessionId: String, val id: String, val name: String, val detail: String?, val running: Boolean) : AssistantFrame
     data class Completed(val sessionId: String, val outcome: TurnOutcome, val text: String?, val error: String?) : AssistantFrame
 
     data class Request(val request: GatewayEvent.PromptRequest) : AssistantFrame
@@ -91,7 +93,7 @@ sealed interface AssistantFrame {
 data class ReplayCursor(val epoch: String, val seq: Long)
 
 /** The answer being written as `session.events.since` repeats it; [fromStart] when its beginning is in it. */
-data class Replay(val deltas: List<AssistantFrame.Delta>, val fromStart: Boolean)
+data class Replay(val deltas: List<AssistantFrame.Delta>, val fromStart: Boolean, val tools: List<AssistantFrame.Tool> = emptyList())
 
 /** One signed-in provider and the models it serves. */
 data class CatalogProvider(val slug: String, val name: String, val models: List<AssistantModel>)
@@ -146,6 +148,7 @@ object AssistantProtocol {
         if (result == null || result.opt("snapshot_required") == true) return null
         val events = result.optJSONArray("events") ?: return null
         val deltas = mutableListOf<AssistantFrame.Delta>()
+        val tools = mutableListOf<AssistantFrame.Tool>()
         var fromStart = false
         for (index in 0 until events.length()) {
             val event = events.optJSONObject(index) ?: continue
@@ -153,12 +156,25 @@ object AssistantProtocol {
                 // The stream also holds the chat's earlier answers; only the last one is running.
                 "message.start" -> {
                     deltas.clear()
+                    tools.clear()
                     fromStart = true
                 }
                 "message.delta" -> delta(event)?.let(deltas::add)
+                else -> tool(event)?.let(tools::add)
             }
         }
-        return Replay(deltas, fromStart)
+        return Replay(deltas, fromStart, tools)
+    }
+
+    /** A `tool.*` event that says a tool began or ended; null for any other event. */
+    private fun tool(params: JSONObject): AssistantFrame.Tool? {
+        val type = text(params, "type")
+        if (type != "tool.start" && type != "tool.generating" && type != "tool.complete") return null
+        val payload = params.optJSONObject("payload") ?: return null
+        val sessionId = text(params, "session_id") ?: text(payload, "session_id") ?: return null
+        val name = text(payload, "name") ?: return null
+        val detail = (text(payload, "context") ?: text(payload, "preview"))?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_PREVIEW)
+        return AssistantFrame.Tool(sessionId, if (type == "tool.generating") "" else text(payload, "tool_id") ?: name, name, detail, running = type != "tool.complete")
     }
 
     private fun delta(params: JSONObject): AssistantFrame.Delta? {
@@ -301,6 +317,7 @@ object AssistantProtocol {
                 "gateway.ready" -> return AssistantFrame.Ready(payload.opt("session_authority") == true)
                 "message.start" -> return sessionId?.let { AssistantFrame.Started(it, cursor(params), int(params, "execution_generation")) }
                 "message.delta" -> return delta(params)
+                "tool.start", "tool.generating", "tool.complete" -> return tool(params)
                 "session.replay_gap" -> return sessionId?.let(AssistantFrame::Gap)
                 "groups.changed" -> {
                     val arr = payload.optJSONArray("room_ids")

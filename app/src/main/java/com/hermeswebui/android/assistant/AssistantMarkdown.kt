@@ -34,8 +34,8 @@ internal object AssistantMarkdown {
 
     private val LINK_TEXT = Regex("!?\\[([^\\]\\n]+)]\\([^)\\s]+\\)")
 
-    /** Bold, inline code, a Markdown link, or a bare web address. */
-    private val INLINE = Regex("\\*\\*(.+?)\\*\\*|`([^`]+)`|\\[([^\\]]+)]\\((https?://[^)\\s]+)\\)|(https?://[^\\s<>\"']+)")
+    /** Bold, inline code, a Markdown link to the web or to a file of the Hermes machine, or a bare web address. */
+    private val INLINE = Regex("\\*\\*(.+?)\\*\\*|`([^`]+)`|\\[([^\\]]+)]\\(((?:https?://|#media:|file://|~?/)[^)\\s]+)\\)|(https?://[^\\s<>\"']+)")
     private val TRAILING = charArrayOf('.', ',', ')', ';', ':', '!', '?', '。')
 
     /** Paragraphs, split on blank lines; a code fence stays one block whatever it contains. */
@@ -298,6 +298,11 @@ internal object AssistantMarkdown {
     }
 
     private fun AnnotatedString.Builder.link(url: String, label: String, onLinkClick: ((label: String, url: String) -> Unit)?) {
+        // A file of the Hermes machine opens only where something can fetch it.
+        if (onLinkClick == null && !isSafeWebUrl(url)) {
+            append(label)
+            return
+        }
         val listener = onLinkClick?.let { handler -> LinkInteractionListener { handler(label, url) } }
         withLink(LinkAnnotation.Url(url, LINK, listener)) { append(label) }
     }

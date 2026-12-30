@@ -173,6 +173,8 @@ internal class AssistantActions(
     val loadImage: ImageLoader? = null,
     /** Saves an image to the gallery; null offers no save button. */
     val saveImage: ImageSaver? = null,
+    /** Downloads a file of the Hermes machine that a bot handed over; null offers no download. */
+    val saveFile: FileSaver? = null,
     /** Starts a voice call in this conversation; null offers no voice button. */
     val onVoice: (() -> Unit)? = null,
     /** Sends the draft into the answer that is being written; null always sends it as the next question. */
@@ -194,7 +196,7 @@ internal fun AssistantScreen(
 ) {
     val calm = rememberCalmMotion()
     ChatTheme {
-        CompositionLocalProvider(LocalCalmMotion provides calm, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage) {
+        CompositionLocalProvider(LocalCalmMotion provides calm, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile) {
             Panel(state, draft, mode, photos, preparing, replaceable, models, actions)
         }
     }
@@ -278,7 +280,7 @@ private fun Header(state: AssistantState, expanded: Boolean, onExpand: () -> Uni
         AssistantAvatar(working = turn != null || connecting, size = 40.dp)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text("Hermes", style = InkType.Title.copy(fontSize = 17.sp, lineHeight = 22.sp), maxLines = 1)
-            LinkStatus(state.link, turn?.id)
+            LinkStatus(state.link, turn?.id, turn?.tools?.lastOrNull())
         }
         if (state.turns.isNotEmpty() && !state.busy) RoundIcon(Icons.Rounded.EditNote, stringResource(R.string.chat_action_new), onClick = actions.onNewChat)
         if (state.storedId != null) RoundIcon(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.assistant_open_in_app_cd), onClick = actions.onOpenApp)
@@ -301,10 +303,10 @@ internal fun linkLabel(link: AssistantLink): Pair<Int, Color> = when (link) {
     AssistantLink.Idle -> R.string.assistant_link_idle to Ink.Faint
 }
 
-/** The dot and the word under a name: the answer being written ([turnId]), else the link. */
+/** The dot and the word under a name: the answer being written ([turnId]) or the [tool] in use for it, else the link. */
 @Composable
-internal fun LinkStatus(link: AssistantLink, turnId: String? = null) {
-    val (label, color) = if (turnId != null) R.string.assistant_link_writing to Ink.Accent else linkLabel(link)
+internal fun LinkStatus(link: AssistantLink, turnId: String? = null, tool: ToolUse? = null) {
+    val (label, color) = if (turnId != null) (tool?.let { ToolWork.label(it.name) } ?: R.string.assistant_link_writing) to Ink.Accent else linkLabel(link)
     Row(verticalAlignment = Alignment.CenterVertically) {
         StatusDot(color, blinking = turnId != null || AssistantCommon.isLinkConnecting(link))
         Text(stringResource(label), style = InkType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
@@ -456,8 +458,13 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
         val silent = shown.isEmpty() && !thinking && turn.status == TurnStatus.DONE && !turn.continued
         Spoken(Modifier.padding(top = 14.dp), named = shown.isNotEmpty() || thinking || silent, working = thinking || writing) {
             when {
-                shown.isNotEmpty() -> Answer(shown, writing)
-                thinking -> ThinkingIndicator(face = LocalBot.current == null)
+                shown.isNotEmpty() -> {
+                    val tool = turn.tools.lastOrNull().takeIf { shown.length == answer.length }
+                    // What was said before a tool is said: it does not trail off under a cursor meanwhile.
+                    Answer(shown, writing && tool == null)
+                    if (turn.status == TurnStatus.STREAMING) WorkLine(tool, answer)
+                }
+                thinking -> ThinkingIndicator(face = LocalBot.current == null, tool = turn.tools.lastOrNull())
                 silent -> Text(stringResource(R.string.assistant_empty_answer), style = InkType.Label, modifier = Modifier.padding(start = 8.dp))
             }
             val strings = rememberStringResolver()
@@ -710,16 +717,23 @@ internal fun Answer(shown: String, writing: Boolean, showMedia: Boolean = true) 
     // Images the answer names are drawn as pictures under its text, not as their Markdown or file path.
     // Without [showMedia] (a group chat's text from another machine) nothing it names is fetched or drawn.
     val mediaExtractor = remember { AssistantMedia.IncrementalExtractor() }
-    val media = remember(shown, showMedia) { if (showMedia) mediaExtractor.extract(shown) else AssistantMedia.Extraction(shown, emptyList()) }
+    val media = remember(shown, showMedia, writing) {
+        if (showMedia) mediaExtractor.extract(if (writing) AssistantMedia.withoutOpenTag(shown) else shown) else AssistantMedia.Extraction(shown, emptyList())
+    }
     val parser = remember { AssistantMarkdown.IncrementalParser() }
     val blocks = remember(media.text) { parser.parse(media.text) }
     val uriHandler = LocalUriHandler.current
     var pendingLink by remember { mutableStateOf<Pair<String, String>?>(null) }
     var linkError by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
-    val openUrl: (String) -> Unit = remember(uriHandler, resources) {
+    val saver = LocalFileSaver.current.takeIf { showMedia }
+    val context = LocalContext.current
+    val openUrl: (String) -> Unit = remember(uriHandler, resources, saver) {
         { url ->
-            if (!AssistantMarkdown.isSafeWebUrl(url)) {
+            val file = if (AssistantMarkdown.isSafeWebUrl(url)) null else AssistantMedia.linkedFile(url)
+            if (file != null && saver != null) {
+                saver(file) { said -> android.widget.Toast.makeText(context.applicationContext, said, android.widget.Toast.LENGTH_SHORT).show() }
+            } else if (!AssistantMarkdown.isSafeWebUrl(url)) {
                 linkError = resources.getString(R.string.assistant_link_unopenable)
             } else {
                 runCatching { uriHandler.openUri(url) }.onFailure {
@@ -756,6 +770,7 @@ internal fun Answer(shown: String, writing: Boolean, showMedia: Boolean = true) 
         }
     }
     if (media.sources.isNotEmpty()) MediaStrip(media.sources, modifier = Modifier.padding(top = if (blocks.isEmpty()) 0.dp else 10.dp))
+    if (media.files.isNotEmpty()) FileCards(media.files, Modifier.padding(top = if (blocks.isEmpty() && media.sources.isEmpty()) 0.dp else 8.dp, end = 28.dp))
     pendingLink?.let { (label, url) ->
         val actualHost = AssistantMarkdown.linkHost(url) ?: url
         AlertDialog(
