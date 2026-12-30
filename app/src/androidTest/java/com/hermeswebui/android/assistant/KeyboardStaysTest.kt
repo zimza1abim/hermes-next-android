@@ -15,6 +15,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import com.hermeswebui.android.R
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -22,6 +25,24 @@ import org.junit.Test
 class KeyboardStaysTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private var onScreenBefore = "0"
+
+    private fun shell(command: String): String =
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText().trim() }
+
+    /** An emulator has a keyboard of its own, and Android then keeps the one on the screen away. */
+    @Before
+    fun askForTheKeyboardOnTheScreen() {
+        onScreenBefore = shell("settings get secure show_ime_with_hard_keyboard")
+        shell("settings put secure show_ime_with_hard_keyboard 1")
+    }
+
+    @After
+    fun putBack() {
+        shell(if (onScreenBefore == "null") "settings delete secure show_ime_with_hard_keyboard" else "settings put secure show_ime_with_hard_keyboard $onScreenBefore")
+    }
 
     private var draft by mutableStateOf("")
     private val sent = mutableListOf<String>()
@@ -42,8 +63,12 @@ class KeyboardStaysTest {
     private fun writeTwoInARow() {
         val field = compose.onNode(hasSetTextAction())
         val button = compose.activity.getString(R.string.room_send_cd)
-        field.performClick()
-        compose.waitUntil(5_000) { keyboardShown() }
+        // Some emulators bring up no keyboard at all for the first field; there is nothing to stay then.
+        val shown = (1..2).any {
+            field.performClick()
+            runCatching { compose.waitUntil(5_000) { keyboardShown() } }.isSuccess
+        }
+        assumeTrue("This device shows no keyboard", shown)
         listOf("첫 번째", "두 번째", "세 번째").forEachIndexed { index, text ->
             compose.onNode(hasSetTextAction()).performTextInput(text)
             compose.onNodeWithContentDescription(button).performClick()

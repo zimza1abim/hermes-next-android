@@ -363,16 +363,19 @@ class HermesSessionMonitorInstrumentationTest {
     }
 
     @Test
-    fun reconnectWithoutSession_transitionsToTrustedSessionWithoutActivityResume() {
+    fun reconnectWithoutSession_endsByItselfAndFollowsATrustedSessionOnceThereIsOne() {
         onMain {
             coordinator.onActivityStopped(
                 state.copy(currentUrl = fixture.baseUrl, isReconnecting = true), false
             )
         }
-        awaitNotification()
+        // There is nothing to follow, so nothing stays on for it.
+        SystemClock.sleep(1_500)
+        eventually("A monitor without a session ends") { notification() == null }
         assertThat(fixture.streams).isEmpty()
         onMain { coordinator.onUiStateChanged(state, activityVisible = false) }
         assertStream(fixture.awaitStream(0), "regression-123")
+        awaitNotification()
     }
 
     @Test
