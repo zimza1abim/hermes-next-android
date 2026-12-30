@@ -19,6 +19,12 @@ class LiveProtocolTest {
         assertThat(turns.getJSONObject(1).getJSONArray("parts").getJSONObject(0).getString("text")).isEqualTo("디스크가 찼어")
         // Left open, the server would go on waiting for more of it and never hear the caller.
         assertThat(content.getBoolean("turnComplete")).isTrue()
+
+        // A chat the bot wrote in first still begins with the person.
+        val morning = JSONObject(LiveProtocol.history(listOf(VoiceLine(Speaker.BOT, "오늘 백업 끝났어요")))).getJSONObject("clientContent").getJSONArray("turns")
+        assertThat(morning.length()).isEqualTo(2)
+        assertThat(morning.getJSONObject(0).getString("role")).isEqualTo("user")
+        assertThat(morning.getJSONObject(1).getJSONArray("parts").getJSONObject(0).getString("text")).isEqualTo("오늘 백업 끝났어요")
     }
 
     @Test

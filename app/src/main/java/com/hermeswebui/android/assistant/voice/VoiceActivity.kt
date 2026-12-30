@@ -162,7 +162,7 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
                     onSettings = { context.startActivity(Intent(context, VoiceSettingsActivity::class.java)) },
                     onApprove = controller::answerApproval,
                     // A call that never got to dialling (no permission, another question running) starts over.
-                    onRetry = { if (controller.retryable && hasMicrophone()) controller.retry() else requestCall() },
+                    onRetry = { if (controller.retryable && hasMicrophone()) controller.retry(store.load()) else requestCall() },
                     onType = {
                         leaveToChat {
                             context.startActivity(

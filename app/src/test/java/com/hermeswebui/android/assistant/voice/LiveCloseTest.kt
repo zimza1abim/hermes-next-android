@@ -26,6 +26,9 @@ class LiveCloseTest {
         ).forEach { assertThat(LiveClose.of(it)).isEqualTo(LiveClose.QUOTA) }
         assertThat(LiveClose.of("closed 1008 models/x is not found for API version v1beta, or is not supported for bidiGenerateContent."))
             .isEqualTo(LiveClose.MODEL_REFUSED)
+        // What a model answers to a setup it does not take; the same setup is refused every time.
+        listOf("closed 1007 Unsupported BidiGenerateContent field(s) for this model: setup.history_config", "closed 1007 Thinking level must be specified for this model.")
+            .forEach { assertThat(LiveClose.of(it)).isEqualTo(LiveClose.MODEL_REFUSED) }
     }
 
     @Test

@@ -105,7 +105,7 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
                     loadImage = controller::loadImage,
                     saveImage = controller::saveImage,
             onSlash = controller::loadSlash,
-            onVoice = { VoiceActivity.start(this, controller.state.value.profile) },
+            onVoice = ::call,
         )
     }
 
@@ -191,6 +191,15 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
     }
 
     /** Opens this chat in the full app; the Webapp page is asked to show it. */
+    /** A call lives in the app's chats. It goes on with this panel's chat or starts a new one, whatever was open there. */
+    private fun call() {
+        val here = controller.state.value
+        val chats = AssistantController.obtainChats(this)
+        val id = here.storedId
+        if (id != null) chats.openChat(ChatRow(id, here.title, null, null, profile = here.profile), leave = true) else chats.selectProfile(here.profile, leave = true)
+        VoiceActivity.start(this, chats.state.value.profile)
+    }
+
     private fun openApp() {
         startActivity(AssistantCommon.openWebappIntent(this, controller.state.value, forceWebapp = false))
         close()

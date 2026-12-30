@@ -1,5 +1,6 @@
 package com.hermeswebui.android.assistant.voice
 
+import com.hermeswebui.android.assistant.AssistantMedia
 import com.hermeswebui.android.assistant.AssistantState
 import com.hermeswebui.android.assistant.HistoryRole
 import java.text.SimpleDateFormat
@@ -21,6 +22,9 @@ object CallContext {
     /** One message; a long answer is cut, not dropped. */
     const val LINE_CHARS = 400
 
+    /** More rows than ever fit are not looked at: a chat can have hundreds, and a call is connecting. */
+    private const val ROWS = 60
+
     /** [lastAt] is when the last of [lines] was said, in epoch milliseconds, if the server or this phone knew. */
     data class Memory(val lines: List<VoiceLine> = emptyList(), val lastAt: Long? = null)
 
@@ -32,13 +36,15 @@ object CallContext {
         fun me(text: String) {
             val call = CallRecord.parse(text)
             told = call != null
-            if (call != null) lines += call.lines else lines += VoiceLine(Speaker.ME, text)
+            // A picture is a line with its place on the server, which is nobody's business but the server's.
+            if (call != null) lines += call.lines else lines += VoiceLine(Speaker.ME, AssistantMedia.extract(text).text)
         }
         fun bot(text: String) {
-            if (!told && text.isNotBlank()) lines += VoiceLine(Speaker.BOT, HermesHandOff.polish(text))
+            val said = if (told) "" else AssistantMedia.extract(text).text.take(LINE_CHARS * 5)
+            if (said.isNotBlank()) HermesHandOff.polish(said).takeIf { it != HermesHandOff.EMPTY_SPEECH }?.let { lines += VoiceLine(Speaker.BOT, it) }
             told = false
         }
-        chat.history.forEach { if (it.role == HistoryRole.USER) me(it.text) else bot(it.text) }
+        chat.history.takeLast(ROWS).forEach { if (it.role == HistoryRole.USER) me(it.text) else bot(it.text) }
         chat.turns.forEach { turn ->
             if (turn.question.isNotBlank()) me(turn.question)
             if (turn.status.finished) bot(turn.answer)

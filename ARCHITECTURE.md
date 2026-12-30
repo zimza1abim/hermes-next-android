@@ -173,7 +173,11 @@ act. Rules that were bugs once:
 - `CallRecord` is what a call leaves: one message with the transcript and a request for a summary, which must not
   ask for anything to be done again. `parse` reads it back, and records of earlier versions, for the card and for
   the next call. Its first line titles a new chat, so that is something the person said.
-- `LiveModel` holds what differs between models. A field a model does not know closes the connection (1007).
+- `LiveModel` holds what differs between models. A field a model does not know closes the connection (1007), which
+  `LiveClose` tells the caller instead of retrying. The speech rate is the player's alone and is not sent.
+- A resumed session has its turns but takes its instructions anew. A failed call is dialled again with the
+  settings as they are then.
+- The quick panel's call opens the panel's own chat first: `LiveController` always speaks for the chats screen's.
 - `Voice.on` swaps a Korean voice for a common one on a model without them; the picked one stays in the settings.
 
 ## Coordinator map

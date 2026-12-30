@@ -7,7 +7,8 @@ package com.hermeswebui.android.assistant.voice
 enum class LiveClose(val reason: VoiceEndReason, val notice: String) {
     DROPPED(VoiceEndReason.NETWORK, "연결이 끊겼어요."),
     STALE_HANDLE(VoiceEndReason.NETWORK, "연결이 끊겼어요."),
-    QUOTA(VoiceEndReason.QUOTA, "오늘 무료 한도를 다 썼어요."),
+    // The limit is each model's own: another one still answers.
+    QUOTA(VoiceEndReason.QUOTA, "이 음성 모델의 사용 한도를 다 썼어요. 음성 설정에서 다른 모델을 고르면 통화할 수 있어요."),
     KEY_REFUSED(VoiceEndReason.KEY_REFUSED, "Gemini 키가 맞지 않아요. 음성 설정에서 키를 확인해 주세요."),
     MODEL_REFUSED(VoiceEndReason.ERROR, "고른 음성 모델을 쓸 수 없어요. 음성 설정에서 다른 모델을 골라 주세요.");
 
@@ -22,7 +23,7 @@ enum class LiveClose(val reason: VoiceEndReason, val notice: String) {
                 text.has("quota", "RESOURCE_EXHAUSTED", "resource has been exhausted") || text.endsWith(" 429") -> QUOTA
                 text.has("API key", "API_KEY", "unregistered callers", "PERMISSION_DENIED", "UNAUTHENTICATED") ||
                     text.endsWith(" 401") || text.endsWith(" 403") -> KEY_REFUSED
-                text.has("is not found for API version", "not supported for bidiGenerateContent") -> MODEL_REFUSED
+                text.has("is not found for API version", "not supported for bidiGenerateContent", "for this model") -> MODEL_REFUSED
                 else -> DROPPED
             }
         }

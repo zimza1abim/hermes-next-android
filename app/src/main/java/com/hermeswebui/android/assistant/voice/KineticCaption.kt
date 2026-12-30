@@ -158,7 +158,7 @@ fun CaptionArea(model: CaptionModel, revealedChars: () -> Int, calm: Boolean, mo
     val type = CallTypeScale.current
     when (model) {
         is CaptionModel.Centered -> Column(
-            modifier.fillMaxWidth(),
+            modifier.fillMaxWidth().padding(horizontal = CallTokens.CaptionHPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val big = InkType.Display.copy(
@@ -170,7 +170,7 @@ fun CaptionArea(model: CaptionModel, revealedChars: () -> Int, calm: Boolean, mo
             Text(model.subtitle, style = big.copy(color = CallTokens.TextStrong.copy(alpha = 0.42f)))
             if (model.hint.isNotBlank()) Text(
                 model.hint,
-                style = InkType.Label.copy(fontSize = type.hint, lineHeight = TextUnit.Unspecified, color = CallTokens.CaptionHint),
+                style = InkType.Label.copy(fontSize = type.hint, lineHeight = TextUnit.Unspecified, color = CallTokens.CaptionHint, textAlign = TextAlign.Center),
                 modifier = Modifier.padding(top = CallTokens.HintTopGap),
             )
         }

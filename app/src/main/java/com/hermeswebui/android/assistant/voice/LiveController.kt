@@ -192,9 +192,10 @@ class LiveController private constructor(
     /** Ends the call with a sentence the screen can show, without opening anything first. */
     fun fail(reason: VoiceEndReason, notice: String) = dispatch(VoiceInput.Fatal(reason, notice))
 
-    /** Dials a call that ended again. The key is read anew, so one corrected meanwhile is used. */
-    fun retry() {
+    /** Dials a call that ended again, with [settings] and the key as they are now: what made it fail may have been changed there. */
+    fun retry(settings: VoiceSettings) {
         if (_state.value.phase !is VoicePhase.Ended) return
+        _state.value = _state.value.copy(settings = settings)
         beginCall()
         dispatch(VoiceInput.Retry)
         watchChat()
@@ -351,17 +352,16 @@ class LiveController private constructor(
     private fun openSocket(handle: String?, role: String?) {
         if (cleanedUp || _state.value.cleanedUp) return
         val settings = _state.value.settings
-        fun config(before: List<VoiceLine>) = LiveSetup(
+        fun config(before: List<VoiceLine>, told: String) = LiveSetup(
             model = settings.model,
-            speed = settings.speed,
             voice = settings.voiceFor(botName),
             instructions = PersonaBuilder.instructionsFor(
                 settings.nameFor(botName), role, settings, soulNote = soul(), clock = CallContext.clock(System.currentTimeMillis()),
-                before = if (settings.model.takesHistory) "" else CallContext.told(before),
+                before = told,
             ),
             handOff = settings.handOff,
             resumeHandle = handle,
-            withHistory = settings.model.takesHistory && before.isNotEmpty(),
+            withHistory = before.isNotEmpty(),
             languageCode = settings.languageCode(),
         )
         val apiKey = key.get()
@@ -380,9 +380,10 @@ class LiveController private constructor(
                 scope.launch {
                     val known = remembered()
                     if (!isCurrentSocket(cleanedUp, generation, callGeneration, socket, created)) return@launch
-                    // A resumed session still has all of it.
-                    before = if (handle == null) known else emptyList()
-                    created?.send(LiveProtocol.setup(config(before)))
+                    // A resumed session still has its turns, but not the instructions it was set up with.
+                    val told = if (settings.model.takesHistory) "" else CallContext.told(if (handle == null) known else memory?.lines.orEmpty())
+                    before = if (settings.model.takesHistory && handle == null) known else emptyList()
+                    created?.send(LiveProtocol.setup(config(before, told)))
                 }
             },
             onText = { text ->
@@ -412,7 +413,7 @@ class LiveController private constructor(
                         LiveEvent.TurnComplete -> captions.endTurn()
                         LiveEvent.SetupComplete -> {
                             VoiceTrace.mark(CONNECTED)
-                            if (settings.model.takesHistory && before.isNotEmpty()) created?.send(LiveProtocol.history(before))
+                            if (before.isNotEmpty()) created?.send(LiveProtocol.history(before))
                             if (!greeted) {
                                 greeted = true
                                 created?.send(LiveProtocol.textTurn(CallContext.opening(memory ?: CallContext.Memory(), System.currentTimeMillis())))

@@ -62,6 +62,15 @@ class CallContextTest {
     }
 
     @Test
+    fun `pictures are left out, and an answer that was only one says nothing`() {
+        val chat = AssistantState(history = listOf(
+            HistoryRow(HistoryRole.USER, "@image:/home/me/secret/a.png\n이거 뭐야?"), HistoryRow(HistoryRole.ASSISTANT, "![그림](/home/me/secret/b.png)"),
+            HistoryRow(HistoryRole.USER, "고마워"),
+        ))
+        assertThat(CallContext.of(chat).lines).containsExactly(VoiceLine(Speaker.ME, "이거 뭐야?\n고마워"))
+    }
+
+    @Test
     fun `it stays inside its budget and drops the oldest first`() {
         val lines = (1..60).map { VoiceLine(if (it % 2 == 0) Speaker.BOT else Speaker.ME, "$it " + "가".repeat(900)) }
         val kept = CallContext.newest(lines)

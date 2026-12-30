@@ -37,7 +37,6 @@ class VoicePreview(context: Context, private val key: GeminiKey) {
         audio.setSpeed(settings.speed)
         val config = LiveSetup(
             model = settings.model,
-            speed = settings.speed,
             voice = settings.voiceFor(botName),
             instructions = PersonaBuilder.instructionsFor(botName, null, settings),
             handOff = false,

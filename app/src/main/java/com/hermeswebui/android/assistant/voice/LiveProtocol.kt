@@ -44,12 +44,6 @@ sealed interface LiveEvent {
 data class LiveSetup(
     val model: LiveModel = LiveModel.DEFAULT,
     val voice: Voice = Voice.DEFAULT,
-    /**
-     * Speaking rate. The server accepts `speechConfig.speed` but measured 0.8 vs 1.5 changed a sentence's
-     * duration by only 8% (tools/spike_05_speed.py), so the audible speed is applied by the player
-     * ([LiveAudio.setSpeed]); the field is still sent in case the server starts honouring it.
-     */
-    val speed: Float = 1.0f,
     val instructions: String = "",
     val handOff: Boolean = true,
     /** Whether the tool is declared so the model can keep talking while Hermes works. */
@@ -93,8 +87,7 @@ object LiveProtocol {
             .put("speechConfig", JSONObject()
                 .put("languageCode", config.languageCode)
                 .put("voiceConfig", JSONObject()
-                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", config.voice.id)))
-                .apply { if (config.speed != 1.0f) put("speed", config.speed.toDouble()) })
+                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", config.voice.id))))
         config.model.thinking?.let { generation.put("thinkingConfig", JSONObject().put("thinkingLevel", it)) }
 
         val payload = JSONObject()
@@ -143,7 +136,8 @@ object LiveProtocol {
      */
     fun history(lines: List<VoiceLine>): String = JSONObject()
         .put("clientContent", JSONObject()
-            .put("turns", JSONArray(lines.map { line ->
+            // A chat may begin with the bot, such as one it wrote in by itself; the turns begin with the person.
+            .put("turns", JSONArray((if (lines.firstOrNull()?.speaker == Speaker.BOT) listOf(VoiceLine(Speaker.ME, "(앞부분 생략)")) + lines else lines).map { line ->
                 JSONObject()
                     .put("role", if (line.speaker == Speaker.ME) "user" else "model")
                     .put("parts", JSONArray().put(JSONObject().put("text", line.text)))
