@@ -1,0 +1,488 @@
+package com.hermeswebui.android.assistant
+
+import com.hermeswebui.android.webapp.Decision
+import com.hermeswebui.android.webapp.GatewayEvent
+import com.hermeswebui.android.webapp.GatewayProtocol
+import com.hermeswebui.android.webapp.RpcId
+import com.hermeswebui.android.webapp.TurnOutcome
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+
+/** One frame of the assistant's own gateway socket, reduced to what the panel shows. */
+sealed interface AssistantFrame {
+    /** `gateway.ready`; [authority] is the canonical session-authority contract. */
+    data class Ready(val authority: Boolean) : AssistantFrame
+
+    /** The answer to one of the panel's calls. Fields the reply does not carry are null. */
+    data class Reply(
+        val id: Int,
+        val errorCode: Int? = null,
+        val errorMessage: String? = null,
+        val sessionId: String? = null,
+        val storedId: String? = null,
+        val running: Boolean? = null,
+        /** `session.resume` status (e.g. "complete", "error", "interrupted", "idle", "running"). */
+        val status: String? = null,
+        /** `session.resume`: the requests still waiting for an answer; null when the server does not say. */
+        val openRequests: List<GatewayEvent.PromptRequest>? = null,
+        /** Which run of the chat the reply is about; a canonical server wants it named to stop or correct that run. */
+        val generation: Int? = null,
+        /** `session.resume`: names the event stream [AssistantProtocol.eventsSince] reads. */
+        val epoch: String? = null,
+        /** `session.resume` of a legacy server: the running answer as far as it is written. */
+        val inflight: String? = null,
+        /** `profiles.describe`의 SOUL.md 본문. 앱은 읽기만 한다. */
+        val soul: String? = null,
+        /** The newest assistant text of a transcript reply, and the user text it answered. */
+        val lastAnswer: String? = null,
+        val lastQuestion: String? = null,
+        /** An image upload's answer: whether it was attached, its server path and type. */
+        val attached: Boolean? = null,
+        val path: String? = null,
+        val mime: String? = null,
+        /** A transcript reply's rows, oldest first. */
+        val history: List<HistoryRow>? = null,
+        /** A `profiles.list` answer. */
+        val profiles: List<ProfileRow>? = null,
+        /** A `profiles.get_asset` answer's image, as a data URL. */
+        val asset: String? = null,
+        /** The whole `result` object, for replies read by their own fields (slash commands). */
+        val result: JSONObject? = null,
+        /** An error's `data` object (`groups.send` marks a refusal that posted nothing `admitted: false`). */
+        val errorData: JSONObject? = null,
+    ) : AssistantFrame {
+        val ok: Boolean get() = errorCode == null && errorMessage == null
+    }
+
+    data class Started(val sessionId: String, val at: ReplayCursor? = null, val generation: Int? = null) : AssistantFrame
+
+    /** The server stopped sending this chat's events because the phone fell behind; the chat has to be resumed. */
+    data class Gap(val sessionId: String) : AssistantFrame
+
+    /**
+     * A reply chunk. [segment] and [offset] (UTF-16 units of the segment already sent) let a chunk the
+     * server sends again be dropped.
+     */
+    data class Delta(val sessionId: String, val text: String, val segment: Int?, val offset: Int?, val at: ReplayCursor? = null,
+        val generation: Int? = null) : AssistantFrame
+
+    data class Completed(val sessionId: String, val outcome: TurnOutcome, val text: String?, val error: String?) : AssistantFrame
+
+    data class Request(val request: GatewayEvent.PromptRequest) : AssistantFrame
+
+    /** The server withdrew requests: one id, or every approval with [requestIds] (empty is all of them). */
+    data class Withdrawn(val sessionId: String, val rpcId: RpcId?, val requestIds: Set<String>?) : AssistantFrame
+
+    /** A request only a window showing the session can answer; the panel declines it. */
+    data class WindowRequest(val rpcId: RpcId) : AssistantFrame
+
+    /** `groups.changed` broadcast; [roomIds] is null on process-wide changes (every open room re-reads). */
+    data class GroupsChanged(val roomIds: Set<String>?) : AssistantFrame
+}
+
+/**
+ * The gateway calls the panel makes (hermes-agent `apps/shared/src/gateway-contract.generated.ts`).
+ * Canonical servers (`session_authority`) and legacy `hermes serve` take slightly different params.
+ */
+/** A place in a chat's event stream. A new [epoch] (the server restarted) counts from the beginning again. */
+data class ReplayCursor(val epoch: String, val seq: Long)
+
+/** The answer being written as `session.events.since` repeats it; [fromStart] when its beginning is in it. */
+data class Replay(val deltas: List<AssistantFrame.Delta>, val fromStart: Boolean)
+
+/** One signed-in provider and the models it serves. */
+data class CatalogProvider(val slug: String, val name: String, val models: List<AssistantModel>)
+
+object AssistantProtocol {
+    /** A pre-admission refusal of an unknown param (4000) or a capability (4094): safe to resend without it. */
+    val PRE_ADMISSION_CODES = setOf(4000, 4094)
+    private val WINDOW_OWNED = setOf("preview.read", "preview.act", "terminal.read", "window.read", "tour")
+
+    fun capabilities(id: Int): String = call(id, "client.capabilities", JSONObject().put("server_requests", true))
+
+    /** [setup] pins this chat's model and reasoning only; Hermes's own settings are left as they are. */
+    fun create(id: Int, authority: Boolean, requestId: String, setup: ChatSetup = ChatSetup(), profile: String? = null): String =
+        call(id, "session.create", profile, JSONObject().apply {
+            if (authority) put("request_id", requestId) else put("idempotency_key", requestId)
+            setup.model?.let { put("model", it.model).put("provider", it.provider) }
+            setup.effort?.let { put("reasoning_effort", it) }
+        })
+
+    /**
+     * Canonical servers take uploaded photos as `attachments` (path and type). A legacy server keeps
+     * them queued on the session from `image.attach_bytes` and its replies carry no type, so none are named.
+     */
+    fun submit(id: Int, sessionId: String, text: String, submissionId: String?, images: List<ImageAttachment> = emptyList(),
+               profile: String? = null, surface: String? = null): String {
+        val attachments = images.filter { it.path != null && it.mime != null }
+        return call(id, "prompt.submit", profile, JSONObject().put("session_id", sessionId).put("text", text).apply {
+            if (submissionId != null) put("submission_id", submissionId)
+            if (surface != null) put("surface", surface)
+            if (attachments.isNotEmpty()) put("attachments", JSONArray(attachments.map { JSONObject().put("path", it.path).put("mime", it.mime) }))
+        })
+    }
+
+    fun attachImage(id: Int, sessionId: String, base64: String, filename: String, profile: String? = null): String =
+        call(id, "image.attach_bytes", profile, JSONObject().put("session_id", sessionId).put("content_base64", base64).put("filename", filename))
+
+    /** Reattaches to [storedId] after a reconnect; the transcript tells how a turn ended while away. */
+    fun resume(id: Int, authority: Boolean, storedId: String, profile: String? = null): String =
+        call(id, "session.resume", profile, JSONObject().put("session_id", storedId)
+            .apply { if (!authority) put("inline_images", false) })
+
+    /** Everything the chat's stream had after [seq], so what was written while the phone was away is not lost. */
+    fun eventsSince(id: Int, sessionId: String, epoch: String, seq: Long, profile: String? = null): String =
+        call(id, "session.events.since", profile, JSONObject().put("session_id", sessionId).put("last_seen", seq).put("replay_epoch", epoch))
+
+    /** The running answer's part of an [eventsSince] reply; null when the server no longer has the events. */
+    fun replay(result: JSONObject?): Replay? {
+        if (result == null || result.opt("snapshot_required") == true) return null
+        val events = result.optJSONArray("events") ?: return null
+        val deltas = mutableListOf<AssistantFrame.Delta>()
+        var fromStart = false
+        for (index in 0 until events.length()) {
+            val event = events.optJSONObject(index) ?: continue
+            when (text(event, "type")) {
+                // The stream also holds the chat's earlier answers; only the last one is running.
+                "message.start" -> {
+                    deltas.clear()
+                    fromStart = true
+                }
+                "message.delta" -> delta(event)?.let(deltas::add)
+            }
+        }
+        return Replay(deltas, fromStart)
+    }
+
+    private fun delta(params: JSONObject): AssistantFrame.Delta? {
+        val payload = params.optJSONObject("payload") ?: return null
+        val sessionId = text(params, "session_id") ?: text(payload, "session_id") ?: return null
+        val chunk = (payload.opt("text") as? String)?.takeIf { it.isNotEmpty() } ?: return null
+        return AssistantFrame.Delta(sessionId, chunk, int(payload, "segment"), int(payload, "offset"), cursor(params), int(params, "execution_generation"))
+    }
+
+    private fun cursor(params: JSONObject): ReplayCursor? =
+        (params.opt("seq") as? Number)?.toLong()?.let { seq -> text(params, "replay_epoch")?.let { ReplayCursor(it, seq) } }
+
+    /** `command.dispatch` refuses a built-in it does not run itself with this code; `slash.exec` runs it. */
+    const val NOT_DISPATCHABLE = 4018
+
+    /** Every slash command of [profile]: built-ins, user and plugin commands, and skills. */
+    fun commandsCatalog(id: Int, sessionId: String?, profile: String? = null): String =
+        call(id, "commands.catalog", profile, JSONObject().apply { sessionId?.let { put("session_id", it) } })
+
+    fun commandDispatch(id: Int, sessionId: String, name: String, arg: String, profile: String? = null): String =
+        call(id, "command.dispatch", profile, JSONObject().put("session_id", sessionId).put("name", name).put("arg", arg))
+
+    fun slashExec(id: Int, sessionId: String, command: String, profile: String? = null): String =
+        call(id, "slash.exec", profile, JSONObject().put("session_id", sessionId).put("command", command.trim()))
+
+    /**
+     * The menu rows of a `commands.catalog` result, by kind: skills, plugin commands, user commands, then
+     * the built-ins. Each kind is in alphabetical order, and each name appears once.
+     */
+    fun slashCatalog(result: JSONObject): List<SlashItem> {
+        val described = mutableMapOf<String, String>()
+        result.optJSONArray("pairs")?.let { pairs ->
+            for (i in 0 until pairs.length()) {
+                val pair = pairs.optJSONArray(i) ?: continue
+                val name = (pair.opt(0) as? String)?.takeIf { it.startsWith("/") } ?: continue
+                described.putIfAbsent(name, (pair.opt(1) as? String).orEmpty())
+            }
+        }
+        val kinds = linkedMapOf(SLASH_SKILLS to mutableListOf<SlashItem>(), SLASH_PLUGINS to mutableListOf(), SLASH_USER to mutableListOf(), SLASH_BUILT_IN to mutableListOf())
+        val seen = mutableSetOf<String>()
+        fun add(name: String, text: String, kind: String) {
+            if (seen.add(name)) kinds.getValue(kind) += SlashItem(name, text, kind)
+        }
+        result.optJSONObject("skills")?.keys()?.forEach { key ->
+            val name = if (key.startsWith("/")) key else "/$key"
+            add(name, described[name].orEmpty().ifEmpty { "Skill" }, SLASH_SKILLS)
+        }
+        val categories = result.optJSONArray("categories")
+        for (c in 0 until (categories?.length() ?: 0)) {
+            val group = categories?.optJSONObject(c) ?: continue
+            val kind = when (group.opt("name")) { "Plugin commands" -> SLASH_PLUGINS; "User commands" -> SLASH_USER; else -> SLASH_BUILT_IN }
+            val pairs = group.optJSONArray("pairs") ?: continue
+            for (i in 0 until pairs.length()) {
+                val pair = pairs.optJSONArray(i) ?: continue
+                val name = (pair.opt(0) as? String)?.takeIf { it.startsWith("/") } ?: continue
+                add(name, (pair.opt(1) as? String).orEmpty(), kind)
+            }
+        }
+        return kinds.values.flatMap { rows -> rows.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }) }
+    }
+
+    const val SLASH_SKILLS = "스킬"
+    const val SLASH_PLUGINS = "플러그인"
+    const val SLASH_USER = "내 명령"
+    const val SLASH_BUILT_IN = "기본 명령"
+
+    /** The rows whose name or description contains what follows the `/`, in the menu's own order. */
+    fun filterSlash(items: List<SlashItem>, typed: String): List<SlashItem> {
+        val query = typed.removePrefix("/").trim()
+        if (query.isEmpty()) return items
+        return items.filter { it.name.contains(query, ignoreCase = true) || it.description.contains(query, ignoreCase = true) }
+    }
+
+    /** Stops the running answer. [generation] says which run is meant; a canonical server refuses the call without it. */
+    fun interrupt(id: Int, sessionId: String, profile: String? = null, generation: Int? = null): String =
+        call(id, "session.interrupt", profile, JSONObject().put("session_id", sessionId).apply { if (generation != null) put("execution_generation", generation) })
+
+    /**
+     * Gives the running answer something more to go by. While the model writes, only what it is writing is
+     * given up and it goes on with [text]; during a tool it is told once the tool is done.
+     */
+    fun redirect(id: Int, sessionId: String, text: String, profile: String? = null, generation: Int? = null): String =
+        call(id, "session.redirect", profile, JSONObject().put("session_id", sessionId).put("text", text)
+            .apply { if (generation != null) put("execution_generation", generation) })
+
+    /** Whether the running answer took the [redirect]. */
+    fun redirected(reply: AssistantFrame.Reply): Boolean = reply.ok && reply.result?.opt("status").let { it == "redirected" || it == "queued" }
+
+    /** The bots: this server's own profile first, then every profile it serves. */
+    fun listProfiles(id: Int): String = call(id, "profiles.list", JSONObject().put("include_sessions", true))
+
+    /** `profiles.describe` 읽기 전용: SOUL.md 본문을 받아 온다(앱은 쓰지 않는다). */
+    fun describeProfile(id: Int, profile: String?, name: String): String =
+        call(id, "profiles.describe", profile, JSONObject().put("name", name))
+
+    fun avatar(id: Int, profile: String): String =
+        call(id, "profiles.get_asset", JSONObject().put("asset", "avatar").put("name", profile))
+
+    fun approval(request: GatewayEvent.ApprovalRequested, allow: Boolean): String? =
+        GatewayProtocol.choiceFor(if (allow) Decision.ALLOW else Decision.DENY, request.choices)
+            ?.let { GatewayProtocol.encodeApprovalAnswer(request.rpcId, it) }
+
+    /** Encodes a clarify response for [request]; returns null if no question carries a valid qid or answer. */
+    fun clarifyAnswer(request: GatewayEvent.ClarifyRequested, answers: Map<String, String>): String? {
+        val validQids = request.questions.mapNotNull { it.qid }.toSet()
+        if (validQids.isEmpty()) return null
+        val filtered = linkedMapOf<String, String>()
+        for (qid in validQids) {
+            val value = answers[qid]?.trim()
+            if (!value.isNullOrEmpty()) filtered[qid] = value
+        }
+        if (filtered.isEmpty()) return null
+        return GatewayProtocol.encodeClarifyAnswers(request.rpcId, filtered)
+    }
+
+    fun notShown(rpcId: RpcId): String = GatewayProtocol.encodeNotShown(rpcId)
+
+    fun ping(id: String): String = GatewayProtocol.encodePing(id)
+
+    /** [profile] routes the call to another profile the server serves; null is the server's own. */
+    private fun call(id: Int, method: String, profile: String?, params: JSONObject): String =
+        call(id, method, if (profile.isNullOrEmpty()) params else params.put("profile", profile))
+
+    /** A call as [params] have it, for what has no name of its own here. */
+    fun request(id: Int, method: String, params: JSONObject): String = call(id, method, params)
+
+    private fun call(id: Int, method: String, params: JSONObject): String =
+        JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params).toString()
+
+    fun parse(raw: String): AssistantFrame? {
+        val frame = runCatching { JSONTokener(raw).nextValue() as? JSONObject }.getOrNull() ?: return null
+        val method = frame.opt("method") as? String
+        if (method == null) return parseReply(frame)
+        if (method in WINDOW_OWNED) return RpcId.of(frame.opt("id"))?.let(AssistantFrame::WindowRequest)
+        val params = frame.optJSONObject("params")
+        if (method == "event" && params != null) {
+            val payload = params.optJSONObject("payload") ?: JSONObject()
+            val sessionId = text(params, "session_id") ?: text(payload, "session_id")
+            when (text(params, "type")) {
+                "gateway.ready" -> return AssistantFrame.Ready(payload.opt("session_authority") == true)
+                "message.start" -> return sessionId?.let { AssistantFrame.Started(it, cursor(params), int(params, "execution_generation")) }
+                "message.delta" -> return delta(params)
+                "session.replay_gap" -> return sessionId?.let(AssistantFrame::Gap)
+                "groups.changed" -> {
+                    val arr = payload.optJSONArray("room_ids")
+                    val roomIds = if (arr == null) null else (0 until arr.length()).mapNotNull {
+                        (arr.opt(it) as? String)?.takeIf { id -> id.isNotBlank() }
+                    }.toSet()
+                    return AssistantFrame.GroupsChanged(roomIds)
+                }
+            }
+        }
+        return when (val event = GatewayProtocol.parseInbound(frame)) {
+            is GatewayEvent.TurnEnded -> AssistantFrame.Completed(event.sessionId, event.outcome, event.text, event.error)
+            is GatewayEvent.PromptRequest -> AssistantFrame.Request(event)
+            is GatewayEvent.RequestCancelled -> AssistantFrame.Withdrawn(event.sessionId, event.rpcId, null)
+            is GatewayEvent.ApprovalCancelled -> AssistantFrame.Withdrawn(event.sessionId, null, event.requestIds)
+            else -> null
+        }
+    }
+
+    private fun parseReply(frame: JSONObject): AssistantFrame.Reply? {
+        val id = when (val rawId = frame.opt("id")) {
+            is Int -> rawId
+            is Number -> rawId.toInt()
+            is String -> rawId.toIntOrNull()
+            else -> null
+        } ?: return null
+        frame.optJSONObject("error")?.let { error ->
+            return AssistantFrame.Reply(id, errorCode = (error.opt("code") as? Number)?.toInt() ?: -1, errorMessage = text(error, "message"),
+                errorData = error.optJSONObject("data"))
+        }
+        val result = frame.optJSONObject("result") ?: return AssistantFrame.Reply(id)
+        val info = result.optJSONObject("info") ?: JSONObject()
+        val messages = result.optJSONArray("messages")
+        val lastAnswer = lastText(messages, "assistant")
+        return AssistantFrame.Reply(
+            id,
+            sessionId = text(result, "session_id"),
+            storedId = text(result, "stored_session_id") ?: text(result, "session_key") ?: text(info, "stored_session_id"),
+            running = (result.opt("running") as? Boolean) ?: (info.opt("running") as? Boolean),
+            status = text(result, "status") ?: text(info, "status"),
+            openRequests = result.optJSONArray("open_requests")?.let { open ->
+                (0 until open.length()).mapNotNull { index -> open.optJSONObject(index)?.let(GatewayProtocol::parseInbound) as? GatewayEvent.PromptRequest }
+            },
+            generation = int(result, "execution_generation"),
+            epoch = text(result, "replay_epoch"),
+            inflight = result.optJSONObject("inflight")?.let { text(it, "assistant") },
+            lastAnswer = lastAnswer?.first,
+            lastQuestion = lastText(messages, "user", before = lastAnswer?.second)?.first,
+            attached = result.opt("attached") as? Boolean,
+            path = text(result, "path"),
+            mime = text(result, "mime"),
+            history = messages?.let(::history),
+            profiles = result.optJSONArray("profiles")?.let(::profiles),
+            asset = (result.opt("data") as? String)?.takeIf { result.opt("found") == true && it.startsWith("data:image/") },
+            soul = text(result, "soul"),
+            result = result,
+            errorMessage = if (result.opt("attached") == false) text(result, "message") ?: "사진을 올리지 못했어요" else null,
+        )
+    }
+
+    /** The newest [role] row with text, optionally before index [before], with its index. */
+    private fun lastText(messages: JSONArray?, role: String, before: Int? = null): Pair<String, Int>? {
+        if (messages == null) return null
+        for (index in (minOf(before ?: messages.length(), messages.length()) - 1) downTo 0) {
+            val row = messages.optJSONObject(index) ?: continue
+            if (row.opt("role") != role) continue
+            val value = text(row, "text") ?: (row.opt("content") as? String)?.takeIf { it.isNotBlank() } ?: continue
+            return value to index
+        }
+        return null
+    }
+
+    /**
+     * The favourite models in Hermes's shared UI preferences (`/api/ui-preferences`), in starred order.
+     * The value is a JSON array of `provider::model` keys, stored as text.
+     */
+    fun favourites(preferences: JSONObject): List<AssistantModel> {
+        val raw = preferences.optJSONObject("values")?.opt(FAVOURITES_KEY) ?: return emptyList()
+        val keys = when (raw) {
+            is JSONArray -> raw
+            is String -> runCatching { JSONTokener(raw).nextValue() as? JSONArray }.getOrNull()
+            else -> null
+        } ?: return emptyList()
+        return (0 until keys.length()).mapNotNull { (keys.opt(it) as? String)?.let(AssistantModel::parse) }.distinct()
+    }
+
+    /** The signed-in providers' models from `/api/model/options`, in the server's order. */
+    fun catalog(options: JSONObject): List<CatalogProvider> {
+        val providers = options.optJSONArray("providers") ?: return emptyList()
+        return (0 until providers.length()).mapNotNull { index ->
+            val row = providers.optJSONObject(index) ?: return@mapNotNull null
+            val slug = text(row, "slug") ?: return@mapNotNull null
+            if (row.opt("authenticated") == false) return@mapNotNull null
+            val unavailable = strings(row.optJSONArray("unavailable_models")).toSet()
+            val models = strings(row.optJSONArray("models")).filter { it !in unavailable }.distinct()
+            if (models.isEmpty()) null else CatalogProvider(slug, text(row, "name") ?: slug, models.map { AssistantModel(slug, it) })
+        }
+    }
+
+    private fun profiles(rows: JSONArray): List<ProfileRow> = (0 until rows.length()).mapNotNull { index ->
+        val row = rows.optJSONObject(index) ?: return@mapNotNull null
+        val name = text(row, "name") ?: return@mapNotNull null
+        // The name the Bots tab shows, else the profile's display name, else its id.
+        val title = row.optJSONObject("ui_meta")?.optJSONObject("hermes-bots")?.let { text(it, "title") } ?: text(row, "display_name")
+        val standing = row.optJSONObject("canonical_session")?.let { chat ->
+            text(chat, "id")?.let { id ->
+                ChatRow(id, title ?: name, text(chat, "preview")?.let(AssistantMarkdown::plain)?.take(MAX_PREVIEW),
+                    (chat.opt("last_active") as? Number)?.toDouble()?.takeIf { it > 0 }, pinned = true, profile = name, defaultProfile = index == 0,
+                    kind = ChatKind.BOT)
+            }
+        }
+        ProfileRow(name, title ?: name, own = index == 0, hasAvatar = row.opt("has_avatar") != false, chat = standing)
+    }.distinctBy { it.name }
+
+    /**
+     * The recent chats of every profile, from the Webapp's own sidebar feed
+     * (`/api/profiles/sessions/sidebar`): the same list on every client, whichever chats are open.
+     */
+    fun sidebar(reply: JSONObject): List<ChatRow>? {
+        if (reply.optJSONObject("recents")?.optJSONArray("sessions") == null) return null
+        fun slice(name: String, kind: ChatKind) = rows(reply.optJSONObject(name)?.optJSONArray("sessions"), kind)
+        return (slice("recents", ChatKind.CHAT) + slice("messaging", ChatKind.MESSAGING) + slice("cron", ChatKind.CRON))
+            .distinctBy { it.profile to it.id }
+    }
+
+    /** The archived chats of every profile (`/api/profiles/sessions?archived=only`), newest first. */
+    fun archived(reply: Any?): List<ChatRow>? =
+        (reply as? JSONObject)?.optJSONArray("sessions")?.let { rows(it, ChatKind.CHAT) }?.sortedByDescending { it.lastActiveAt ?: 0.0 }
+
+    const val ARCHIVED_PATH = "/api/profiles/sessions?archived=only&profile=all&limit=200&min_messages=1"
+
+    private fun rows(rows: JSONArray?, kind: ChatKind): List<ChatRow> {
+        rows ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val id = text(row, "id") ?: return@mapNotNull null
+            ChatRow(
+                id = id,
+                title = text(row, "title"),
+                preview = text(row, "preview")?.let(AssistantMarkdown::plain)?.take(MAX_PREVIEW),
+                lastActiveAt = ((row.opt("last_active") ?: row.opt("started_at")) as? Number)?.toDouble(),
+                // The server's `is_active` only says the chat was used in the last five minutes; whether an
+                // answer is being written is known to the app itself (see AssistantController).
+                running = false,
+                pinned = row.opt("pinned") == true,
+                profile = text(row, "profile"),
+                defaultProfile = row.opt("is_default_profile") != false,
+                kind = kind,
+                source = text(row, "source").takeIf { kind == ChatKind.MESSAGING },
+                unread = row.opt("unread") == true,
+            )
+        }
+    }
+
+    /**
+     * What the Webapp leaves out of its own chat list (`SIDEBAR_EXCLUDED_SOURCES`): editor, cron, kanban,
+     * one-shot, subagent and tool runs, and every messaging platform's threads. They are not chats to reopen.
+     */
+    private val NOT_CHATS = listOf("acp", "cron", "kanban", "oneshot", "subagent", "tool", "telegram", "discord", "slack", "mattermost",
+        "matrix", "signal", "whatsapp", "bluebubbles", "photon", "homeassistant", "email", "sms", "webhook", "api_server", "weixin",
+        "wecom", "qqbot", "yuanbao", "dingtalk", "feishu")
+
+    /** The messaging slice is everything but cron runs and chats started in an app. */
+    private val NOT_MESSAGING = listOf("cron", "acp", "cli", "codex", "desktop", "gateway", "kanban", "local", "oneshot", "tui")
+
+    val SIDEBAR_PATH = "/api/profiles/sessions/sidebar?recents_profile=all&recents_limit=200&cron_limit=50&messaging_limit=100" +
+        "&recents_exclude=" + NOT_CHATS.joinToString(",") + "&messaging_exclude=" + NOT_MESSAGING.joinToString(",")
+
+    /** The display rows the server projects from a stored transcript; rows with nothing to show are skipped. */
+    /** The user's and the bot's own words of a stored transcript; tool rows and empty rows are left out. */
+    private fun history(rows: JSONArray): List<HistoryRow> = (0 until rows.length()).mapNotNull { index ->
+        val row = rows.optJSONObject(index) ?: return@mapNotNull null
+        val role = when (row.opt("role")) {
+            "user" -> HistoryRole.USER
+            "assistant" -> HistoryRole.ASSISTANT
+            else -> return@mapNotNull null
+        }
+        (text(row, "text") ?: text(row, "content"))?.let { HistoryRow(role, it, AssistantClock.normalize(row.opt("timestamp"))) }
+    }
+
+    private const val MAX_PREVIEW = 160
+
+    private fun strings(array: JSONArray?): List<String> =
+        if (array == null) emptyList() else (0 until array.length()).mapNotNull { (array.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
+
+    private const val FAVOURITES_KEY = "hermes.desktop.favorite-models"
+
+    private fun text(obj: JSONObject, name: String): String? = (obj.opt(name) as? String)?.takeIf { it.isNotBlank() }
+
+    private fun int(obj: JSONObject, name: String): Int? = (obj.opt(name) as? Number)?.toInt()
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The native chats coming back from under Settings. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="360" android:interpolator="@anim/ease_settle">
+    <translate android:fromXDelta="-8%p" android:toXDelta="0" />
+    <alpha android:fromAlpha="0.6" android:toAlpha="1" android:duration="240" />
+</set>

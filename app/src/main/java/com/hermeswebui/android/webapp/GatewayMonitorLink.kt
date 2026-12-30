@@ -1,0 +1,558 @@
+package com.hermeswebui.android.webapp
+
+import android.os.Handler
+import android.os.PowerManager
+import android.os.SystemClock
+import android.webkit.CookieManager
+import android.content.Context
+import java.security.MessageDigest
+import java.net.URI
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+
+/** The configured server's gateway endpoints, under its base path. */
+data class MonitorEndpoint(val origin: String, val ticketUrl: String, val socketUrl: String) {
+    /** A server API address under the same base path as the ticket endpoint, e.g. `/api/ui-preferences`. */
+    fun api(path: String): String = ticketUrl.substringBefore("/api/webapp/") + path
+
+    companion object {
+        fun from(serverUrl: String): MonitorEndpoint? {
+            val uri = runCatching { URI(serverUrl.trim()) }.getOrNull() ?: return null
+            val scheme = uri.scheme?.lowercase() ?: return null
+            val host = uri.host ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val authority = if (uri.port == -1) host else "$host:${uri.port}"
+            val base = uri.rawPath.orEmpty().trimEnd('/')
+            val socketScheme = if (scheme == "https") "wss" else "ws"
+            return MonitorEndpoint(
+                origin = "$scheme://$authority",
+                ticketUrl = "$scheme://$authority$base/api/webapp/socket-ticket?socket=gateway",
+                socketUrl = "$socketScheme://$authority$base/api/ws?native_dial=browser",
+            )
+        }
+    }
+}
+
+/**
+ * The monitor's sockets and timers. It decides nothing: it runs the reducer's monitor effects and
+ * reports each callback, tagged with its attempt, through [deliver] on [handler]'s thread.
+ */
+internal class GatewayMonitorLink(
+    context: Context,
+    private val handler: Handler,
+    /** How far the groups were read on this phone's screens, and their texts as people read them. */
+    roomsRead: () -> Map<String, Long> = { emptyMap() },
+    roomText: (com.hermeswebui.android.assistant.RoomRow, String) -> String = { _, text -> text },
+    private val roomSpoke: (GatewayEvent.GroupMessage) -> Unit = {},
+    private val deliver: (WebappInput) -> Unit,
+) {
+    private val sockets = SignInGate.socketClient(PING_INTERVAL_S)
+    private val powerManager = runCatching { context.getSystemService(PowerManager::class.java) }.getOrNull()
+
+    private var gen = -1
+    private var endpoint: MonitorEndpoint? = null
+    private var cookieUrl: String? = null
+    private var cookie: String? = null
+    private var mintCall: SignInGate.Handle? = null
+    private var refreshCall: SignInGate.Handle? = null
+    private var refreshedAt = 0L
+    private var refreshAttemptAt = 0L
+    private var socket: WebSocket? = null
+    private val preferences = context.getSharedPreferences("hermes_monitor_cursors", Context.MODE_PRIVATE)
+    private var cursorKey: String? = null
+    private val saveCursors = Runnable { persistCursors() }
+    private var sessionAuthority = false
+    private val watermarks = linkedMapOf<String, Long>()
+    private var replayCursors = emptyMap<String, Pair<Long, String>>()
+    private val sessionEpochs = mutableMapOf<String, String>()
+    private var replayEpoch: String? = null
+    private var nextReplayId = -2
+    private val replayRequests = mutableMapOf<Int, Pair<String, Boolean>>()
+    /** Calls of [rooms] on their way, by request id. */
+    private val asked = mutableMapOf<Int, (JSONObject?) -> Unit>()
+    private val rooms = RoomWatch(
+        send = { method, params, reply ->
+            val id = nextReplayId--
+            val request = JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params)
+            if (socket?.send(request.toString()) == true) asked[id] = reply
+        },
+        later = { delay, run -> handler.postDelayed(run, delay) },
+        read = roomsRead,
+        readable = roomText,
+        deliver = {
+            roomSpoke(it)
+            deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
+            scheduleCursorSave()
+        },
+    )
+    /** The server says when a chat or a group moved, so looking for running chats is only a backstop. */
+    private var changeEvents = false
+    private var polledAt = 0L
+    /** The stored ids of the chats this socket is attached to: their news comes by itself. */
+    private val attached = mutableSetOf<String>()
+    private val pollActive = object : Runnable {
+        override fun run() {
+            val activeSocket = socket ?: return
+            polledAt = SystemClock.elapsedRealtime()
+            val sent = activeSocket.send("""{"jsonrpc":"2.0","id":-1,"method":"session.active_list","params":{}}""")
+            if (!sent) {
+                deliver(WebappInput.MonitorClosed(gen))
+                return
+            }
+            val interactive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
+            handler.removeCallbacks(this)
+            handler.postDelayed(this, activePollIntervalMs(interactive, changeEvents))
+        }
+    }
+    private val deadlines = mutableMapOf<String, Runnable>()
+    private val answerDeadlines = mutableMapOf<RpcId, Runnable>()
+    private val retry = Runnable { deliver(WebappInput.RetryDue(gen)) }
+    private val ping = object : Runnable {
+        override fun run() {
+            if (socket == null) return
+            // OkHttp's protocol-level ping keeps the socket alive; this timer only checks whether the
+            // 6-hour sign-in refresh is due without sending duplicate app pings.
+            refreshSignInIfDue()
+            handler.postDelayed(this, SIGN_IN_LOOK_MS)
+        }
+    }
+
+    /** Mints a one-use ticket with the page's cookie; [cookie] is read now, on the main thread. */
+    fun mint(gen: Int, serverUrl: String?, cookie: String?) {
+        close(this.gen)
+        this.gen = gen
+        val target = serverUrl?.let(MonitorEndpoint::from)
+        endpoint = target
+        val key = serverUrl?.let(::storageKey)
+        if (key != cursorKey) {
+            persistCursors()
+            cursorKey = key
+            watermarks.clear()
+            sessionEpochs.clear()
+            replayEpoch = null
+            rooms.clear()
+            loadCursors()
+        }
+        this.cookie = cookie
+        cookieUrl = serverUrl
+        if (target == null || serverUrl == null) {
+            post(WebappInput.TicketMinted(gen, null))
+            return
+        }
+        refreshedAt = SystemClock.elapsedRealtime()
+        refreshAttemptAt = 0L
+        mintCall = SignInGate.mint(target, serverUrl, cookie) { result ->
+            handler.post {
+                if (gen != this.gen) return@post
+                result.cookie?.let { this.cookie = it }
+                deliver(WebappInput.TicketMinted(gen, result.ticket, signedOut = result.signedOut))
+            }
+        }
+    }
+
+    /**
+     * A socket that stays up for a day makes no request, and the sign-in's refresh token expires after
+     * 24 hours unused. An unused ticket request every [SIGN_IN_REFRESH_MS] makes the gateway refresh it;
+     * [keepCookies] stores the result. Timed on the real clock, which also counts time asleep.
+     */
+    private fun refreshSignInIfDue() {
+        val target = endpoint ?: return
+        val url = cookieUrl ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!shouldRefreshSignIn(now, refreshedAt, refreshAttemptAt)) return
+        refreshAttemptAt = now
+        val currentGen = gen
+        refreshCall?.cancel()
+        refreshCall = SignInGate.mint(target, url, cookie) { result ->
+            handler.post {
+                if (currentGen != this.gen) return@post
+                result.cookie?.let { fresh -> cookie = fresh }
+                when {
+                    result.signedOut -> deliver(WebappInput.TicketMinted(currentGen, null, signedOut = true))
+                    result.ticket != null -> refreshedAt = SystemClock.elapsedRealtime()
+                }
+            }
+        }
+    }
+
+    fun dial(gen: Int, ticket: String) {
+        val target = endpoint ?: return post(WebappInput.MonitorClosed(gen))
+        if (gen != this.gen) return
+        replayCursors = watermarks.mapNotNull { (sid, seq) ->
+            (sessionEpochs[sid] ?: replayEpoch)?.let { sid to (seq to it) }
+        }.toMap()
+        val request = Request.Builder()
+            .url(target.socketUrl)
+            .header("Origin", target.origin)
+            .header("Sec-WebSocket-Protocol", "$PROTOCOL, $TICKET_PROTOCOL_PREFIX$ticket")
+            .apply { cookie?.takeIf { it.isNotBlank() }?.let { header("Cookie", it) } }
+            .build()
+        socket = sockets.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                keepCookies(gen, response)
+                handler.post {
+                    if (gen != this@GatewayMonitorLink.gen) return@post
+                    handler.removeCallbacks(ping)
+                    handler.postDelayed(ping, SIGN_IN_LOOK_MS)
+                    armDeadline("ready", gen)
+                    deliver(WebappInput.MonitorOpened(gen))
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                // Read once, here: an answer being written elsewhere sends many of these.
+                val response = runCatching { JSONObject(text) }.getOrNull() ?: return
+                if (response.opt("id") == -1 && response.optJSONObject("result") != null) {
+                    val events = GatewayProtocol.parseActiveSessions(response.optJSONObject("result") ?: return)
+                    handler.post {
+                        if (gen == this@GatewayMonitorLink.gen) events.forEach {
+                            deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
+                        }
+                    }
+                    return
+                }
+                val replayId = response.opt("id") as? Int
+                if (replayId != null && replayId < -1) {
+                    handler.post {
+                        if (gen != this@GatewayMonitorLink.gen) return@post
+                        asked.remove(replayId)?.let { reply -> return@post reply(response.optJSONObject("result")) }
+                        val (expected, baseline) = replayRequests.remove(replayId) ?: return@post
+                        val result = response.optJSONObject("result") ?: return@post
+                        val epoch = result.optString("replay_epoch").takeIf { it.isNotBlank() }
+                            ?: result.optString("epoch").takeIf { it.isNotBlank() } ?: return@post
+                        val events = result.optJSONArray("events") ?: return@post
+                        if (baseline || result.optBoolean("snapshot_required") || result.optBoolean("truncated")) {
+                            val latest = (result.opt("latest_seq") as? Number)?.toLong() ?: 0L
+                            if (sessionEpochs[expected] != epoch) watermarks.remove(expected)
+                            sessionEpochs[expected] = epoch
+                            if (expected !in watermarks || latest > (watermarks[expected] ?: 0L)) watermarks[expected] = latest
+                            scheduleCursorSave()
+                            return@post
+                        }
+                        if (replayCursors[expected]?.second != epoch) return@post
+                        for (i in 0 until events.length()) {
+                            val params = events.optJSONObject(i) ?: continue
+                            if (params.optString("session_id") != expected) continue
+                            val raw = JSONObject().put("method", "event").put("params", params).toString()
+                            GatewayProtocol.parseInbound(raw)?.let {
+                                deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
+                            }
+                            recordWatermark(params)
+                        }
+                    }
+                    return
+                }
+                val frame = GatewayProtocol.parseMonitorFrame(response)
+                if (frame == null) {
+                    val params = response.optJSONObject("params")
+                    if (response.optString("method") == "event" && params != null) {
+                        handler.post {
+                            if (gen != this@GatewayMonitorLink.gen) return@post
+                            when (params.optString("type")) {
+                                "sessions.changed" -> chatsChanged(changedChats(params.optJSONObject("payload")))
+                                "groups.changed" -> rooms.changed(changedRooms(params.optJSONObject("payload")))
+                                else -> recordWatermark(params)
+                            }
+                        }
+                    }
+                    return
+                }
+                handler.post {
+                    if (gen != this@GatewayMonitorLink.gen) return@post
+                    val params = response.optJSONObject("params")
+                    if (frame == MonitorFrame.Ready) {
+                        changeEvents = params?.optJSONObject("payload")?.optBoolean("change_events") == true
+                        sessionAuthority = params?.optJSONObject("payload")?.optBoolean("session_authority") == true
+                        val epoch = params?.optJSONObject("payload")?.optString("replay_epoch")?.takeIf { it.isNotBlank() }
+                        if (epoch != null && replayEpoch != epoch) {
+                            val oldEpoch = replayEpoch
+                            val stale = sessionEpochs.filterValues { it == oldEpoch }.keys.toList()
+                            stale.forEach { watermarks.remove(it); sessionEpochs.remove(it) }
+                            replayCursors = replayCursors.filterValues { it.second != oldEpoch }
+                            replayEpoch = epoch
+                            scheduleCursorSave()
+                        }
+                    } else if (params != null && response.optString("method") == "event") recordWatermark(params)
+                    when (frame) {
+                        MonitorFrame.Ready -> {
+                            clearDeadline("ready")
+                            handler.removeCallbacks(pollActive)
+                            handler.post(pollActive)
+                            rooms.connected()
+                        }
+                        is MonitorFrame.Resumed -> {
+                            clearDeadline("resume:${frame.requestId}")
+                            frame.snapshot?.let { attached += it.storedId }
+                        }
+                        is MonitorFrame.AnswerAck -> answerDeadlines.remove(frame.rpcId)?.let(handler::removeCallbacks)
+                        else -> Unit
+                    }
+                    deliver(WebappInput.MonitorReceived(gen, frame))
+                    if (frame is MonitorFrame.Resumed && frame.snapshot != null) requestReplay(frame.snapshot.runtimeId)
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(NORMAL_CLOSURE, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = post(WebappInput.MonitorClosed(gen))
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = post(WebappInput.MonitorClosed(gen))
+        })
+    }
+
+    /**
+     * Chats moved on the server: one among them may have begun an answer. [ids] are their stored ids, null when
+     * the server does not say. A chat this socket follows tells its own news. While an answer is written this
+     * comes every few seconds, so the look waits its turn.
+     */
+    private fun chatsChanged(ids: Set<String>?) {
+        if (ids != null && attached.containsAll(ids)) return
+        val interactive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
+        val wait = (polledAt + changeGapMs(interactive) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        handler.removeCallbacks(pollActive)
+        handler.postDelayed(pollActive, wait)
+    }
+
+    fun sendAnswer(gen: Int, id: RpcId, frame: String): Boolean {
+        if (gen != this.gen) return false
+        val body = runCatching { JSONObject(frame).put("hermes_android_ack", true).toString() }.getOrNull() ?: return false
+        if (socket?.send(body) != true) return false
+        answerDeadlines.remove(id)?.let(handler::removeCallbacks)
+        val deadline = Runnable {
+            answerDeadlines.remove(id)
+            deliver(WebappInput.SendResult(id, false, uncertain = true))
+        }
+        answerDeadlines[id] = deadline
+        handler.postDelayed(deadline, RESPONSE_TIMEOUT_MS)
+        return true
+    }
+
+    private fun recordWatermark(params: JSONObject) {
+        val sid = params.optString("session_id").takeIf { it.isNotBlank() } ?: return
+        val seq = (params.opt("seq") as? Number)?.toLong() ?: return
+        val epoch = params.optString("replay_epoch").takeIf { it.isNotBlank() } ?: replayEpoch ?: return
+        if (sessionEpochs[sid] != epoch) {
+            sessionEpochs[sid] = epoch
+            watermarks.remove(sid)
+        }
+        if (seq <= (watermarks[sid] ?: 0L)) return
+        watermarks.remove(sid)
+        watermarks[sid] = seq
+        while (watermarks.size > 256) {
+            val oldest = watermarks.keys.first()
+            watermarks.remove(oldest)
+            sessionEpochs.remove(oldest)
+        }
+        scheduleCursorSave()
+    }
+
+    /** A visible app has shown recent events itself; do not replay those on the next background run. */
+    fun clearReplayCursors(serverUrl: String?) {
+        handler.removeCallbacks(saveCursors)
+        watermarks.clear()
+        sessionEpochs.clear()
+        replayCursors = emptyMap()
+        replayRequests.clear()
+        rooms.clear()
+        replayEpoch = null
+        val editor = preferences.edit()
+        cursorKey?.let(editor::remove)
+        serverUrl?.let { editor.remove(storageKey(it)) }
+        editor.apply()
+    }
+
+    private fun scheduleCursorSave() {
+        handler.removeCallbacks(saveCursors)
+        handler.postDelayed(saveCursors, 1_000L)
+    }
+
+    private fun persistCursors() {
+        val key = cursorKey ?: return
+        val marks = JSONObject()
+        watermarks.forEach { (sid, seq) -> marks.put(sid, JSONObject().put("seq", seq).put("epoch", sessionEpochs[sid])) }
+        preferences.edit().putString(key, JSONObject().put("epoch", replayEpoch).put("marks", marks).put("rooms", JSONObject(rooms.saved())).toString()).apply()
+    }
+
+    private fun loadCursors() {
+        val data = cursorKey?.let { preferences.getString(it, null) } ?: return
+        val root = runCatching { JSONObject(data) }.getOrNull() ?: return
+        replayEpoch = root.optString("epoch").takeIf { it.isNotBlank() && it != "null" }
+        root.optJSONObject("rooms")?.let { saved ->
+            rooms.restore(saved.keys().asSequence().take(500).mapNotNull { id -> (saved.opt(id) as? Number)?.let { id to it.toLong() } }.toMap())
+        }
+        val marks = root.optJSONObject("marks") ?: return
+        val keys = marks.keys()
+        while (keys.hasNext() && watermarks.size < 256) {
+            val sid = keys.next()
+            val entry = marks.optJSONObject(sid) ?: continue
+            val seq = (entry.opt("seq") as? Number)?.toLong() ?: continue
+            val epoch = entry.optString("epoch").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            if (sid.length <= 256 && seq >= 0) {
+                watermarks[sid] = seq
+                sessionEpochs[sid] = epoch
+            }
+        }
+    }
+
+    private fun storageKey(url: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    private fun requestReplay(sessionId: String) {
+        val baseline = sessionId !in replayCursors
+        val (cursor, epoch) = replayCursors[sessionId] ?: (0L to (replayEpoch ?: return))
+        val id = nextReplayId--
+        val params = JSONObject().put("session_id", sessionId).put("last_seen", cursor).put("replay_epoch", epoch)
+        val request = JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", "session.events.since").put("params", params)
+        if (socket?.send(request.toString()) == true) replayRequests[id] = sessionId to baseline
+    }
+
+    /** False when attempt [gen] has no open socket or the frame could not be queued. */
+    fun send(gen: Int, frame: String): Boolean {
+        if (gen != this.gen) return false
+        val adapted = if (sessionAuthority) GatewayProtocol.adaptForSessionAuthority(frame) else frame
+        val request = runCatching { JSONObject(adapted) }.getOrNull()
+        if (request?.optString("method") == "session.resume") request.put("hermes_android_quiet_watch", true)
+        if (socket?.send(request?.toString() ?: adapted) != true) return false
+        if (request?.optString("method") == "session.resume") {
+            val id = request.opt("id") as? Int
+            if (id != null) armDeadline("resume:$id", gen)
+        }
+        return true
+    }
+
+    private fun armDeadline(key: String, gen: Int) {
+        clearDeadline(key)
+        val deadline = Runnable {
+            deadlines.remove(key)
+            if (gen == this.gen) {
+                socket?.cancel()
+                deliver(WebappInput.MonitorClosed(gen))
+            }
+        }
+        deadlines[key] = deadline
+        handler.postDelayed(deadline, RESPONSE_TIMEOUT_MS)
+    }
+
+    private fun clearDeadline(key: String) {
+        deadlines.remove(key)?.let(handler::removeCallbacks)
+    }
+
+    fun retryAfter(gen: Int, delayMs: Long) {
+        if (gen != this.gen) return
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, delayMs)
+    }
+
+    fun stop() {
+        handler.removeCallbacks(saveCursors)
+        persistCursors()
+        close(gen)
+    }
+
+    /** Ends attempt [gen]: cancels its mint, closes its socket and stops its timers. Idempotent. */
+    fun close(gen: Int) {
+        if (gen != this.gen) return
+        // Fence callbacks already queued by this socket before clearing its state.
+        this.gen = -1
+        mintCall?.cancel()
+        mintCall = null
+        refreshCall?.cancel()
+        refreshCall = null
+        socket?.close(NORMAL_CLOSURE, null)
+        socket = null
+        handler.removeCallbacks(retry)
+        handler.removeCallbacks(ping)
+        handler.removeCallbacks(pollActive)
+        deadlines.values.forEach(handler::removeCallbacks)
+        deadlines.clear()
+        replayRequests.clear()
+        asked.clear()
+        attached.clear()
+        val failed = answerDeadlines.keys.toList()
+        answerDeadlines.values.forEach(handler::removeCallbacks)
+        answerDeadlines.clear()
+        failed.forEach { deliver(WebappInput.SendResult(it, false, uncertain = true)) }
+    }
+
+    /** Runs [input] on the handler thread; by then a newer attempt may have made it stale, which the reducer drops. */
+    // Nous sign-in rotates its single-use refresh token on any request that refreshes, so a
+    // refreshed cookie dropped here makes the page replay a spent token and lose the session.
+    private fun keepCookies(responseGen: Int, response: Response) {
+        val fresh = response.headers("Set-Cookie")
+        if (fresh.isEmpty()) return
+        val url = response.request.url.toString()
+        handler.post {
+            if (responseGen != this.gen) return@post
+            runCatching {
+                val jar = CookieManager.getInstance()
+                fresh.forEach { jar.setCookie(url, it) }
+                jar.flush()
+                endpoint?.let { cookie = jar.getCookie(it.origin) }
+            }
+        }
+    }
+
+    private fun post(input: WebappInput) {
+        handler.post { deliver(input) }
+    }
+
+    companion object {
+        private const val PROTOCOL = "hermes-gateway-v1"
+        private const val TICKET_PROTOCOL_PREFIX = "hermes-gateway-ticket."
+        private const val NORMAL_CLOSURE = 1000
+        internal const val ACTIVE_POLL_MS = 10_000L
+        internal const val ACTIVE_POLL_IDLE_MS = 60_000L
+        internal const val RESPONSE_TIMEOUT_MS = 30_000L
+        /** The looks for running chats when the server says itself that something moved. */
+        internal const val BACKSTOP_POLL_MS = 2 * 60_000L
+        internal const val BACKSTOP_POLL_IDLE_MS = 10 * 60_000L
+        /**
+         * Seldom enough to let the phone's radio rest, often enough for the proxies that end a silent connection
+         * after a minute. A server on the open network asks every 20 seconds by itself.
+         */
+        internal const val PING_INTERVAL_S = 45L
+        internal const val SIGN_IN_LOOK_MS = 5 * 60_000L
+        internal const val SIGN_IN_REFRESH_MS = 6 * 60 * 60 * 1_000L
+        internal const val SIGN_IN_RETRY_BACKOFF_MS = 5 * 60 * 1_000L
+
+        internal fun shouldRefreshSignIn(now: Long, refreshedAt: Long, lastAttemptAt: Long): Boolean =
+            (now - refreshedAt >= SIGN_IN_REFRESH_MS) &&
+                (lastAttemptAt == 0L || now - lastAttemptAt >= SIGN_IN_RETRY_BACKOFF_MS)
+
+        internal fun activePollIntervalMs(interactive: Boolean, changeEvents: Boolean = false): Long = when {
+            changeEvents -> if (interactive) BACKSTOP_POLL_MS else BACKSTOP_POLL_IDLE_MS
+            interactive -> ACTIVE_POLL_MS
+            else -> ACTIVE_POLL_IDLE_MS
+        }
+
+        /** The least time between two looks that changes on the server asked for. */
+        internal fun changeGapMs(interactive: Boolean): Long = if (interactive) 4_000L else 30_000L
+
+        /** The chats a `sessions.changed` names, by stored id; null when any chat may have moved. */
+        internal fun changedChats(payload: JSONObject?): Set<String>? {
+            val changes = payload?.optJSONArray("changes") ?: return null
+            val ids = mutableSetOf<String>()
+            for (index in 0 until changes.length()) {
+                val change = changes.optJSONObject(index) ?: return null
+                val named = change.optJSONArray("session_ids")
+                if (change.optBoolean("full_refresh") || named == null) return null
+                for (at in 0 until named.length()) (named.opt(at) as? String)?.let(ids::add)
+            }
+            return ids
+        }
+
+        /** The groups a `groups.changed` names; null when any may have moved. */
+        internal fun changedRooms(payload: JSONObject?): Set<String>? =
+            payload?.optJSONArray("room_ids")?.let { ids -> (0 until ids.length()).mapNotNull { ids.opt(it) as? String }.toSet() }
+
+        internal fun isCurrentGeneration(eventGen: Int, activeGen: Int): Boolean = eventGen == activeGen
+
+        internal fun answerTimeoutResult(id: RpcId): WebappInput.SendResult =
+            WebappInput.SendResult(id, false, uncertain = true)
+    }
+}

@@ -1,0 +1,4 @@
+<resources>
+    <!-- Dark system bar icons over the light canvas. -->
+    <bool name="hermes_light_bars">true</bool>
+</resources>

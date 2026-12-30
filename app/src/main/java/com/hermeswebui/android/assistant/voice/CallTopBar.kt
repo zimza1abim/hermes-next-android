@@ -1,0 +1,166 @@
+package com.hermeswebui.android.assistant.voice
+
+import android.os.SystemClock
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.HermesMark
+import com.hermeswebui.android.assistant.InkType
+import com.hermeswebui.android.assistant.StringResolver
+import com.hermeswebui.android.assistant.rememberStringResolver
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CallTopBar(
+    state: VoiceState,
+    botName: String,
+    avatar: ImageBitmap?,
+    startedAt: Long,
+    accent: Color,
+    onSettings: () -> Unit = {},
+) {
+    val type = CallTypeScale.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CallTokens.ScreenHPadding)
+            .padding(top = CallTokens.TopBarTop)
+            .height(CallTokens.TopBarHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AvatarDot(avatar, CallTokens.AvatarDot, seed = state.botName)
+        Spacer(Modifier.size(CallTokens.NameGap))
+        // 이름을 길게 누르면 음성 설정: 알약에는 세 버튼만 남기고 기능은 하나도 버리지 않는다.
+        Text(
+            botName,
+            style = InkType.Display.copy(fontSize = type.name, lineHeight = TextUnit.Unspecified, color = CallTokens.TextStrong),
+            maxLines = 1,
+            modifier = Modifier.combinedClickable(
+                onClick = {},
+                onLongClick = onSettings,
+                onLongClickLabel = stringResource(R.string.voice_topbar_settings_label),
+                role = Role.Button,
+            ),
+        )
+        Spacer(Modifier.size(CallTokens.StatusGap + 2.dp))
+        val strings = rememberStringResolver()
+        Row(
+            Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(CallTokens.StatusGap),
+        ) {
+            StatusDot(state, accent, CallTokens.StatusDot)
+            Text(callStatus(state, strings), style = InkType.Label.copy(fontSize = type.status, lineHeight = TextUnit.Unspecified, color = CallTokens.TextMuted), maxLines = 1)
+        }
+        CallTimer(startedAt)
+    }
+}
+
+/** 기존 statusLine에서 Delegating의 요청문을 뺐다(칩으로 옮김). */
+internal fun callStatus(state: VoiceState, strings: StringResolver): String = when (state.phase) {
+    is VoicePhase.Delegating -> strings.get(R.string.voice_status_delegating)
+    VoicePhase.Listening -> when {
+        state.muted -> strings.get(R.string.voice_status_muted)
+        state.awaitingReply -> strings.get(R.string.voice_status_thinking)
+        else -> strings.get(R.string.voice_status_listening)
+    }
+    VoicePhase.Connecting -> strings.get(R.string.voice_status_connecting)
+    else -> statusLine(state, strings)
+}
+
+/** 타이머만 1초마다 재구성된다(화면 전체가 아니라). */
+@Composable
+fun CallTimer(startedAt: Long) {
+    val type = CallTypeScale.current
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    com.hermeswebui.android.assistant.WhileShown(startedAt) {
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            delay(1_000 - (now - startedAt).mod(1_000L))
+        }
+    }
+    val text = formatClock(if (startedAt == 0L) 0 else now - startedAt)
+    val shape = RoundedCornerShape(CallTokens.TimerRadius)
+    val elapsedCd = stringResource(R.string.voice_topbar_elapsed_cd, text)
+    Box(
+        Modifier.clip(shape).background(CallTokens.TimerBg).border(1.dp, CallTokens.TimerBorder, shape)
+            .padding(horizontal = CallTokens.TimerPadH, vertical = CallTokens.TimerPadV)
+            .semantics { contentDescription = elapsedCd },
+    ) {
+        Text(
+            text,
+            style = InkType.Meta.copy(
+                fontSize = type.timer, lineHeight = TextUnit.Unspecified,
+                color = CallTokens.TextMuted,
+                letterSpacing = CallTokens.TimerLetterSpacing,
+            ),
+        )
+    }
+}
+
+/** 프사 점. 프사가 없으면 [seed] 봇의, 앱 목록과 같은 얼굴. 메인 봇은 흰색이다(통화 화면은 늘 어둡다). */
+@Composable
+fun AvatarDot(avatar: ImageBitmap?, size: Dp, seed: String? = null) {
+    if (avatar == null) {
+        HermesMark(seed = seed, size = size * 1.15f, ink = Color.White, onInk = CallTokens.Base)
+        return
+    }
+    Box(
+        Modifier
+            .size(size)
+            .drawBehind {
+                val glow = CallTokens.AvatarGlow.toPx()
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(CallTokens.AvatarGlowColor, Color.Transparent),
+                        center,
+                        this.size.minDimension / 2 + glow,
+                    ),
+                    radius = this.size.minDimension / 2 + glow,
+                )
+            }
+            .border(CallTokens.AvatarRing, CallTokens.AvatarRingColor, CircleShape)
+            .clip(CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(avatar, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
+    }
+}

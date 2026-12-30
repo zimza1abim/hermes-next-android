@@ -1,0 +1,22 @@
+changelog:
+  # Every label listed here must actually exist in the repository. GitHub silently
+  # ignores unknown labels, so a category keyed to one nobody can apply simply
+  # never renders. tools/tests/test_workflow_contracts.py keeps this file in sync
+  # with the label set documented in AGENTS.md.
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: Features and Improvements
+      labels:
+        - enhancement
+        - user-facing
+    - title: Fixes
+      labels:
+        - bug
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Other Changes
+      labels:
+        - "*"

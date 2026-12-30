@@ -1,0 +1,6 @@
+<resources>
+    <!-- The notification accent. -->
+    <color name="brand_sky">#3A86B8</color>
+    <!-- The window behind the first frame: Ink.Canvas (AssistantTheme.kt), so a start does not flash. -->
+    <color name="hermes_canvas">#FCFCFC</color>
+</resources>

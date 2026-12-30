@@ -1,0 +1,160 @@
+<resources>
+    <string name="app_name" translatable="false">Hermes Next</string>
+    <string name="assistant_label">Ask Hermes</string>
+    <string name="assistant_translate_label">Translate with Hermes</string>
+    <string name="assistant_camera_short">Photo question</string>
+    <string name="assistant_camera_long">Take a photo and ask Hermes</string>
+    <string name="notification_settings_compact" translatable="false">⚙</string>
+    <string name="setup_help_title">Need help setting up a server?</string>
+    <string name="setup_help_hide">Hide server setup help</string>
+    <string name="setup_help_instructions">Already have Hermes Agent? Copy one of these guided commands and paste it into your existing Hermes chat on the computer or server running Hermes. These are prompts for Hermes, not terminal commands. Android only copies the text; nothing is installed or run on your phone.</string>
+    <string name="setup_copy_webui">Copy command to set up WebUI</string>
+    <string name="setup_copy_webapp">Copy command to set up Hermes WebApp</string>
+    <string name="setup_help_next">Choose the official WebApp for the Desktop workspace without a separate WebUI installation. Choose WebUI for the community web interface. Follow the setup and sign-in steps, then paste the reusable server URL above (or use Add server). Never save a temporary sign-in link. Prefer HTTPS and a trusted VPN; localhost on your phone is not your server.</string>
+    <string name="setup_copy_success">Setup prompt copied. Paste it into your existing Hermes chat, not a terminal.</string>
+    <string name="setup_copy_failed">Could not copy the setup prompt. Please try again or copy it from the README.</string>
+    <string name="settings_web_title">Web version</string>
+    <string name="settings_web_hint">The server\'s own page, for what the native screens do not have. Back returns to the chats.</string>
+    <string name="settings_web_open">Open the web version</string>
+    <string name="settings_theme_title">Theme color</string>
+    <string name="settings_theme_mono">Monochrome</string>
+    <string name="settings_theme_rose">Rose</string>
+    <string name="settings_theme_hint">Colors the native chats, the quick panel, calls and these settings. Light and dark still follow your phone. The web page keeps its own colors.</string>
+    <string name="launcher_icon_title">Launcher icon</string>
+    <string name="launcher_icon_hint">Changes only this Android app\'s launcher icon, not the selected server. Your launcher may take a moment to refresh.</string>
+    <string name="launcher_icon_error">Could not change the launcher icon. Please try again.</string>
+    <string name="server_type_title">Server type</string>
+    <string name="server_type_hint">Automatic detects the frontend after its page loads, including after sign-in. Choose a type to override detection. This only changes the label.</string>
+    <string name="server_type_unspecified">Automatic</string>
+    <string name="server_type_agent" translatable="false">Hermes Agent</string>
+    <string name="server_type_webui" translatable="false">Hermes WebUI</string>
+    <string name="default_server_url" translatable="false">https://hermes.example.com</string>
+    <string name="default_dashboard_url" translatable="false"></string>
+    <string name="action_edit_server_url">Edit server URL</string>
+    <string name="shortcut_settings_short">Settings</string>
+    <string name="shortcut_settings_long">Application Settings</string>
+    <string name="back_press_again_to_exit">Press back again to exit</string>
+    <string name="reconnect_notification_action_settings">Settings</string>
+    <string name="ongoing_notification_channel">Hermes is open</string>
+    <string name="ongoing_notification_channel_description">Quiet access to Hermes and Application Settings while the app is open</string>
+    <string name="ongoing_notification_title">Hermes is open</string>
+    <string name="ongoing_notification_body">Expand for Settings, or tap to return to Hermes.</string>
+    <string name="notification_reply_action">Reply</string>
+    <string name="notification_reply_hint">Message Hermes</string>
+    <string name="notification_reply_expired">Reply expired or unavailable. Open the conversation to reply.</string>
+    <string name="notification_reply_sent">Reply accepted by Hermes. Open the conversation to follow its response.</string>
+    <string name="notification_reply_failed">Hermes rejected the reply. Open the conversation to check sign-in and session state.</string>
+    <string name="notification_reply_unconfirmed">Could not confirm the reply. Check the conversation before retrying to avoid sending twice.</string>
+    <string name="server_switch_do_not_ask_again">Don\'t ask again for this server</string>
+    <string name="reconnect_notification_title">Hermes activity is running in the background</string>
+    <string name="reconnect_notification_body_activity">Watching the current Hermes session for safe activity updates.</string>
+    <string name="reconnect_notification_body_session_stream">Live session updates are active in the background.</string>
+    <string name="reconnect_notification_body_session_stream_reconnecting">Using live session updates while Hermes reconnects.</string>
+    <string name="reconnect_notification_body_public_activity">Hermes is working in the background.</string>
+    <string name="reconnect_notification_body_public_reconnecting">Hermes is trying to reconnect in the background.</string>
+    <string name="approval_action_deny">Deny</string>
+    <string name="approval_notification_invalid">Hermes approval action is no longer valid.</string>
+    <string name="approval_notification_expired">This Hermes approval is no longer pending.</string>
+    <string name="approval_notification_already_sent">Approval response already sent.</string>
+    <string name="approval_notification_sending">Sending Hermes approval response…</string>
+    <string name="approval_notification_failed">Could not send the Hermes approval response.</string>
+    <string name="approval_notification_sent">Sent approval response: %1$s.</string>
+    <string name="approval_notification_invalid_choice">That approval choice is no longer available.</string>
+    <plurals name="reconnect_notification_body_polling_interval">
+        <item quantity="one">Pinging the server every %1$d second to stay alive.</item>
+        <item quantity="other">Pinging the server every %1$d seconds to stay alive.</item>
+    </plurals>
+    <plurals name="reconnect_settings_polling_interval">
+        <item quantity="one">%1$d second between reconnect checks</item>
+        <item quantity="other">%1$d seconds between reconnect checks</item>
+    </plurals>
+
+    <string name="welcome_skip">Skip</string>
+    <string name="welcome_back">Back</string>
+    <string name="welcome_next">Next</string>
+    <string name="welcome_get_started">Get started</string>
+    <string name="welcome_page_indicator">Page %1$d of %2$d</string>
+    <string name="welcome_open_link_failed">No app is available to open this link.</string>
+    <string name="welcome_link_open">Open %1$s</string>
+
+    <string name="welcome_intro_title">Your Hermes agent, in your pocket</string>
+    <string name="welcome_intro_body">Hermes-Android is a remote control for the Hermes Agent running on your own computer or server. Your agent keeps running where it is, and this app is the window into it.</string>
+
+    <string name="welcome_interfaces_title">Choose your interface</string>
+    <string name="welcome_interfaces_body">Hermes-Android works with either of these. Pick one now and change it later in Settings.</string>
+    <string name="welcome_webui_title" translatable="false">Hermes WebUI</string>
+    <string name="welcome_webui_body">The community web interface for Hermes Agent, with chat, sessions and workspace tools.</string>
+    <string name="welcome_webui_link">View on GitHub</string>
+    <string name="welcome_webapp_title" translatable="false">Hermes Agent Webapp</string>
+    <string name="welcome_webapp_body">The official Hermes Agent workspace. It is off by default, so enable it on your computer first (Hermes Agent v0.22.6 or newer).</string>
+    <string name="welcome_webapp_link">Read the setup docs</string>
+
+    <string name="welcome_setup_title">Let your agent set it up</string>
+    <string name="welcome_setup_body">Copy a ready-made command, then paste it into your existing Hermes chat on the computer or server that runs Hermes. Your agent will walk you through the setup.</string>
+    <string name="welcome_setup_note">These are instructions for your agent, not terminal commands. Copying does not install anything or check your phone\'s connection.</string>
+
+    <string name="welcome_remote_title">Reaching Hermes away from home</string>
+    <string name="welcome_remote_body">At home your phone can reach your computer over Wi-Fi. Away from home it needs a private route back, such as a VPN or secure tunnel. Tailscale is a popular choice, and there are alternatives:</string>
+    <string name="welcome_remote_note">Keep Hermes sign-in turned on and avoid opening router ports to the internet.</string>
+
+    <string name="welcome_ready_title">You\'re ready to connect</string>
+    <string name="welcome_ready_body">Next, enter the address of your Hermes server. You can reopen this guide any time from Settings.</string>
+
+    <string name="welcome_diagram_agent" translatable="false">Hermes Agent</string>
+    <string name="welcome_diagram_app">This app</string>
+    <string name="welcome_needs_title">What you will need</string>
+    <string name="welcome_needs_address">The address of your Hermes server</string>
+    <string name="welcome_needs_signin">Your Hermes sign-in, if you turned it on</string>
+    <string name="welcome_needs_private">A private connection for when you are away from home</string>
+
+    <string name="welcome_settings_entry">Show welcome guide</string>
+    <string name="welcome_settings_entry_hint">A quick tour of what Hermes-Android does and how to get set up.</string>
+
+    <string name="notification_me">You</string>
+    <string name="alert_kind_complete">Task finished</string>
+    <string name="alert_kind_complete_detail">A reply finished while Hermes was in the background</string>
+    <string name="alert_kind_failed">Task failed or stopped</string>
+    <string name="alert_kind_failed_detail">A reply ended with an error or was interrupted</string>
+    <string name="alert_kind_approval">Approval requests</string>
+    <string name="alert_kind_approval_detail">Hermes asks before running a command; Allow needs an unlocked phone</string>
+    <string name="alert_kind_clarify">Questions from Hermes</string>
+    <string name="alert_kind_clarify_detail">Hermes needs an answer; tap to open the app</string>
+    <string name="alert_kind_background">Background tasks</string>
+    <string name="alert_kind_background_detail">A background task finished</string>
+    <string name="alert_kind_group">Group chats</string>
+    <string name="alert_kind_group_detail">A bot wrote in a group chat while Hermes was in the background</string>
+    <string name="alert_origin_telegram">Telegram chats</string>
+    <string name="alert_origin_telegram_detail">Finished or failed tasks of chats that answer on Telegram, which already notifies you</string>
+    <string name="alert_origin_openbot">OpenBot chats</string>
+    <string name="alert_origin_openbot_detail">Finished or failed tasks of chats started in OpenBot or another ACP client</string>
+    <string name="alert_channel_problems">Connection problems</string>
+    <string name="alert_channel_problems_detail">Problems affecting the background gateway connection</string>
+    <string name="alert_action_allow">Allow</string>
+    <string name="alert_action_deny">Deny</string>
+    <string name="alert_action_reply">Reply</string>
+    <string name="alert_action_reply_hint">Your answer</string>
+    <string name="webapp_alert_group">New group message</string>
+    <string name="keep_alive_title">Hermes is staying connected</string>
+    <string name="keep_alive_text">Your Hermes chats keep running in the background</string>
+    <string name="keep_alive_channel">Background connection</string>
+    <string name="keep_alive_channel_detail">Shown while Hermes stays connected in the background</string>
+    <string name="webapp_alert_complete">Finished</string>
+    <string name="webapp_alert_error">Failed</string>
+    <string name="webapp_alert_interrupted">Stopped</string>
+    <string name="webapp_alert_approval">Approval needed</string>
+    <string name="webapp_alert_question">Question</string>
+    <string name="webapp_alert_background">Background task done</string>
+    <plurals name="webapp_alert_summary_count">
+        <item quantity="one">%d update</item>
+        <item quantity="other">%d updates</item>
+    </plurals>
+    <string name="shortcut_chats">Chats (native)</string>
+    <string name="webapp_answer_not_sent">Not sent, try again</string>
+    <string name="webapp_answer_uncertain">May have been sent, check the chat</string>
+    <string name="webapp_background_stopped_title">Background alerts stopped</string>
+    <string name="webapp_background_stopped_body">Android did not let Hermes keep running in the background. Open Hermes to resume alerts. Allowing unrestricted battery use in Settings prevents this.</string>
+    <string name="webapp_signin_needed_title">Background alerts paused</string>
+    <string name="webapp_signin_needed_body">The Hermes gateway no longer accepts this sign-in. Open Hermes and sign in again to resume alerts.</string>
+    <string name="webapp_quiet_fallback_title">Hermes gateway compatibility</string>
+    <string name="webapp_quiet_fallback_body">Hermes is using the ordinary connection. Chat order may change until gateway compatibility is restored.</string>
+</resources>

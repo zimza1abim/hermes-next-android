@@ -1,0 +1,35 @@
+# Roadmap
+
+What was done, newest work last. Add a row when behavior changes.
+
+## Wishlist
+
+Nothing open.
+
+## Done
+
+| ID | Date | Area | Change |
+| --- | --- | --- | --- |
+| UX-004 | 2026-12-30 | Native chats | Redesigned every native screen: a monochrome interface where the bots carry the color, the chat list as a drawer beside a sliding conversation card, glass controls over the conversation, joined message bubbles, day stamps, drawn faces for bots without a picture, and matching Settings, welcome guide, quick panel and call screens in light and dark. The original pink stays available as the **Rose** theme (menu > Theme color, or Settings > Appearance). |
+| VOICE-002 | 2026-12-30 | Voice | Fixed native calls: a second call no longer stays "speaking" without captions; a Hermes answer during a reconnect no longer kills the call; failures stay on screen with their reason and a retry; a wrong key, model or quota is named; opening voice settings no longer drops the call's audio route; wired and USB headsets are used and followed mid-call; approvals reach a folded call; the timer survives leaving the screen. Unit and instrumentation tests cover the pure parts; a live call on a device is still unverified. |
+| ROOM-002 | 2026-12-30 | Group chats | Groups of every profile are listed (`groups.list_all`, else profile by profile) in a section of their own, can be pinned, and show when they have something new. Bots appear with their own picture and name; `@name` opens a picker and is sent as the handle the server reads. The room shows who is answering, an approval shows the command it is for, and a discussion that hit its round limit can be continued. |
+| UX-005 | 2026-12-30 | Native chats | The bots across the top stand closer and are rearranged with a long press and drag; the open conversation's edge is at the left of the list. |
+| CHAT-001 | 2026-12-30 | Native chats | An answer that was being written while the connection dropped is completed from the server's event stream instead of going on with a hole, a chat opened while it is being answered shows the answer from its beginning, and approvals and questions that wait survive a reconnect. |
+| ROOM-003 | 2026-12-30 | Group chats | Groups can be made (two to six bots) and renamed on the phone. |
+| CHAT-002 | 2026-12-30 | Native chats | What is sent while an answer is being written goes into that answer ("지금 전달") or waits for its end ("답변 뒤에"), and a waiting question can still be put into it. Stop works on current servers again: it names the run, without which they refused it. |
+| BOT-001 | 2026-12-30 | Native chats | A page for every bot: name, picture, model and thinking, skills, channels, plugins, MCP, scheduled jobs, projects, personality, memory, usage and tools. Keys and sign-ins stay in the web version. |
+| KANBAN-001 | 2026-12-30 | Native chats | The server's kanban boards: columns, cards, moving, assigning, priority, comments and runs, for everybody or one bot. |
+| ART-001 | 2026-12-30 | Native chats | What the bots made in the recent chats, as pictures, files and links, to open, save or find the chat of. |
+| UX-009 | 2026-12-30 | Native chats | A long press on a bot opens its menu (settings, new chat, call); carried on, it still reorders. **Home** puts the open chat's edge away and shows the whole list. |
+| UX-008 | 2026-12-30 | Native chats | Every answer in a one-to-one chat stands under its bot's picture and name, as in groups; bot names are larger. |
+| BUG-068 | 2026-12-30 | Group chats | The field is empty after sending also when the keyboard was still composing the last word. |
+| BUG-067 | 2026-12-30 | Settings | Leaving Settings that was opened from the native chats returns to them instead of showing the web page; **Web version** in Settings opens the page on purpose. |
+| NOTIF-004 | 2026-12-30 | Notifications | An alert shows the picture and name of the bot it is from, as a conversation; a tap opens that bot's chat also after the app was closed. |
+| NOTIF-003 | 2026-12-30 | Notifications | Group chats notify in the background, with the picture and name of the bot that wrote; the list shows that bot in front too. |
+| BUG-066 | 2026-12-30 | Notifications | An answer that finished right after the app was left, or after the app was opened again from its icon, was never told; opening a chat left its alerts in the tray; a fresh install never asked for the notification permission from the native chats. |
+| BUG-069 | 2026-12-30 | Notifications | A bot's answer in a group rang twice: once for the group and once more as a finished chat of the bot's own hidden session. Only the group tells it now; a bot's approvals and questions in a group still reach the tray. |
+| BUG-070 | 2026-12-30 | Tooling | The checks of every change pass again: Android Lint, the runtime guard for injected scripts and the release tooling tests had been failing. The setup guide, reply and approval notices and other text that was English on a Korean phone is translated. |
+| REL-045 | 2026-12-30 | Release preparation | Version 1.2.0 (version code 10200). GitHub releases are built and published by one workflow, signed with the key of the installed app; another key stops the run. Builds made on a PC look for updates in this repository, not upstream. |
+| BATT-001 | 2026-12-30 | Battery and memory | The background monitor asks only when the server says something changed, pings a third as often, waits longer while the server is away, and gives picture memory back when the app is hidden. |
+| UX-006 | 2026-12-30 | Native chats | Calmer, continuous motion between the list, a chat and the menu, with the system's predictive back; mentions as pills with the bot's picture, name and color; boxes behind inline code no longer touch from line to line. |
+| UX-007 | 2026-12-30 | Launcher | The app is called **Hermes Next** (test builds **Hermes Next DEBUG**); application IDs are unchanged. The portrait on the icon is a tenth smaller, on faintly tinted glass. |

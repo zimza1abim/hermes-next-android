@@ -1,0 +1,639 @@
+package com.hermeswebui.android.assistant
+
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import com.hermeswebui.android.MainActivity
+import com.hermeswebui.android.assistant.voice.CallBarHost
+import com.hermeswebui.android.assistant.voice.VoiceActivity
+import com.hermeswebui.android.assistant.voice.VoiceSettingsActivity
+import com.hermeswebui.android.background.HermesKeepAliveService
+import java.io.File
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/**
+ * The native chats: every earlier chat and a full conversation, on the gateway socket alone. No
+ * Webapp page is loaded. Started by `hermes://chats` or an explicit intent.
+ */
+class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
+    private val controller by lazy { AssistantController.obtainChats(this) }
+    /** The bot group chats, on their own socket. */
+    private val rooms by lazy { RoomController.obtain(this) }
+    private val pane = mutableStateOf(Pane.LIST)
+    private val admin by lazy { HermesAdmin(this) }
+    private val fonts = kotlinx.coroutines.flow.MutableStateFlow(Listing<FontChoice>())
+    private val nativeHome = mutableStateOf(true)
+    private val tab = mutableStateOf<String?>(ChatsView.ALL)
+    private val listNotice = mutableStateOf<String?>(null)
+    /** The bot the open tab stands for; the full list and the main bot's tab are the server's own profile. */
+    private val tabProfile: String? get() = tab.value?.takeUnless { it == ChatsView.ALL }
+    private var captureUri: Uri? = null
+    private val pickPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
+        uris.forEach(controller::addImage)
+    }
+    private var roomWait: kotlinx.coroutines.Job? = null
+    /** Whether the open conversation's edge shows beside the list; the home button puts it away until a chat is opened. */
+    private val peek = mutableStateOf(true)
+    /** Where the bot's page was opened from, and goes back to. */
+    private var botFrom = Pane.LIST
+    /** The bot a picture is being picked for: another can be open by the time it is there. */
+    private val pickBotPicture = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val profile = bots.view.value.profile
+        if (uri == null || profile.isEmpty()) return@registerForActivityResult
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val picture = runCatching { AssistantImages.avatar(applicationContext, uri) }.getOrNull()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                when {
+                    picture == null -> android.widget.Toast.makeText(applicationContext, "사진을 읽지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+                    profile == bots.view.value.profile -> bots.setPicture(picture)
+                }
+            }
+        }
+    }
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val uri = captureUri
+        if (taken && uri != null) controller.addImage(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+        HermesFonts.preload(applicationContext)
+        ListPrefs.preload(applicationContext)
+        captureUri = savedInstanceState?.getString(STATE_CAPTURE)?.let(Uri::parse)
+        val restored = savedInstanceState?.getString(STATE_PANE)?.let { name -> Pane.entries.firstOrNull { it.name == name } } ?: Pane.LIST
+        // After the process was killed the chat itself is gone, so its screen would open blank: the list shows instead.
+        val chatGone = restored == Pane.CHAT && controller.state.value.let { it.storedId == null && it.turns.isEmpty() && !it.opening }
+        val roomGone = restored == Pane.ROOM && rooms.state.value.open == null
+        // A bot's page is opened again on the bot it showed; it goes back to the list, whatever was under it.
+        val bot = savedInstanceState?.getString(STATE_BOT)?.takeIf { it.isNotEmpty() }
+        pane.value = if (chatGone || roomGone || (restored.ofBot && bot == null)) Pane.LIST else restored
+        if (restored.ofBot && bot != null) bots.open(bot)
+        load(pane.value)
+        nativeHome.value = NativeHome.enabled(this)
+        if (savedInstanceState != null) tab.value = savedInstanceState.getString(STATE_TAB)
+        controller.loadAvatars()
+        if (savedInstanceState == null) openFrom(intent)
+        setContent {
+            val state by controller.state.collectAsState()
+            val draft by controller.draft.collectAsState()
+            val mode by controller.mode.collectAsState()
+            val photos by controller.pendingImages.collectAsState()
+            val preparing by controller.preparing.collectAsState()
+            val favourites by controller.favourites.collectAsState()
+            val setup by controller.setup.collectAsState()
+            val catalog by controller.catalog.collectAsState()
+            val chats by controller.chats.collectAsState()
+            val loading by controller.chatsLoading.collectAsState()
+            val avatars by controller.avatars.collectAsState()
+            val fontList by fonts.collectAsState()
+            val cron by admin.cron.collectAsState()
+            val cronRuns by admin.cronRuns.collectAsState()
+            val botView by bots.view.collectAsState()
+            val kanbanView by kanban.view.collectAsState()
+            val artifactsView by artifacts.view.collectAsState()
+            val currentPeek = peek.value
+            val notice by admin.notice.collectAsState()
+            val plugins by admin.plugins.collectAsState()
+            val mcpCatalog by admin.mcpCatalog.collectAsState()
+            val installing by admin.installing.collectAsState()
+            val archived by admin.archived.collectAsState()
+            val roomState by rooms.state.collectAsState()
+            val roomDraft by rooms.draft.collectAsState()
+            // Group chats join the list as rows of their own kind; they are opened by the room controller.
+            val pinnedRooms = ListPrefs.pinnedRooms
+            val roomsRead = ListPrefs.roomsRead
+            val speakers = ListPrefs.speakers
+            val listed = remember(chats, roomState.rooms, state.profiles, pinnedRooms, roomsRead, speakers) {
+                chats + roomState.rooms.map { room -> RoomProtocol.row(room, roster(room, state.profiles).faces, room.id in pinnedRooms, roomUnread(room, roomsRead), speakers[room.id]) }
+            }
+            LaunchedEffect(state.profiles) { rooms.setProfiles(state.profiles.filterNot { it.own }.map { it.name }) }
+            LaunchedEffect(roomState.rooms, roomState.open?.lastAt, roomState.open?.room?.id) { ListPrefs.noteRooms(applicationContext, roomState.rooms, roomState.open) }
+            val currentTab = tab.value
+            val currentPane = pane.value
+            val currentListNotice = listNotice.value
+            val currentNativeHome = nativeHome.value
+            val modelChoice = remember(favourites, setup, catalog) { ModelChoice(favourites, setup, catalog) }
+            val botOrder = ListPrefs.botOrder
+            val groupable = remember(state.profiles, roomState.link, roomState.driver, roomState.seatable) {
+                if (roomState.link != AssistantLink.Ready || roomState.driver != true) emptyList()
+                else state.profiles.filter { bot -> roomState.seatable?.contains(bot.name) ?: true }
+            }
+            // What became of a group is said where the user is: in the room, or over the list.
+            val shownNotice = currentListNotice ?: roomState.notice?.takeIf { currentPane == Pane.LIST }
+            LaunchedEffect(currentPane) { if (currentPane == Pane.CHAT) peek.value = true }
+            val work = remember(kanbanView, artifactsView, notice) { WorkPages(kanbanView, kanbanActions, artifactsView.copy(notice = artifactsView.notice ?: notice), artifactActions) }
+            val chatsView = remember(listed, loading, avatars, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek) {
+                ChatsView(listed, loading, avatars, controller::avatarKey, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek)
+            }
+            val menuView = remember(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, currentNativeHome) {
+                MenuView(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, currentNativeHome)
+            }
+            val roomModel = remember(roomState, roomDraft) { RoomScreenModel(roomState, roomDraft, roomActions) }
+            Box {
+                ChatScreen(
+                state = state,
+                draft = draft,
+                mode = mode,
+                photos = photos,
+                preparing = preparing,
+                models = modelChoice,
+                actions = actions,
+                view = chatsView,
+                chats = chatsActions,
+                menu = menuView,
+                menuActions = menuActions,
+                room = roomModel,
+                botView = botView,
+                botActions = botActions,
+                work = work,
+                )
+                // A running call is visible from the conversation it was started in, and one tap returns.
+                CallBarHost(modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter))
+            }
+        }
+    }
+
+    private val chatsActions by lazy {
+        ChatsActions(
+            onOpen = ::open,
+            onNew = { if (controller.selectProfile(tabProfile, leave = true)) pane.value = Pane.CHAT else listNotice.value = NOT_NOW_CALL },
+            onTab = { tab.value = it },
+            onDelete = { row ->
+                // Gone from the list at once; a refusal puts it back by reading the list again.
+                val open = controller.state.value.openedId == row.id
+                if (open) controller.selectProfile(controller.state.value.profile, leave = true)
+                edit(row) { null }
+                admin.deleteChat(row) { gone -> settled(if (gone) "대화를 지웠어요" else "지우지 못했어요. 실행 중인 대화일 수 있어요") }
+            },
+            onRename = { row, title ->
+                if (row.kind == ChatKind.ROOM) rooms.rename(row.id, title) else {
+                    edit(row) { it.copy(title = title) }
+                    admin.changeChat(row, ChatChange(title = title)) { ok -> settled(if (ok) "이름을 바꿨어요" else "이름을 바꾸지 못했어요") }
+                }
+            },
+            onPin = { row, pinned ->
+                // The server has no pin for a group; this phone keeps it.
+                if (row.kind == ChatKind.ROOM) {
+                    ListPrefs.pinRoom(applicationContext, row.id, pinned)
+                    if (pane.value == Pane.LIST) listNotice.value = if (pinned) "맨 위에 고정했어요" else "고정을 풀었어요"
+                } else {
+                    edit(row) { it.copy(pinned = pinned) }
+                    admin.changeChat(row, ChatChange(pinned = pinned)) { ok ->
+                        settled(if (!ok) "바꾸지 못했어요" else if (pinned) "맨 위에 고정했어요" else "고정을 풀었어요")
+                    }
+                }
+            },
+            onArchive = { row ->
+                edit(row) { null }
+                admin.changeChat(row, ChatChange(archived = true)) { ok -> settled(if (ok) "보관했어요. 메뉴의 보관한 대화에 있어요" else "보관하지 못했어요") }
+            },
+            onPoll = { if (!controller.chatsLoading.value) controller.refreshChats() },
+            onNoticeShown = { if (listNotice.value != null) listNotice.value = null else rooms.noticeShown() },
+            onBackToList = {
+                pane.value = Pane.LIST
+                val read = shownRow
+                shownRow = null
+                leftRow = read
+                // An answer that came while the chat was open was read here; the list is read after that is stored.
+                if (read != null && !controller.state.value.busy) markRead(read) { controller.refreshChats() } else controller.refreshChats()
+            },
+            onResume = {
+                pane.value = Pane.CHAT
+                shownRow = leftRow
+                leftRow?.let(::markRead)
+            },
+            onRefresh = {
+                controller.refreshChats()
+                controller.refreshProfiles()
+                rooms.refresh()
+            },
+            // A picked bot is who gets the call; over the full list it is the open conversation's.
+            onVoice = { VoiceActivity.start(this, if (tab.value == ChatsView.ALL) controller.state.value.profile else tabProfile) },
+            onMenu = { pane.value = Pane.MENU },
+            onHome = { peek.value = false },
+            onNewWith = { name -> if (controller.selectProfile(name, leave = true)) pane.value = Pane.CHAT else listNotice.value = NOT_NOW_CALL },
+            onCall = { name -> VoiceActivity.start(this, name) },
+            onExit = ::finish,
+            onBotOrder = { ListPrefs.orderBots(applicationContext, it) },
+            onNewGroup = { name, bots ->
+                rooms.create(name, bots) { id -> if (!isFinishing && !isDestroyed && pane.value == Pane.LIST && rooms.open(id)) pane.value = Pane.ROOM }
+            },
+        )
+    }
+
+    private fun roster(room: RoomRow, profiles: List<ProfileRow>) = RoomRoster.of(room.members, profiles, getString(com.hermeswebui.android.R.string.room_mention_all))
+
+    private val roomActions by lazy {
+        RoomActions(
+            onBack = {
+                rooms.close()
+                pane.value = Pane.LIST
+            },
+            onDraft = { rooms.draft.value = it },
+            // What is typed names the bots; the server is told their handles.
+            onSend = { askForNotificationsOnce(); rooms.state.value.open?.let { view -> rooms.send(roster(view.room, controller.state.value.profiles)::toServer) } },
+            onResend = rooms::resend,
+            onWithdraw = rooms::withdraw,
+            onRetry = rooms::retry,
+            onOpenApp = ::openApp,
+            onStop = rooms::stopRoom,
+            onContinue = rooms::continueDiscussion,
+            onRetryTask = rooms::retryTask,
+            onApproveTask = rooms::approveTask,
+            onNoticeShown = rooms::noticeShown,
+            onBot = ::openBot,
+        )
+    }
+
+    /**
+     * Opens [row]. Whatever is still on its way is left behind: an answer goes on at the server, and a
+     * question that never left the phone is handed back to the field. Only a live call keeps its chat.
+     */
+    private fun open(row: ChatRow) {
+        if (row.kind == ChatKind.ROOM) {
+            if (rooms.open(row.id)) pane.value = Pane.ROOM
+            return
+        }
+        if (!controller.openChat(row, leave = true)) {
+            listNotice.value = NOT_NOW_CALL
+            return
+        }
+        pane.value = Pane.CHAT
+        shownRow = row
+        markRead(row)
+    }
+
+    /** The chat on screen, so what arrives while it is read is not left marked unread. */
+    private var shownRow: ChatRow? = null
+    /** The chat whose edge shows beside the list, so bringing it back goes on where it was left. */
+    private var leftRow: ChatRow? = null
+
+    /** Tells the server the chat was read, so it stops blinking here and on other devices. */
+    private fun markRead(row: ChatRow, done: () -> Unit = {}) {
+        if (row.kind == ChatKind.BOT || row.kind == ChatKind.ROOM) return done()
+        edit(row) { it.copy(unread = false) }
+        admin.changeChat(row, ChatChange(unread = false)) { done() }
+    }
+
+    /** A notification or the quick panel names the chat to show, by its stored id. */
+    private fun openFrom(intent: Intent?) {
+        intent?.getStringExtra(EXTRA_ROOM)?.takeIf { it.isNotBlank() && it.length <= 200 }?.let { id ->
+            pane.value = Pane.LIST
+            roomWait?.cancel()
+            // The groups are read anew when the app was gone; the one that was tapped opens as soon as it is there.
+            roomWait = lifecycleScope.launch {
+                val known = kotlinx.coroutines.withTimeoutOrNull(ROOM_WAIT_MS) { rooms.state.first { state -> state.rooms.any { it.id == id } } }
+                if (pane.value != Pane.LIST) return@launch
+                if (known != null && rooms.open(id)) pane.value = Pane.ROOM else listNotice.value = "그룹 대화를 찾지 못했어요"
+            }
+            return
+        }
+        val bot = intent?.getStringExtra(EXTRA_BOT)?.takeIf { it.isNotBlank() && it.length <= 200 }
+        val id = intent?.getStringExtra(EXTRA_CHAT)?.takeIf { it.isNotBlank() && it.length <= 200 }
+        if (id == null) {
+            // A bot's own shortcut: its chats.
+            if (bot != null) {
+                pane.value = Pane.LIST
+                tab.value = bot.takeUnless { BotDirectory.isOwn(applicationContext, it) }
+            }
+            return
+        }
+        fun known() = controller.chats.value.firstOrNull { it.id == id } ?: controller.state.value.profiles.mapNotNull { it.chat }.firstOrNull { it.id == id }
+        val row = known()
+        if (row != null) open(row)
+        // Its bot is in the list; a chat the list does not have is tried as one of the main bot's.
+        else controller.refreshChats {
+            if (!isFinishing && !isDestroyed) open(known() ?: ChatRow(id, null, null, null, profile = bot, defaultProfile = bot == null || BotDirectory.isOwn(applicationContext, bot)))
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openFrom(intent)
+    }
+
+    /** Shows a change in the list before the server answers; null takes the row out. */
+    private fun edit(row: ChatRow, change: (ChatRow) -> ChatRow?) {
+        controller.chats.value = controller.chats.value.mapNotNull { if (it.id == row.id && it.profile == row.profile) change(it) else it }
+    }
+
+    /** The server answered: say so, and read the list as it now is. */
+    private fun settled(text: String) {
+        listNotice.value = text
+        controller.refreshChats()
+    }
+
+    private val menuActions by lazy {
+        MenuActions(
+            onPane = { next ->
+                pane.value = next
+                load(next)
+            },
+            onPickFont = { choice ->
+                Thread {
+                    val ok = runCatching { HermesFonts.pick(applicationContext, choice) }.isSuccess
+                    if (!ok) runOnUiThread {
+                        if (!isFinishing && !isDestroyed) android.widget.Toast.makeText(this, "글꼴을 바꾸지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }.start()
+            },
+            onCronPaused = admin::setCronPaused,
+            onCronRun = admin::runCron,
+            onCronRuns = admin::loadCronRuns,
+            onCronRunsClose = admin::clearCronRuns,
+            onCronDelete = admin::deleteCron,
+            onCronEditSchedule = admin::updateCronSchedule,
+            onInstall = { admin.install(it, tabProfile) },
+            onUnarchive = { row ->
+                admin.archived.value = admin.archived.value.let { list -> list.copy(rows = list.rows.filterNot { it.id == row.id && it.profile == row.profile }) }
+                admin.changeChat(row, ChatChange(archived = false)) { ok ->
+                    admin.notice.value = if (ok) "대화 목록으로 꺼냈어요" else "꺼내지 못했어요"
+                    admin.refreshArchived()
+                    controller.refreshChats()
+                }
+            },
+            onRefresh = ::load,
+            onAppSettings = {
+                startActivity(com.hermeswebui.android.launcher.AppShortcuts.settingsIntent(this)
+                    .putExtra(com.hermeswebui.android.launcher.AppShortcuts.EXTRA_FROM_CHATS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },
+            onWebapp = ::openApp,
+            onVoiceSettings = { startActivity(android.content.Intent(this, VoiceSettingsActivity::class.java)) },
+            onRefreshChats = {
+                controller.refreshChats()
+                controller.refreshProfiles()
+                rooms.refresh()
+            },
+            onNativeHome = { on ->
+                NativeHome.set(this, on)
+                nativeHome.value = on
+            },
+            onNoticeShown = { admin.notice.value = null },
+        )
+    }
+
+    /** Reads what [next] shows; each list keeps its last rows while it refreshes. */
+    private fun load(next: Pane) {
+        when (next) {
+            Pane.CRON -> admin.refreshCron()
+            Pane.INSTALL -> admin.refreshCatalogs(tabProfile)
+            Pane.ARCHIVE -> admin.refreshArchived()
+            Pane.FONT -> {
+                fonts.value = fonts.value.copy(loading = true)
+                val app = applicationContext
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val found = HermesFonts.installed(app)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) fonts.value = Listing(found)
+                    }
+                }
+            }
+            Pane.BOT_CRON -> admin.refreshCron()
+            Pane.KANBAN, Pane.BOT_KANBAN -> {
+                kanban.closeCard()
+                kanban.open()
+            }
+            Pane.ARTIFACTS, Pane.BOT_ARTIFACTS -> readArtifacts(next)
+            else -> if (next.ofBot) bots.refresh(next)
+        }
+    }
+
+    /** The settings of the bot whose page is open. */
+    private val bots by lazy {
+        BotSettings(
+            rpc = rooms::ask,
+            http = { method, path, body, done -> if (admin.call(method, path, body, done) == null) done(null) },
+            changed = { controller.refreshProfiles() },
+            pictured = { profile, data -> if (data != null) controller.keepAvatar(profile, data) else controller.dropAvatar(profile) },
+        )
+    }
+
+    private val http: (String, String, org.json.JSONObject?, (com.hermeswebui.android.webapp.HttpAnswer) -> Unit) -> Unit = { method, path, body, done -> admin.send(method, path, body, done) }
+
+    private val kanban by lazy {
+        val prefs = getSharedPreferences("hermes_kanban", MODE_PRIVATE)
+        KanbanController(http, prefs.getString("board", null)) { prefs.edit().putString("board", it).apply() }
+    }
+
+    private val kanbanActions by lazy {
+        KanbanActions(
+            onShow = kanban::show, onRefresh = kanban::refresh, onOpenCard = kanban::openCard, onCloseCard = kanban::closeCard, onReadCard = kanban::readCard,
+            onAdd = kanban::add, onMove = kanban::move, onAssign = kanban::assign, onWrite = kanban::write, onPriority = kanban::setPriority,
+            onComment = kanban::comment, onDelete = kanban::delete, onNoticeShown = kanban::noticeShown,
+        )
+    }
+
+    private val artifacts by lazy {
+        ArtifactsController(http, java.io.File(cacheDir, "artifacts.json"), kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1).asExecutor(), androidx.core.content.ContextCompat.getMainExecutor(this))
+    }
+
+    private fun readArtifacts(pane: Pane) {
+        val only = bots.view.value.profile.takeIf { pane == Pane.BOT_ARTIFACTS }
+        fun read() = artifacts.refresh(controller.chats.value + controller.state.value.profiles.mapNotNull { it.chat }, only)
+        if (controller.chats.value.isNotEmpty()) read() else controller.refreshChats { if (!isFinishing && !isDestroyed) read() }
+    }
+
+    private val artifactActions by lazy {
+        ArtifactActions(
+            onRefresh = { readArtifacts(pane.value) },
+            onStop = { artifacts.stop() },
+            picture = { item, whole, done -> controller.loadPicture(item.value, item.profile, if (whole) AssistantMedia.SCREEN else AssistantMedia.TILE, done) },
+            onSave = { item, done -> controller.saveImage(item.value, item.profile, done) },
+            onDownload = { item -> admin.download(applicationContext, item.value, item.name, item.profile, item.chat) },
+            onOpenLink = { url ->
+                val opened = AssistantMarkdown.isSafeWebUrl(url) && runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess
+                if (!opened) artifacts.say("이 주소를 열 수 없어요")
+            },
+            onCopy = { text ->
+                getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Hermes", text))
+                artifacts.say("복사했어요")
+            },
+            onOpenChat = { item ->
+                val rows = controller.chats.value + controller.state.value.profiles.mapNotNull { it.chat }
+                open(rows.firstOrNull { it.id == item.chat && it.profile == item.profile }
+                    ?: ChatRow(item.chat, item.chatTitle, null, null, profile = item.profile, defaultProfile = item.profile == null || BotDirectory.isOwn(applicationContext, item.profile)))
+            },
+            onNoticeShown = { artifacts.say(null); admin.notice.value = null },
+        )
+    }
+
+    /** Opens a bot's page over what is on screen; null is the server's own bot. */
+    private fun openBot(name: String?) {
+        val profile = name?.takeUnless { it == ChatsView.ALL } ?: controller.state.value.profiles.firstOrNull { it.own }?.name ?: BotDirectory.known(applicationContext).firstOrNull { it.own }?.name
+        if (profile == null) {
+            val said = "봇 목록을 아직 읽지 못했어요. 연결된 뒤에 다시 해 보세요"
+            if (pane.value == Pane.LIST) listNotice.value = said else android.widget.Toast.makeText(this, said, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!pane.value.ofBot) botFrom = pane.value
+        bots.open(profile)
+        admin.refreshCron()
+        pane.value = Pane.BOT
+    }
+
+    private val botActions by lazy {
+        BotActions(
+            onOpen = ::openBot,
+            onLeave = { pane.value = botFrom },
+            onRefresh = { if (it == Pane.BOT) admin.refreshCron(); bots.refresh(it) },
+            onNoticeShown = bots::noticeShown,
+            onRename = bots::rename,
+            onPickPicture = {
+                runCatching { pickBotPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    .onFailure { android.widget.Toast.makeText(this, "사진 선택기를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show() }
+            },
+            onClearPicture = bots::clearPicture,
+            onModel = bots::pickModel,
+            onDropQuestion = bots::dropQuestion,
+            onEffort = bots::setEffort,
+            onSwitch = bots::switch,
+            onAddMcp = bots::addMcp,
+            onRemoveMcp = bots::removeMcp,
+            onTryMcp = bots::tryMcp,
+            onSoul = bots::saveSoul,
+            onDescription = bots::saveDescription,
+            onReadMemory = bots::readMemory,
+            onSaveMemory = bots::saveMemory,
+            onForget = bots::forget,
+            onUsageDays = bots::readUsage,
+        )
+    }
+
+    private val actions by lazy {
+        AssistantActions(
+            onDraft = controller::setDraft,
+            onMode = { controller.mode.value = it },
+            onModel = controller::chooseModel,
+            onEffort = controller::chooseEffort,
+            onBrowseModels = controller::loadCatalog,
+            onSend = { send() },
+            onSendNow = { send(now = true) },
+            onSteer = controller::steer,
+            onStop = controller::stop,
+            onAgain = controller::again,
+            onClose = { pane.value = Pane.LIST },
+            onNewChat = {
+                if (!controller.selectProfile(controller.state.value.profile, leave = true)) listNotice.value = NOT_NOW_CALL
+            },
+            onRetry = controller::retry,
+            onApprove = controller::approve,
+            onAnswerClarify = controller::answerClarify,
+            onOpenApp = ::openApp,
+            onReplace = {},
+            onPickPhotos = ::pickPhotos,
+            onTakePhoto = ::takePhoto,
+            onRemovePhoto = controller::removeImage,
+            thumbnail = controller::thumbnail,
+            loadImage = controller::loadImage,
+            saveImage = controller::saveImage,
+            onSlash = controller::loadSlash,
+            onVoice = { VoiceActivity.start(this, controller.state.value.profile) },
+        )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        captureUri?.let { outState.putString(STATE_CAPTURE, it.toString()) }
+        outState.putString(STATE_PANE, pane.value.name)
+        outState.putString(STATE_TAB, tab.value)
+        outState.putString(STATE_BOT, bots.view.value.profile)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        com.hermeswebui.android.webapp.WebappGatewayCoordinator.obtain(this).startBesideChats()
+        controller.show(true)
+        rooms.show(true)
+        controller.refreshChats()
+        controller.refreshProfiles()
+    }
+
+    override fun onStop() {
+        controller.show(false)
+        rooms.show(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        admin.close()
+        super.onDestroy()
+    }
+
+    private fun pickPhotos() {
+        runCatching { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            .onFailure { android.widget.Toast.makeText(this, "사진 선택기를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun takePhoto() {
+        runCatching {
+            val uri = AssistantCommon.prepareCaptureUri(this, "chat-")
+            captureUri = uri
+            takePhoto.launch(uri)
+        }.onFailure {
+            android.widget.Toast.makeText(this, "카메라를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun send(now: Boolean = false) {
+        askForNotificationsOnce()
+        AssistantCommon.sendDraft(controller, now)
+    }
+
+    /**
+     * An answer that comes after the app is left needs Android's permission to be told. The Webapp page asks for
+     * it too, but somebody who only ever uses these screens never sees that page. Asked once, with the first
+     * question, when it is clear what for; after that it is the user's to change in Settings.
+     */
+    private fun askForNotificationsOnce() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+        if (com.hermeswebui.android.background.HermesKeepAliveService.canPostNotifications(this)) return
+        val settings = com.hermeswebui.android.data.SettingsRepository(applicationContext)
+        if (settings.hasRequestedNotificationPermission() || !settings.getWebappBackgroundSettings().keepAlive) return
+        settings.markNotificationPermissionRequested()
+        runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    }
+
+    /** Sign-in and the questions this screen cannot answer yet still go through the Webapp page. */
+    private fun openApp() {
+        startActivity(AssistantCommon.openWebappIntent(this, controller.state.value, forceWebapp = true))
+    }
+
+    companion object {
+        /** The stored id of the chat to open. */
+        const val EXTRA_CHAT = "chat"
+        /** The profile of the bot [EXTRA_CHAT] belongs to; alone, the bot whose chats to show. */
+        const val EXTRA_BOT = "bot"
+        /** The id of a group chat to open. */
+        const val EXTRA_ROOM = "room"
+        private const val ROOM_WAIT_MS = 20_000L
+        private const val NOT_NOW_CALL = "통화 중에는 다른 대화를 열 수 없어요"
+        private const val STATE_CAPTURE = "capture"
+        private const val STATE_PANE = "pane"
+        private const val STATE_TAB = "tab"
+        private const val STATE_BOT = "bot"
+    }
+}
