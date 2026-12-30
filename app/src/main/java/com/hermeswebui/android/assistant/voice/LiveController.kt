@@ -98,9 +98,6 @@ class LiveController private constructor(
     /** The chat this call was made from, read once its first connection opens; null until then. */
     private var memory: CallContext.Memory? = null
 
-    /** 서버의 SOUL.md 본문(읽기 전용). 소켓이 열린 뒤에 읽는다: 통화를 걸 때는 아직 도착하지 않았을 수 있다. */
-    private var soul: () -> String = { "" }
-
     /** The bot's name as people see it; [botName] is its profile's id. */
     val displayName: String?
         get() = botName?.let { id -> assistant.state.value.profiles.firstOrNull { it.name == id }?.title ?: id }
@@ -109,13 +106,7 @@ class LiveController private constructor(
     var retryable = false
         private set
 
-    fun start(
-        settings: VoiceSettings,
-        bot: String?,
-        role: String? = null,
-        soul: () -> String = { "" },
-    ) {
-        this.soul = soul
+    fun start(settings: VoiceSettings, bot: String?) {
         // A second start would drop the reference to the live socket and leave it streaming: the old
         // call is ended through the one teardown before the new one opens.
         if (!cleanedUp && _state.value.phase !is VoicePhase.Ended && _state.value.phase !is VoicePhase.Idle) {
@@ -139,9 +130,10 @@ class LiveController private constructor(
         }
         botName = bot
         beginCall()
+        assistant.refreshSoul()
         val state = LiveMachine.reduce(_state.value, VoiceInput.Connect(settings, bot), now())
         _state.value = state.state
-        apply(state.effects, role)
+        apply(state.effects)
         watchChat()
     }
 
@@ -212,7 +204,7 @@ class LiveController private constructor(
 
     fun audioFocusRegained() {
         focusLost = false
-        if (!_state.value.muted) apply(listOf(VoiceEffect.StartMicrophone), null)
+        if (!_state.value.muted) apply(listOf(VoiceEffect.StartMicrophone))
     }
 
     /** 허용 / 거절 on the call's card: the answer goes to Hermes, the card goes away and the call carries on. */
@@ -276,7 +268,7 @@ class LiveController private constructor(
         if (transition.state.phase is VoicePhase.Reconnecting && before.phase !is VoicePhase.Reconnecting) captions.endTurn()
         if (transition.state.muted != before.muted && serviceOn) onMuted()
         echoVoiceLines(transition.state)
-        apply(transition.effects, null)
+        apply(transition.effects)
     }
 
     /**
@@ -295,10 +287,10 @@ class LiveController private constructor(
 
     // ---- effects --------------------------------------------------------
 
-    private fun apply(effects: List<VoiceEffect>, role: String?) {
+    private fun apply(effects: List<VoiceEffect>) {
         effects.forEach { effect ->
             when (effect) {
-                is VoiceEffect.OpenSocket -> openSocket(effect.handle, role)
+                is VoiceEffect.OpenSocket -> openSocket(effect.handle)
                 VoiceEffect.CloseSocket -> {
                     socket?.close()
                     socket = null
@@ -349,14 +341,15 @@ class LiveController private constructor(
         scheduleTicker()
     }
 
-    private fun openSocket(handle: String?, role: String?) {
+    private fun openSocket(handle: String?) {
         if (cleanedUp || _state.value.cleanedUp) return
         val settings = _state.value.settings
         fun config(before: List<VoiceLine>, told: String) = LiveSetup(
             model = settings.model,
             voice = settings.voiceFor(botName),
             instructions = PersonaBuilder.instructionsFor(
-                settings.nameFor(botName), role, settings, soulNote = soul(), clock = CallContext.clock(System.currentTimeMillis()),
+                botName, settings, name = ownName(settings), role = assistant.roleText(), soul = assistant.soulText(),
+                clock = CallContext.clock(System.currentTimeMillis()),
                 before = told,
             ),
             handOff = settings.handOff,
@@ -448,15 +441,20 @@ class LiveController private constructor(
 
     /**
      * What a new session has to be told was said: the chat the call came from, and the call itself so far. The
-     * chat may still be on its way when the call was made from one just opened; it is waited for, not for long.
+     * chat may still be on its way when the call was made from one just opened, and so may what the bot is told
+     * about itself; they are waited for, not for long.
      */
     private suspend fun remembered(): List<VoiceLine> {
         val chat = memory ?: run {
-            withTimeoutOrNull(CHAT_WAIT_MS) { assistant.state.first { !it.opening } }
+            withTimeoutOrNull(CHAT_WAIT_MS) { assistant.state.first { !it.reading } }
             CallContext.of(assistant.state.value).also { memory = it }
         }
         return CallContext.newest(chat.lines + _state.value.transcript)
     }
+
+    /** What the bot calls itself: its name as people see it, the one in the voice settings, or the main bot's given one. */
+    private fun ownName(settings: VoiceSettings): String? =
+        settings.nameFor(displayName) ?: assistant.state.value.bot?.takeIf { it.title != it.name }?.title
 
     private fun onSocketClosed(reason: String?) {
         // Closing is ours during teardown; a late callback from it would schedule a reconnect for a call
@@ -487,7 +485,7 @@ class LiveController private constructor(
             VoiceTrace.mark("mic_dead", "${micRestarts + 1}")
             audio.stopMicrophone()
             if (++micRestarts > MAX_MIC_RESTARTS) dispatch(VoiceInput.Fatal(VoiceEndReason.ERROR, "마이크가 멈췄어요. 다른 앱이 쓰고 있는지 확인해 주세요."))
-            else apply(listOf(VoiceEffect.StartMicrophone), null)
+            else apply(listOf(VoiceEffect.StartMicrophone))
         }
     }
 

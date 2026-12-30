@@ -32,6 +32,20 @@ class PersonaTest {
     }
 
     @Test
+    fun `a bot knows its own name, what it is for and its own instructions`() {
+        val settings = VoiceSettings(perBot = mapOf("nova" to BotVoice(Voice.PUCK, Persona(PersonaPreset.CALM, 1))))
+        val text = PersonaBuilder.instructionsFor("nova", settings, name = "노바", role = "서버를 돌봐요", soul = "너는 꼼꼼한 서버지기다. 사용자를 대장이라고 부른다.")
+        assertThat(text).startsWith("너는 노바, Hermes의 음성 비서예요.\n네가 맡은 일: 서버를 돌봐요\n\n")
+        // Its tone is still found by its id, though it is called by its name.
+        assertThat(text).contains("차분하고 정확한 비서")
+        assertThat(text).contains("너 자신의 지침")
+        assertThat(text.indexOf("사용자를 대장이라고 부른다")).isGreaterThan(text.indexOf("너 자신의 지침"))
+        assertThat(text).doesNotContain("이 사람에 대해")
+        assertThat(PersonaBuilder.instructionsFor("nova", settings, soul = "가".repeat(9_000)).count { it == '가' }).isLessThan(6_100)
+        assertThat(PersonaBuilder.instructionsFor("nova", settings, soul = " ")).doesNotContain("지침")
+    }
+
+    @Test
     fun `the assembly order never changes`() {
         val text = PersonaBuilder.instructions("하늘", "서버 봇", Persona(PersonaPreset.WARM, 2), handOff = true)
         val name = text.indexOf("하늘")
@@ -108,12 +122,12 @@ class PersonaTest {
             persona = Persona(PersonaPreset.WARM, 3),
             perBot = mapOf("atlas" to BotVoice(Voice.PUCK, Persona(PersonaPreset.CALM, 0))),
         )
-        val atlas = PersonaBuilder.instructionsFor("atlas", "서버 봇", settings)
+        val atlas = PersonaBuilder.instructionsFor("atlas", settings, role = "서버 봇")
         assertThat(atlas).contains("차분하고 정확한 비서")
         assertThat(atlas).contains("말투 강도 0/3")
         assertThat(atlas).doesNotContain("따뜻하고 다정한 성격")
 
-        val nova = PersonaBuilder.instructionsFor("nova", "친구 봇", settings)
+        val nova = PersonaBuilder.instructionsFor("nova", settings, role = "친구 봇")
         assertThat(nova).contains("따뜻하고 다정한 성격")
         assertThat(nova).contains("말투 강도 3/3")
     }
@@ -154,7 +168,7 @@ class PersonaTest {
         assertThat(picked.voiceFor(null)).isEqualTo(Voice.KO_ASSISTANT_3)
         assertThat(picked.voiceFor("atlas")).isEqualTo(Voice.KO_TUTOR_9)
 
-        LiveModel.entries.filterNot { it.koreanVoices }.also { assertThat(it).hasSize(4) }.forEach { model ->
+        LiveModel.entries.filterNot { it.koreanVoices }.also { assertThat(it).hasSize(3) }.forEach { model ->
             val other = picked.copy(model = model)
             assertThat(other.voiceFor(null)).isEqualTo(Voice.KORE)
             assertThat(other.voiceFor("atlas")).isEqualTo(Voice.CHARON)

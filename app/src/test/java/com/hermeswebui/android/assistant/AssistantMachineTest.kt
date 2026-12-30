@@ -58,7 +58,12 @@ class AssistantMachineTest {
         val params = lastCall("profiles.describe").getJSONObject("params")
         assertThat(params.getString("name")).isEqualTo("nova")
 
-        feed(reply("profiles.describe") { copy(soul = "내 이름은 winter. 반말로 다정하게.") })
+        // A call waits for this, for a moment, so its bot knows itself.
+        assertThat(state.reading).isTrue()
+
+        feed(reply("profiles.describe") { copy(soul = "내 이름은 winter. 반말로 다정하게.", role = "서버를 돌봐요") })
+        assertThat(state.reading).isFalse()
+        assertThat(state.roles["nova"]).isEqualTo("서버를 돌봐요")
         assertThat(state.souls["nova"]).isEqualTo("내 이름은 winter. 반말로 다정하게.")
 
         // 앱은 SOUL.md를 쓰지 않는다: 저장 경로(profiles.configure)가 한 번도 나가면 안 된다.

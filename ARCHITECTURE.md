@@ -170,9 +170,12 @@ act. Rules that were bugs once:
 - `CallContext` is what a call knows: the chat it was made from, given as turns, and nothing at all from a new chat.
   It is read after the bot is selected; read before, it was another bot's chat. The opening names no hour, no
   greeting and no phrase to avoid, since the model says what it is shown.
+- A bot is told its shown name, its description and its own `SOUL.md` as instructions to itself, which win over the
+  tone picked in the voice settings. They are read when the call is dialled and waited for up to 1.5 seconds.
 - `CallRecord` is what a call leaves: one message with the transcript and a request for a summary, which must not
   ask for anything to be done again. `parse` reads it back, and records of earlier versions, for the card and for
   the next call. Its first line titles a new chat, so that is something the person said.
+- Nothing goes to Hermes before the caller has spoken or the bot has finished picking up (`VoiceState.opening`).
 - `LiveModel` holds what differs between models. A field a model does not know closes the connection (1007), which
   `LiveClose` tells the caller instead of retrying. The speech rate is the player's alone and is not sent.
 - A resumed session has its turns but takes its instructions anew. A failed call is dialled again with the

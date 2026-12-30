@@ -27,15 +27,6 @@ class LiveProtocolTest {
         assertThat(morning.getJSONObject(1).getJSONArray("parts").getJSONObject(0).getString("text")).isEqualTo("오늘 백업 끝났어요")
     }
 
-    @Test
-    fun `a model that will not start without a thinking level is given one, and no other is`() {
-        LiveModel.entries.forEach { model ->
-            val thinking = setup(LiveSetup(model = model)).getJSONObject("generationConfig").optJSONObject("thinkingConfig")
-            if (model == LiveModel.GEMINI_3_8_THINKING) assertThat(thinking!!.getString("thinkingLevel")).isEqualTo("low")
-            else assertThat(thinking).isNull()
-        }
-    }
-
     private fun setup(config: LiveSetup = LiveSetup(instructions = "지시문")): JSONObject =
         JSONObject(LiveProtocol.setup(config)).getJSONObject("setup")
 

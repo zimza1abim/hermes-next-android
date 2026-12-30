@@ -131,7 +131,7 @@
 | `gemini-live-1` | 됨 | 됨(지시문으로) | 0.4~0.5초 | `historyConfig`를 거부(1007). 몇 번 만에 사용 한도에 걸렸다 |
 | `gemini-4-live` | 됨 | 됨 | 0.5~0.6초 | 한국어 목소리도 됨 |
 | `gemini-3.8-live` | 됨 | 됨 | 0.9~1.0초 | 기본값 |
-| `gemini-3.8-live-extended-thinking` | 됨 | 됨 | 0.7~0.9초 | `thinkingLevel`이 없으면 거부(1007). `low`로 쓴다. 도구 호출이 `turnComplete` 뒤에 온다 |
+| `gemini-3.8-live-extended-thinking` | 됨 | 됨 | 0.7~0.9초 | `thinkingLevel`이 없으면 거부(1007). `low`로 시험했다. 전화를 받는 중에 부탁 없이 `ask_hermes`를 불러서 앱에서 뺐다 |
 | `gemini-3.1-flash-live-preview` | 됨 | 됨 | 0.9~1.2초 | |
 
 뺀 것: `gemini-live-duplex-1`(이 소켓으로 안 됨, 영어 위주), `gemini-2.5-flash-native-audio-*`(2027-03-31 종료 예정), 번역·받아쓰기 전용.

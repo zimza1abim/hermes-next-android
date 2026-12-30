@@ -217,7 +217,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
 
                     item {
                         Card {
-                            SectionTitle("SOUL.md", stringResource(R.string.voice_settings_soul_subtitle))
+                            SectionTitle(stringResource(R.string.voice_settings_soul_title), stringResource(R.string.voice_settings_soul_subtitle))
                             Text(
                                 stringResource(R.string.voice_settings_soul_note),
                                 style = InkType.Meta,

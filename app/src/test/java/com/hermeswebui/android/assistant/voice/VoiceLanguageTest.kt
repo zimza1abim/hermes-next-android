@@ -73,15 +73,15 @@ class VoiceLanguageTest {
     fun `a pasted personality note is kept before the language rule`() {
         val text = PersonaBuilder.instructions(
             "한채린", null, Persona.DEFAULT, true, VoiceLanguage.KOREAN,
-            soulNote = "내 이름은 winter. 반말로 다정하게.",
+            soul = "내 이름은 winter. 반말로 다정하게.",
         )
-        assertThat(text).contains("이 사람에 대해 늘 기억할 것:")
+        assertThat(text).contains("너 자신의 지침(SOUL.md)")
         assertThat(text).contains("반말로 다정하게")
         // 언어 규칙이 마지막 말이어야 한다.
         assertThat(text.trim().endsWith(PersonaBuilder.languageRule(VoiceLanguage.KOREAN))).isTrue()
 
         val without = PersonaBuilder.instructions("한채린", null, Persona.DEFAULT, true, VoiceLanguage.KOREAN)
-        assertThat(without).doesNotContain("이 사람에 대해 늘 기억할 것")
+        assertThat(without).doesNotContain("너 자신의 지침")
     }
 
     @Test

@@ -83,7 +83,7 @@ object CallContext {
         val last = memory.lastAt?.let { " 마지막 대화는 ${since(it, now)}이다." }.orEmpty()
         return "(전화가 연결됐다. 상대가 너에게 건 전화고, 너는 받는 쪽이다. 위 채팅을 이어서 건 전화다.$last 네 말투로 짧게 전화를 받는다. " +
             "그 채팅에 아직 끝나지 않은 용건이 있으면 그 용건 때문인지 짧게 덧붙이고, 이미 끝난 이야기면 전화만 받는다. " +
-            "새로운 화제는 꺼내지 않고, 이름을 모르면 부르지 않는다.)"
+            "아직 부탁받은 일은 없으니 아무것도 실행하거나 확인하지 않는다. 새로운 화제는 꺼내지 않고, 이름을 모르면 부르지 않는다.)"
     }
 
     /** [lines] in words, for the instructions of a model that does not take them as turns. */

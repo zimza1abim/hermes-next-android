@@ -28,6 +28,23 @@ class LiveMachineTest {
         feed(VoiceInput.Connect(settings, "nova"))
         feed(VoiceInput.Server(LiveEvent.SetupComplete))
         assertThat(state.phase).isEqualTo(VoicePhase.Listening)
+        feed(VoiceInput.Server(LiveEvent.TurnComplete)) // The bot has picked up.
+    }
+
+    @Test
+    fun `nothing goes to Hermes while the bot is still picking up`() {
+        val ask = VoiceInput.Server(LiveEvent.ToolCall(listOf(ToolInvocation("a", LiveProtocol.ASK_HERMES, "오래된 백업 지워줘"))))
+        fun picksUp() = LiveMachine.reduce(LiveMachine.reduce(VoiceState(), VoiceInput.Connect(VoiceSettings(), "nova"), 0L).state, VoiceInput.Server(LiveEvent.SetupComplete), 1L).state
+
+        val refused = LiveMachine.reduce(picksUp(), ask, 2L)
+        assertThat(refused.state.pendingCall).isNull()
+        assertThat((refused.effects.single() as VoiceEffect.AnswerModel).payload).contains("아직 아무것도 부탁하지 않았어요")
+
+        // The caller spoke, talked over the bot, or the bot is done picking up: from then on it may.
+        listOf(LiveEvent.InputTranscript("그거 지워줘"), LiveEvent.Interrupted, LiveEvent.TurnComplete).forEach { event ->
+            val heard = LiveMachine.reduce(picksUp(), VoiceInput.Server(event), 2L).state
+            assertThat(LiveMachine.reduce(heard, ask, 3L).effects.single()).isInstanceOf(VoiceEffect.AskHermes::class.java)
+        }
     }
 
     private fun speaking(chunks: Int = 3) {

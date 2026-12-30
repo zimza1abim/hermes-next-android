@@ -38,7 +38,7 @@ class VoicePreview(context: Context, private val key: GeminiKey) {
         val config = LiveSetup(
             model = settings.model,
             voice = settings.voiceFor(botName),
-            instructions = PersonaBuilder.instructionsFor(botName, null, settings),
+            instructions = PersonaBuilder.instructionsFor(botName, settings),
             handOff = false,
             sessionResumption = false,
             contextWindowCompression = false,

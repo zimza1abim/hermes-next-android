@@ -254,11 +254,14 @@ class AssistantController private constructor(private val context: Context, priv
         }
     }
 
-    /** SOUL.md를 서버에서 다시 읽는다(읽기 전용). 통화 화면이 열릴 때 부른다. */
+    /** SOUL.md를 서버에서 다시 읽는다(읽기 전용). 통화를 걸 때마다 부른다. */
     fun refreshSoul() = dispatch(AssistantInput.RefreshSoul(state.value.profile))
 
     /** 서버의 SOUL.md 본문. 없으면 빈 문자열. 화면에는 절대 그리지 않는다. */
     fun soulText(): String = state.value.souls[state.value.profile ?: ""] ?: ""
+
+    /** What the open chat's bot is for, as its page says; empty when it says nothing. */
+    fun roleText(): String = state.value.roles[state.value.profile ?: ""] ?: ""
 
     /** The call's live lines, in the conversation, as they are spoken. Display only. */
     private val voiceEcho = mutableListOf<String>()

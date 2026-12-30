@@ -225,6 +225,8 @@ data class AssistantState(
     val profilesDue: Boolean = false,
     /** SOUL.md 본문, 프로필 이름별. 앱은 화면에 절대 그리지 않는다. */
     val souls: Map<String, String> = emptyMap(),
+    /** What each of those bots is for, in the words of its page. */
+    val roles: Map<String, String> = emptyMap(),
     /** 조회가 예약된 프로필: null이면 예약 없음, ""는 서버의 기본 프로필. */
     val soulDue: String? = null,
     /** The list id the open chat was picked by; the server may answer with another durable id. */
@@ -248,6 +250,9 @@ data class AssistantState(
 
     /** The socket is wanted while the panel is shown or a turn still runs. */
     val wanted: Boolean get() = shown || profilesDue || soulDue != null || opening || busy
+
+    /** The open chat or what its bot is told about itself is still on its way. */
+    val reading: Boolean get() = opening || soulDue != null || calls.values.any { it is PendingCall.Soul }
 
     val busy: Boolean get() = turns.any { it.status.active || it.status == TurnStatus.QUEUED || it.status == TurnStatus.STEERING }
 
@@ -757,7 +762,8 @@ object AssistantMachine {
             }
             is PendingCall.Avatar -> base to listOfNotNull(frame.asset?.let { AssistantEffect.Avatar(call.profile, it) })
             is PendingCall.Soul -> if (frame.ok && frame.soul != null) {
-                base.copy(souls = base.souls + ((call.profile ?: "") to frame.soul)) to emptyList()
+                val bot = call.profile ?: ""
+                base.copy(souls = base.souls + (bot to frame.soul), roles = base.roles + (bot to frame.role.orEmpty())) to emptyList()
             } else {
                 base to emptyList()
             }

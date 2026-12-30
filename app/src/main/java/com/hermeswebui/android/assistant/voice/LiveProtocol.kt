@@ -88,7 +88,6 @@ object LiveProtocol {
                 .put("languageCode", config.languageCode)
                 .put("voiceConfig", JSONObject()
                     .put("prebuiltVoiceConfig", JSONObject().put("voiceName", config.voice.id))))
-        config.model.thinking?.let { generation.put("thinkingConfig", JSONObject().put("thinkingLevel", it)) }
 
         val payload = JSONObject()
             .put("model", "models/${config.model.id}")

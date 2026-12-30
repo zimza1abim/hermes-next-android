@@ -34,6 +34,8 @@ sealed interface AssistantFrame {
         val inflight: String? = null,
         /** `profiles.describe`의 SOUL.md 본문. 앱은 읽기만 한다. */
         val soul: String? = null,
+        /** What the same answer says the bot is for: its description. */
+        val role: String? = null,
         /** The newest assistant text of a transcript reply, and the user text it answered. */
         val lastAnswer: String? = null,
         val lastQuestion: String? = null,
@@ -353,7 +355,8 @@ object AssistantProtocol {
             history = messages?.let(::history),
             profiles = result.optJSONArray("profiles")?.let(::profiles),
             asset = (result.opt("data") as? String)?.takeIf { result.opt("found") == true && it.startsWith("data:image/") },
-            soul = text(result, "soul"),
+            soul = result.opt("soul") as? String,
+            role = text(result, "description"),
             result = result,
             errorMessage = if (result.opt("attached") == false) text(result, "message") ?: "사진을 올리지 못했어요" else null,
         )

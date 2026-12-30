@@ -186,22 +186,20 @@ enum class VoiceLanguage(val code: String, val label: String, val native: String
 
 /**
  * The live models a call was made with, newest first; each was run with this app's own setup. The ones that
- * only translate or write down, speak English only, or are not reached over this socket are not offered.
+ * only translate or write down, speak English only, or are not reached over this socket are not offered, nor is
+ * 3.8 Live Extended Thinking, which went to Hermes while it was still picking up.
  */
 enum class LiveModel(
     val id: String,
     val label: String,
     /** Takes the earlier chat as turns. A model that refuses them reads it in its instructions. */
     val takesHistory: Boolean = true,
-    /** `thinkingConfig.thinkingLevel`, for a model that will not start without one. */
-    val thinking: String? = null,
     /** Speaks with [Voice.KOREAN]. 3.8 Live took their names and used another voice. */
     val koreanVoices: Boolean = false,
 ) {
     GEMINI_LIVE_1("gemini-live-1", "Live 1", takesHistory = false),
     GEMINI_4_LIVE("gemini-4-live", "4 Live", koreanVoices = true),
     GEMINI_3_8_LIVE("gemini-3.8-live", "3.8 Live"),
-    GEMINI_3_8_THINKING("gemini-3.8-live-extended-thinking", "3.8 Live 추론", thinking = "low"),
     GEMINI_3_1_FLASH("gemini-3.1-flash-live-preview", "3.1 Flash Live");
 
     companion object {

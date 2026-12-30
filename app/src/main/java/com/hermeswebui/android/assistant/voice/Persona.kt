@@ -9,6 +9,9 @@ package com.hermeswebui.android.assistant.voice
  */
 object PersonaBuilder {
 
+    /** Of a bot's own instructions; what is longer is cut, so a call still starts quickly. */
+    private const val MAX_SOUL = 6_000
+
     /** The rules every preset carries: four from the plan, and not filling a silence with small talk. */
     val ALWAYS_RULES: List<String> = listOf(
         "연인 역할(고백, 질투, \"보고 싶었어\")은 하지 않아요.",
@@ -66,8 +69,8 @@ object PersonaBuilder {
     )
 
     /**
-     * The full instruction. [botName] and [role] describe who is on the call ("하늘", "서버 관리 봇"),
-     * [handOff] adds the `ask_hermes` rule.
+     * The full instruction. [botName] and [role] describe who is on the call ("하늘", "서버를 돌봐요"), [soul] is
+     * what the bot is told about itself before every chat (its SOUL.md), [handOff] adds the `ask_hermes` rule.
      */
     fun instructions(
         botName: String?,
@@ -75,7 +78,7 @@ object PersonaBuilder {
         persona: Persona,
         handOff: Boolean = true,
         language: VoiceLanguage = VoiceLanguage.KOREAN,
-        soulNote: String = "",
+        soul: String = "",
         clock: String = "",
         before: String = "",
     ): String {
@@ -83,12 +86,8 @@ object PersonaBuilder {
 
         // 1. bot name and role
         val name = botName?.trim().orEmpty()
-        blocks += when {
-            name.isEmpty() && role.isNullOrBlank() -> "너는 Hermes의 음성 비서예요."
-            name.isEmpty() -> "너는 ${role!!.trim()}예요."
-            role.isNullOrBlank() -> "너는 $name, Hermes의 음성 비서예요."
-            else -> "너는 $name, ${role.trim()}예요."
-        }
+        blocks += (if (name.isEmpty()) "너는 Hermes의 음성 비서예요." else "너는 $name, Hermes의 음성 비서예요.") +
+            (if (role.isNullOrBlank()) "" else "\n네가 맡은 일: ${role.trim()}")
 
         // 2. preset or the user's own words
         if (persona.preset == PersonaPreset.CUSTOM) {
@@ -111,11 +110,14 @@ object PersonaBuilder {
         // 5. hand-off rule
         if (handOff) blocks += HANDOFF_RULE
 
-        // 6. what the person asked to be remembered about themselves (a SOUL.md excerpt, pasted in
-        //    settings). Kept short by the screen, and placed before the language rule so that rule stays
-        //    the last word.
-        val soul = soulNote.trim()
-        if (soul.isNotEmpty()) blocks += "이 사람에 대해 늘 기억할 것:\n" + soul
+        // 6. the bot's own instructions. They are written for chats, so what they say about form and tools is
+        //    fitted to a call; placed before the language rule so that rule stays the last word.
+        if (soul.isNotBlank()) {
+            blocks += "아래는 너 자신의 지침(SOUL.md)이에요. 너는 이 지침의 그 봇으로서 통화해요. 이름, 호칭, 말투가 위와 다르면 지침을 따르고, " +
+                "위의 규칙은 그대로 지켜요. 목록이나 표처럼 글에 맞춘 형식은 짧은 말로 바꿔요." +
+                (if (handOff) " 지침에 나온 도구나 파일 작업은 직접 한 척하지 말고 ask_hermes로 넘겨요." else "") +
+                "\n" + soul.trim().take(MAX_SOUL)
+        }
 
         // 7. the chat so far, when it cannot be given as turns, and the time, for when it is asked
         if (before.isNotEmpty()) blocks += before
@@ -128,17 +130,18 @@ object PersonaBuilder {
         return blocks.joinToString(separator = "\n\n")
     }
 
-    /** Instructions for a bot, honouring its own voice/tone override. */
+    /** Instructions for [bot], a profile's id, honouring its own voice/tone override; [name] is what it is called. */
     fun instructionsFor(
-        botName: String?,
-        role: String?,
+        bot: String?,
         settings: VoiceSettings,
-        soulNote: String = "",
+        name: String? = bot,
+        role: String? = null,
+        soul: String = "",
         clock: String = "",
         before: String = "",
     ): String = instructions(
-        botName, role, settings.personaFor(botName?.lowercase()), settings.handOff, settings.language,
-        soulNote, clock, before,
+        name, role, settings.personaFor(bot?.lowercase()), settings.handOff, settings.language,
+        soul, clock, before,
     )
 
     /**

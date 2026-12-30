@@ -86,9 +86,6 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
 
         requestCall()
 
-        // SOUL.md는 서버에서 읽기만 한다(비공개, 앱에서 수정 불가). 봇이 정해진 뒤에 읽고, 통화는 소켓이 열릴 때 가져다 쓴다.
-        assistant.refreshSoul()
-
         // The bot's picture is what gives the screen its colour, so it is loaded before drawing.
         assistant.loadAvatars()
 
@@ -218,10 +215,7 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
     /** Starts only when no call is already running: coming back to this screen resumes the same call. */
     private fun dial() {
         if (controller.state.value.phase is VoicePhase.Idle || controller.state.value.phase is VoicePhase.Ended) {
-            controller.start(
-                store.load(), botName,
-                soul = assistant::soulText,
-            )
+            controller.start(store.load(), botName)
         }
     }
 

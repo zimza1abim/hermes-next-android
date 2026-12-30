@@ -69,6 +69,11 @@ data class VoiceState(
      * "생각 중" 오라와 상태 문구가 이 값을 읽는다.
      */
     val awaitingReply: Boolean = false,
+    /**
+     * The bot is still picking up and nobody has asked for anything. A model that hands something to Hermes now,
+     * as one did, is acting on the chat by itself, so it is refused.
+     */
+    val opening: Boolean = false,
 )
 
 sealed interface VoiceInput {
@@ -171,6 +176,7 @@ object LiveMachine {
                 handle = null,
                 subtitlesOn = state.subtitlesOn,
                 speakerOn = state.speakerOn,
+                opening = true,
             )
             return Transition(next, listOf(VoiceEffect.OpenSocket(null)))
         }
@@ -189,6 +195,7 @@ object LiveMachine {
                     handle = null,
                     subtitlesOn = input.settings.subtitles,
                     speakerOn = input.settings.speakerOn,
+                    opening = true,
                 )
                 Transition(next, listOf(VoiceEffect.OpenSocket(null)))
             }
@@ -288,7 +295,7 @@ object LiveMachine {
             Transition(state.copy(phase = phase, botPartial = state.botPartial + event.text, awaitingReply = false), emptyList())
         }
 
-        is LiveEvent.InputTranscript -> Transition(state.copy(myPartial = state.myPartial + event.text), emptyList())
+        is LiveEvent.InputTranscript -> Transition(state.copy(myPartial = state.myPartial + event.text, opening = state.opening && event.text.isBlank()), emptyList())
 
         LiveEvent.TurnComplete -> {
             // A turn ending while Hermes still works keeps Delegating: the caller is told "확인 중".
@@ -297,7 +304,7 @@ object LiveMachine {
                 state.queuedChunks > 0 -> VoicePhase.ModelSpeaking
                 else -> VoicePhase.Listening
             }
-            Transition(commit(state).copy(phase = phase, awaitingReply = false), emptyList())
+            Transition(commit(state).copy(phase = phase, awaitingReply = false, opening = false), emptyList())
         }
 
         LiveEvent.Interrupted -> {
@@ -307,7 +314,7 @@ object LiveMachine {
             // and dropping it here is how a user ends up asking the same thing twice.
             val phase = if (state.pendingCall != null) state.phase else VoicePhase.Listening
             Transition(
-                committed.copy(phase = phase, queuedChunks = 0, awaitingReply = false),
+                committed.copy(phase = phase, queuedChunks = 0, awaitingReply = false, opening = false),
                 listOf(VoiceEffect.StopPlayback),
             )
         }
@@ -350,6 +357,7 @@ object LiveMachine {
                 call.name != LiveProtocol.ASK_HERMES -> "지원하지 않는 도구예요."
                 !state.settings.handOff -> "지금은 Hermes 연결이 꺼져 있어요."
                 call.request.isBlank() -> "확인할 질문이 비어 있어요."
+                next.opening -> "상대가 아직 아무것도 부탁하지 않았어요. 전화만 받고 기다려 주세요."
                 next.pendingCall != null -> "이미 다른 확인을 하고 있어요."
                 else -> null
             }
