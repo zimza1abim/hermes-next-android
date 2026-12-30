@@ -13,8 +13,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
 
-/** A photo ready to upload: a re-encoded JPEG (no EXIF, so no location) and a small preview. */
-internal class PreparedImage(val base64: String, val filename: String, val thumbnail: ImageBitmap)
+/**
+ * A photo ready to upload: a re-encoded JPEG (no EXIF, so no location) and a small preview. With [mime] it is a file
+ * of another kind, which goes as it is.
+ */
+internal class PreparedImage(val base64: String, val filename: String, val thumbnail: ImageBitmap, val mime: String? = null)
 
 internal object AssistantImages {
     /** The long side the model gets; enough to read text in a photo, small enough for one socket frame. */
@@ -38,6 +41,46 @@ internal object AssistantImages {
         } finally {
             if (thumb !== bitmap) bitmap.recycle()
         }
+    }
+
+    /** Everything of one question goes out at once, and the socket holds 16 MB: this much of files, before Base64. */
+    const val MAX_FILE_BYTES = 8 * 1024 * 1024
+
+    /** Whether a file whose Base64 is [next] long still fits beside those already waiting. */
+    fun fits(waiting: List<Int>, next: Int): Boolean = waiting.sumOf { it.toLong() } + next <= MAX_FILE_BYTES * 4L / 3 + 4
+
+    /** A shared file as it is. Fails when it cannot be read or is too large. */
+    fun file(context: Context, uri: Uri): PreparedImage {
+        val resolver = context.contentResolver
+        val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }?.take(120) ?: "file"
+        val bytes = requireNotNull(resolver.openInputStream(uri)).use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(out.size() + count <= MAX_FILE_BYTES) { "too large" }
+                out.write(buffer, 0, count)
+            }
+            out.toByteArray()
+        }
+        require(bytes.isNotEmpty()) { "empty" }
+        return PreparedImage(Base64.encodeToString(bytes, Base64.NO_WRAP), name, label(name), resolver.getType(uri) ?: "application/octet-stream")
+    }
+
+    /** A file has no picture: its kind stands in for one. */
+    private fun label(name: String): ImageBitmap {
+        val bitmap = Bitmap.createBitmap(THUMB_SIDE, THUMB_SIDE, Bitmap.Config.ARGB_8888)
+        val kind = name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "\uD83D\uDCC4" }
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF3A3A3C.toInt(); textAlign = android.graphics.Paint.Align.CENTER; textSize = THUMB_SIDE * 0.28f; isFakeBoldText = true
+        }
+        android.graphics.Canvas(bitmap).apply {
+            drawColor(0xFFE9E9EC.toInt())
+            drawText(kind, THUMB_SIDE / 2f, THUMB_SIDE / 2f - (paint.ascent() + paint.descent()) / 2, paint)
+        }
+        return bitmap.asImageBitmap()
     }
 
     /** The middle square of a photo as a small JPEG in Base64, for a bot's picture. */

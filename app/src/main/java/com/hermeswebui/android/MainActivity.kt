@@ -89,6 +89,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import com.hermeswebui.android.launcher.AppShortcuts
+import com.hermeswebui.android.launcher.AppOpening
 import com.hermeswebui.android.launcher.LauncherIconManager
 import com.hermeswebui.android.data.ServerType
 import androidx.compose.ui.Modifier
@@ -127,6 +128,7 @@ import com.hermeswebui.android.notification.HermesNotificationPresenter
 import com.hermeswebui.android.notification.NotificationReplyActions
 import com.hermeswebui.android.domain.ServerUrlValidator
 import com.hermeswebui.android.server.HermesServerProfileCoordinator
+import com.hermeswebui.android.server.ServerMessages
 import com.hermeswebui.android.server.SelectedServerNavigation
 import com.hermeswebui.android.domain.ShareIntentParser
 import com.hermeswebui.android.domain.TailscaleEndpointDetector
@@ -160,10 +162,10 @@ import java.security.MessageDigest
 private const val HermesNotificationBridgeName = "HermesAndroidNotifications"
 private const val HermesClipboardBridgeName = "HermesAndroidClipboard"
 private const val HermesWebappGatewayBridgeName = "HermesAndroidGateway"
-private const val HermesNotificationChannelId = "hermes_webui_notifications"
+internal const val HermesNotificationChannelId = "hermes_webui_notifications"
 private const val HermesVpnReconnectNotificationId = 9_900
-private const val HermesGithubIssuesListUrl = "https://github.com/hermes-webui/hermes-android/issues"
-private const val HermesGithubNewIssueUrl = "https://github.com/hermes-webui/hermes-android/issues/new/choose"
+private const val HermesGithubIssuesListUrl = "https://github.com/zimza1abim/hermes-next-android/issues"
+private const val HermesGithubNewIssueUrl = "https://github.com/zimza1abim/hermes-next-android/issues/new/choose"
 private const val TailscaleAndroidPackage = "com.tailscale.ipn"
 private const val TailscaleConnectVpnAction = "com.tailscale.ipn.CONNECT_VPN"
 private const val VpnReconnectPollIntervalMs = 1_000L
@@ -295,7 +297,7 @@ class MainActivity : ComponentActivity() {
                 isTrustedPermissionOrigin(request.origin)
             }
             if (userDenied) {
-                Toast.makeText(this, "Microphone permission denied", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.perm_microphone_denied), Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -321,7 +323,7 @@ class MainActivity : ComponentActivity() {
                 // preflight denials on OEM builds that don't expose a real grant toggle
                 // should not produce a visible error because the load will still proceed.
                 if (onDenied == null) {
-                    Toast.makeText(this, "Local network permission denied", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.perm_local_network_denied), Toast.LENGTH_SHORT).show()
                 }
                 onDenied?.invoke()
             }
@@ -334,24 +336,31 @@ class MainActivity : ComponentActivity() {
             updateWebNotificationPermissionState(permission)
             syncOngoingHermesNotification()
             if (!granted) {
-                Toast.makeText(this, "Notification permission denied", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.perm_notifications_denied), Toast.LENGTH_SHORT).show()
             }
         }
 
     private val playUpdateLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode != RESULT_OK) {
-                Toast.makeText(this, "App update was not completed", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.update_not_completed), Toast.LENGTH_SHORT).show()
             }
         }
 
     /**
-     * The app icon opens the native chats once this server is known to be a Webapp. Every other way in
-     * (a notification, a link, a shortcut, the chats' own "open Webapp") shows this screen.
+     * Opening the app opens the native chats once this server is known to be a Webapp, whoever opened it. Only
+     * what asks for something else (a shared text, a link, Settings, a page asked for by name) shows this screen.
      */
     private fun opensNativeChats(intent: Intent?): Boolean =
-        intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
-            NativeHome.enabled(this) && WebappGatewayCoordinator.isKnownWebapp(this)
+        AppOpening.isPlain(intent?.action, hasData = intent?.data != null) && nativeChatsAreHome()
+
+    /** Something shared from another app goes to a bot, picked in the native chats. */
+    private fun nativeShare(intent: Intent?): Intent? =
+        if (nativeChatsAreHome()) com.hermeswebui.android.assistant.SharedToBot.forward(this, intent) else null
+
+    /** Settings was asked for, by its link or by an update's notification, which goes on there. */
+    private fun opensSettings(intent: Intent?): Boolean =
+        isSettingsDeepLink(intent?.data) || HermesAppUpdateCoordinator.isUpdateAction(intent?.action)
 
     /**
      * A notification's chat, or the one the quick panel hands over, opens in the native chats when they
@@ -402,13 +411,6 @@ class MainActivity : ComponentActivity() {
         viewModel.closeSettings()
     }
 
-    /** The web version was asked for by name; it stays until Back leaves it. */
-    private fun openWebVersion() {
-        settingsOnly = false
-        signInOnly = false
-        viewModel.closeSettings()
-    }
-
     /** Hands over to the native chats and leaves the task, so no Webapp page waits behind them. */
     private fun goNative(target: Intent = Intent(this, ChatActivity::class.java)) {
         handedOff = true
@@ -420,15 +422,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Also on a recreated screen: a process restart must not bring back the page the user never asked for.
-        val native = nativeChat(intent) ?: Intent(this, ChatActivity::class.java).takeIf { opensNativeChats(intent) }
+        val native = nativeChat(intent) ?: nativeShare(intent) ?: Intent(this, ChatActivity::class.java).takeIf { opensNativeChats(intent) }
         if (native != null) {
             goNative(native)
             return
         }
-        signInOnly = NativeHome.enabled(this) && !isSettingsDeepLink(intent.data) &&
+        signInOnly = NativeHome.enabled(this) && !opensSettings(intent) &&
             (intent.getBooleanExtra(HermesKeepAliveService.EXTRA_SIGN_IN, false) || !intent.getBooleanExtra(HermesKeepAliveService.EXTRA_WEBAPP, false))
 
-        settingsOnly = isSettingsDeepLink(intent.data) && nativeChatsAreHome()
+        settingsOnly = opensSettings(intent) && nativeChatsAreHome()
 
         val defaultUrl = getString(R.string.default_server_url)
         val defaultDashboardUrl = getString(R.string.default_dashboard_url)
@@ -531,8 +533,11 @@ class MainActivity : ComponentActivity() {
         webappGateway.install(webView)
         installHermesWebUiDocumentStartFixes(webView, viewModel.uiState.value.settings.serverUrl)
 
-        if (!appUpdateCoordinator.handleIntent(intent)) {
+        if (!HermesAppUpdateCoordinator.isUpdateAction(intent.action)) {
             handleShareIntent(intent)
+        } else if (savedInstanceState == null) {
+            // Not on a screen Android brought back: the same update would be downloaded again.
+            appUpdateCoordinator.handleIntent(intent)
         }
         // A cold start from the assistant panel names the chat to show once the page is up.
         if (savedInstanceState == null) webappGateway.handleIntent(intent)
@@ -568,8 +573,7 @@ class MainActivity : ComponentActivity() {
         val settings = viewModel.uiState.value.settings
         // A launcher open is a plain MAIN intent; deep links and shares ask for something specific
         // and must not be interrupted by the first-run welcome guide.
-        val isPlainLaunch = intent?.data == null &&
-            (intent?.action == null || intent?.action == Intent.ACTION_MAIN)
+        val isPlainLaunch = AppOpening.isPlain(intent?.action, hasData = intent?.data != null)
         val hasSeenWelcome = settingsRepository.hasSeenWelcomeGuide()
         if (WelcomeGate.shouldMarkSeenSilently(settings.isConfigured, hasSeenWelcome)) {
             settingsRepository.markWelcomeGuideSeen()
@@ -586,7 +590,7 @@ class MainActivity : ComponentActivity() {
         }
         // Issue #170: a cold start from the native recovery link must open Settings like onNewIntent
         // does. Skip on recreation so a rotation or process restart does not reopen it.
-        if (savedInstanceState == null && isSettingsDeepLink(intent.data)) {
+        if (savedInstanceState == null && (isSettingsDeepLink(intent.data) || settingsOnly)) {
             viewModel.openSettings()
         } else if (settingsOnly && !viewModel.uiState.value.isSettingsVisible) {
             // The process was gone and Settings with it: the page behind it was never asked for.
@@ -601,7 +605,7 @@ class MainActivity : ComponentActivity() {
             goNative()
             return
         }
-        nativeChat(intent)?.let {
+        (nativeChat(intent) ?: nativeShare(intent))?.let {
             goNative(it)
             return
         }
@@ -609,6 +613,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (isSettingsDeepLink(intent.data) && intent.getBooleanExtra(AppShortcuts.EXTRA_FROM_CHATS, false)) settingsOnly = nativeChatsAreHome()
         if (appUpdateCoordinator.handleIntent(intent)) {
+            if (nativeChatsAreHome()) {
+                settingsOnly = true
+                viewModel.openSettings()
+            }
             return
         }
         if (webappGateway.handleIntent(intent)) {
@@ -743,13 +751,13 @@ class MainActivity : ComponentActivity() {
         val sessionId = sessionIdFromDeepLink(data) ?: return false
         val serverUrl = viewModel.uiState.value.settings.serverUrl
         if (serverUrl.isBlank()) {
-            Toast.makeText(this, "Configure a server URL in Settings first", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.server_configure_first), Toast.LENGTH_LONG).show()
             viewModel.openSettings()
             return true
         }
         val sessionUrl = DeepLinkRoutes.sessionUrl(serverUrl, sessionId)
         if (!urlPolicy.isAllowed(sessionUrl)) {
-            Toast.makeText(this, "Session URL is not allowlisted", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.session_not_allowed), Toast.LENGTH_LONG).show()
             return true
         }
         loadServerUrlWithVpnGuard(sessionUrl)
@@ -766,8 +774,6 @@ class MainActivity : ComponentActivity() {
         val uiState by viewModel.uiState.collectAsState()
         val serverProfiles by viewModel.serverProfiles.collectAsState()
         val snackbarHostState = remember { SnackbarHostState() }
-        val launcherIcons = remember { LauncherIconManager(this) }
-        var launcherIcon by remember(uiState.isSettingsVisible) { mutableStateOf(launcherIcons.selectedIcon()) }
         // queryIntentActivities + loadLabel for every launcher app is too slow for the frame that
         // opens Settings, so resolve it off the main thread (keyed so it refreshes on each open).
         val vpnLaunchAppOptions by produceState<List<VpnLaunchAppOption>>(
@@ -854,7 +860,7 @@ class MainActivity : ComponentActivity() {
                                 tonalElevation = 4.dp
                             ) {
                                 Text(
-                                    text = "🔒 Signing in on $host",
+                                    text = getString(R.string.auth_signing_in_on, host),
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -889,11 +895,10 @@ class MainActivity : ComponentActivity() {
                     clientCertificatePassword = uiState.clientCertificatePassword,
                     webappBackground = uiState.webappBackground,
                     serverValidation = uiState.serverValidation,
-                    appVersionLabel = "Version ${appVersionName()}",
+                    appVersionLabel = getString(R.string.app_version, appVersionName()),
                     serverProfiles = serverProfiles,
                     onSave = onSaveSettings,
                     onDismiss = { leaveSettings() },
-                    onOpenWebVersion = if (uiState.settings.isConfigured) ({ openWebVersion() }) else null,
                     onShowWelcome = { viewModel.showWelcome() },
                     onSetBackgroundReconnect = { enabled ->
                         if (enabled) {
@@ -999,18 +1004,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onSwitchProfile = { profileId -> serverProfileCoordinator.handleSwitchServerProfile(profileId) },
                     onReconnectCurrentServer = { refreshConfiguredHermes(closeSettings = true) },
-                    onClearServerValidation = { viewModel.clearServerValidationState() },
-                    launcherIcon = launcherIcon,
-                    onSetLauncherIcon = { choice ->
-                        try {
-                            launcherIcons.select(choice)
-                            launcherIcon = launcherIcons.selectedIcon()
-                        } catch (exception: RuntimeException) {
-                            android.util.Log.e("HermesLauncher", "Launcher icon selection failed", exception)
-                            launcherIcon = launcherIcons.selectedIcon()
-                            Toast.makeText(this@MainActivity, R.string.launcher_icon_error, Toast.LENGTH_LONG).show()
-                        }
-                    }
+                    onClearServerValidation = { viewModel.clearServerValidationState() }
                 )
             } // end if (isSettingsVisible)
 
@@ -1100,7 +1094,7 @@ class MainActivity : ComponentActivity() {
                     this@MainActivity.filePathCallback?.onReceiveValue(null)
                     this@MainActivity.filePathCallback = filePathCallback
                     pendingCameraCaptureUri = null
-                    Toast.makeText(this@MainActivity, "Choose file(s) to upload", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, getString(R.string.files_choose), Toast.LENGTH_SHORT).show()
                     if (shouldDirectCaptureImage(fileChooserParams)) {
                         val captureUri = createTempCameraCaptureUri()
                         if (captureUri != null) {
@@ -1263,7 +1257,7 @@ class MainActivity : ComponentActivity() {
                             "primary_error" to error?.primaryError?.toString()
                         )
                     )
-                    viewModel.onPageError("SSL validation failed for this page.", false)
+                    viewModel.onPageError(getString(R.string.page_ssl_failed), false)
                 }
 
                 override fun onReceivedClientCertRequest(view: WebView?, request: ClientCertRequest?) {
@@ -1619,11 +1613,11 @@ class MainActivity : ComponentActivity() {
 
             val challenge = realm?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
             val dialog = AlertDialog.Builder(this)
-                .setTitle("Sign in to $host")
-                .setMessage("This server requires a username and password$challenge.")
+                .setTitle(getString(R.string.auth_sign_in_to, host))
+                .setMessage(getString(R.string.auth_needs_password, challenge))
                 .setView(content)
-                .setPositiveButton("Sign in", null)
-                .setNegativeButton("Cancel") { _, _ -> cancelHttpAuthPrompt(prompt) }
+                .setPositiveButton(getString(R.string.auth_sign_in), null)
+                .setNegativeButton(getString(R.string.common_cancel)) { _, _ -> cancelHttpAuthPrompt(prompt) }
                 .setOnCancelListener { cancelHttpAuthPrompt(prompt) }
                 .create()
             prompt.dialog = dialog
@@ -1663,14 +1657,12 @@ class MainActivity : ComponentActivity() {
             "login_origin" to origin
         ))
         proxySignInDialog = android.app.AlertDialog.Builder(this)
-            .setTitle("Continue to server sign-in?")
+            .setTitle(getString(R.string.server_sign_in_continue_title))
             .setMessage(
-                "${UrlOrigins.pageOrigin(serverUrl)} redirected to $origin. " +
-                    "Continue only if this is your server's sign-in service. " +
-                    "Access lasts five minutes and is limited to these two origins."
+                getString(R.string.server_sign_in_redirected, UrlOrigins.pageOrigin(serverUrl).orEmpty(), origin)
             )
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Continue") { _, _ ->
+            .setNegativeButton(getString(R.string.common_cancel), null)
+            .setPositiveButton(getString(R.string.common_continue)) { _, _ ->
                 // An intercepted initial redirect can leave WebView.url null even without a new navigation.
                 val stillConfigured = viewModel.uiState.value.settings.serverUrl == serverUrl &&
                     mainFrameNavigationGeneration == navigationGeneration &&
@@ -1686,7 +1678,7 @@ class MainActivity : ComponentActivity() {
                     restrictMediaPlaybackBeforeNavigation(target)
                     loadInMainWebView(target)
                 } else {
-                    Toast.makeText(this, "Server changed. Please retry sign-in.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.auth_server_changed), Toast.LENGTH_LONG).show()
                 }
             }
             .show()
@@ -1782,9 +1774,9 @@ class MainActivity : ComponentActivity() {
         val localNetworkPermissionError =
             description?.contains("ERR_LOCAL_NETWORK_PERMISSION_MISSING", ignoreCase = true) == true
         val message = if (!method.equals("GET", ignoreCase = true) && localNetworkPermissionError) {
-            "If prompted, allow local network access, then retry your action."
+            getString(R.string.page_allow_network)
         } else {
-            description?.toString() ?: "Failed to load page"
+            description?.toString() ?: getString(R.string.page_failed)
         }
         DiagnosticsLogger.record(
             this,
@@ -1814,7 +1806,7 @@ class MainActivity : ComponentActivity() {
                 failedUrl,
                 onGranted = {
                     if (navigationGeneration == mainFrameNavigationGeneration) {
-                        Toast.makeText(this, "Retry your action after allowing local network access.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, getString(R.string.page_retry_after_allow), Toast.LENGTH_LONG).show()
                     }
                 },
                 confirmedPermissionError = true
@@ -1878,7 +1870,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 val trustedOrigin = UrlOrigins.pageOrigin(viewModel.uiState.value.settings.serverUrl)
                 if (bytes == null) {
-                    Toast.makeText(this, "That image is too large or could not be read", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.image_unreadable), Toast.LENGTH_SHORT).show()
                 } else if (trustedOrigin != null && webView.url == expectedUrl) {
                     webView.evaluateJavascript(
                         HermesWebUiScripts.buildOriginGuardedRuntimeScript(
@@ -1917,7 +1909,7 @@ class MainActivity : ComponentActivity() {
     private fun setSseTransportEnabled(enabled: Boolean) {
         if (!enabled) {
             viewModel.setSseTransportEnabled(false)
-            viewModel.setSseSupportStatus("SSE transport disabled.")
+            viewModel.setSseSupportStatus(getString(R.string.sse_disabled))
             return
         }
 
@@ -1930,13 +1922,13 @@ class MainActivity : ComponentActivity() {
     private fun copySseEnablePromptToClipboard() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         if (clipboard == null) {
-            Toast.makeText(this, "Clipboard unavailable on this device.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.clipboard_unavailable), Toast.LENGTH_SHORT).show()
             return
         }
         clipboard.setPrimaryClip(
-            ClipData.newPlainText("Hermes SSE enable prompt", HermesApiClient.SSE_ENABLE_HERMES_PROMPT)
+            ClipData.newPlainText(getString(R.string.sse_prompt_label), HermesApiClient.SSE_ENABLE_HERMES_PROMPT)
         )
-        Toast.makeText(this, "Copied SSE enable prompt.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.sse_prompt_copied), Toast.LENGTH_SHORT).show()
     }
 
     private fun checkSseSupport(
@@ -1948,12 +1940,12 @@ class MainActivity : ComponentActivity() {
             if (disableIfUnavailable) {
                 viewModel.setSseTransportEnabled(false)
             }
-            viewModel.setSseSupportStatus("Configure a server URL before checking SSE support.")
-            Toast.makeText(this, "Configure a server URL before checking SSE", Toast.LENGTH_SHORT).show()
+            viewModel.setSseSupportStatus(getString(R.string.sse_needs_server))
+            Toast.makeText(this, getString(R.string.sse_needs_server_short), Toast.LENGTH_SHORT).show()
             return
         }
 
-        viewModel.setSseSupportStatus("Checking server SSE support…")
+        viewModel.setSseSupportStatus(getString(R.string.sse_checking))
         lifecycleScope.launch {
             // Pass the WebView session cookie so probes authenticate on password/OIDC servers
             // the same way the real /api/session/stream connection does (issue #75).
@@ -1964,11 +1956,11 @@ class MainActivity : ComponentActivity() {
                         viewModel.setSseTransportEnabled(true)
                     }
                     viewModel.setSseSupportStatus(
-                        "✅  SSE is supported and enabled on this server."
+                        getString(R.string.sse_supported)
                     )
                     Toast.makeText(
                         this@MainActivity,
-                        if (enableIfAvailable) "SSE enabled." else "SSE is available on this server.",
+                        if (enableIfAvailable) getString(R.string.sse_enabled) else getString(R.string.sse_available),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -1977,11 +1969,11 @@ class MainActivity : ComponentActivity() {
                         viewModel.setSseTransportEnabled(true)
                     }
                     viewModel.setSseSupportStatus(
-                        "✅  SSE transport is supported via /api/sessions/events (reconnect stream)."
+                        getString(R.string.sse_reconnect_supported)
                     )
                     Toast.makeText(
                         this@MainActivity,
-                        if (enableIfAvailable) "SSE enabled using reconnect stream." else "Reconnect SSE is available on this server.",
+                        if (enableIfAvailable) getString(R.string.sse_reconnect_enabled) else getString(R.string.sse_reconnect_available),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -1990,12 +1982,11 @@ class MainActivity : ComponentActivity() {
                         viewModel.setSseTransportEnabled(true)
                     }
                     viewModel.setSseSupportStatus(
-                        "Info: Gateway SSE extras are unavailable. Android will still try the authenticated " +
-                            "/api/session/stream for the active session; the lightweight reconnect probe was not detected."
+                        getString(R.string.sse_extras_missing)
                     )
                     Toast.makeText(
                         this@MainActivity,
-                        "Gateway SSE extras unavailable; session streaming remains enabled.",
+                        getString(R.string.sse_extras_missing_short),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -2005,13 +1996,11 @@ class MainActivity : ComponentActivity() {
                         viewModel.setSseTransportEnabled(true)
                     }
                     viewModel.setSseSupportStatus(
-                        "🔒  Sign-in required: SSE capability could not be verified on this server. " +
-                            "SSE transport stays enabled; Android will try the authenticated /api/session/stream for the active session. " +
-                            "Sign in inside the app, then re-run the check."
+                        getString(R.string.sse_sign_in)
                     )
                     Toast.makeText(
                         this@MainActivity,
-                        "Sign-in required to verify SSE — transport left enabled.",
+                        getString(R.string.sse_sign_in_short),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -2020,15 +2009,14 @@ class MainActivity : ComponentActivity() {
                         viewModel.setSseTransportEnabled(false)
                     }
                     viewModel.setSseSupportStatus(
-                        "❔  Haven't checked SSE support yet: this check could not reach SSE endpoints. Try again when the server/network is stable." +
-                            if (disableIfUnavailable) " SSE transport was turned off." else ""
+                        getString(R.string.sse_unknown) + if (disableIfUnavailable) getString(R.string.sse_turned_off) else ""
                     )
                     Toast.makeText(
                         this@MainActivity,
                         if (disableIfUnavailable) {
-                            "SSE check failed — turning SSE transport off."
+                            getString(R.string.sse_failed_off)
                         } else {
-                            "SSE check failed — server unreachable or unexpected error."
+                            getString(R.string.sse_failed)
                         },
                         Toast.LENGTH_LONG
                     ).show()
@@ -2044,10 +2032,10 @@ class MainActivity : ComponentActivity() {
     private fun ensureNotificationChannel() {
         val channel = NotificationChannel(
             HermesNotificationChannelId,
-            "Hermes updates",
+            getString(R.string.channel_page),
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Task completion and attention notifications from Hermes WebUI"
+            description = getString(R.string.channel_page_detail)
         }
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
     }
@@ -2624,7 +2612,7 @@ class MainActivity : ComponentActivity() {
         if (pending == null) {
             // The activity was recreated while Chrome was open; the in-memory flow and consent are gone.
             if (result.resultCode == AuthTabIntent.RESULT_OK) {
-                Toast.makeText(this, "Sign-in was interrupted. Please try again.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, getString(R.string.auth_interrupted), Toast.LENGTH_LONG).show()
             }
             return
         }
@@ -2641,14 +2629,14 @@ class MainActivity : ComponentActivity() {
                 if (trusted && callbackUrl != null && pending.flow.isVerifiedCallbackUrl(callbackUrl)) {
                     loadOAuthCallbackInMainWebView(pending.flow, callbackUrl)
                 } else {
-                    Toast.makeText(this, "Sign-in could not be completed. Please try again.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.auth_not_completed), Toast.LENGTH_LONG).show()
                 }
             }
             AuthTabIntent.RESULT_VERIFICATION_FAILED, AuthTabIntent.RESULT_VERIFICATION_TIMED_OUT -> {
                 if (trusted) {
                     showBrowserSignInVerificationDialog(pending)
                 } else {
-                    Toast.makeText(this, "Server changed. Please retry sign-in.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.auth_server_changed), Toast.LENGTH_LONG).show()
                 }
             }
             else -> Unit
@@ -2656,18 +2644,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showBrowserSignInVerificationDialog(pending: PendingBrowserSignIn) {
-        val host = UrlOrigins.hostFrom(pending.flow.redirectUri) ?: "the sign-in site"
+        val host = UrlOrigins.hostFrom(pending.flow.redirectUri) ?: getString(R.string.auth_the_site)
         AlertDialog.Builder(this)
-            .setTitle("Chrome couldn't confirm this app")
+            .setTitle(getString(R.string.auth_chrome_unconfirmed))
             .setMessage(
-                "Chrome returns a sign-in to Hermes only when $host publishes this app's " +
-                    "/.well-known/assetlinks.json file. Copy it from Settings > Connection > " +
-                    "Sign in with Chrome, or continue signing in inside the app."
+                getString(R.string.auth_chrome_unconfirmed_text, host)
             )
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Continue in app") { _, _ ->
+            .setNegativeButton(getString(R.string.common_cancel), null)
+            .setPositiveButton(getString(R.string.auth_continue_in_app)) { _, _ ->
                 if (!isBrowserSignInStillTrusted(pending)) {
-                    Toast.makeText(this, "Server changed. Please retry sign-in.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.auth_server_changed), Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
                 rememberActiveMainFrameOAuth(pending.flow)
@@ -2681,13 +2667,13 @@ class MainActivity : ComponentActivity() {
         val fingerprints = signingCertificateFingerprints()
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         if (fingerprints.isEmpty() || clipboard == null) {
-            Toast.makeText(this, "Couldn't prepare assetlinks.json on this device.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.auth_assetlinks_failed), Toast.LENGTH_SHORT).show()
             return
         }
         clipboard.setPrimaryClip(
             ClipData.newPlainText("Hermes assetlinks.json", BrowserSignIn.assetLinksJson(packageName, fingerprints))
         )
-        Toast.makeText(this, "Copied assetlinks.json for $packageName.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.auth_assetlinks_copied, packageName), Toast.LENGTH_SHORT).show()
     }
 
     /** SHA-256 fingerprints of the certificates this installed build is signed with. */
@@ -2754,7 +2740,7 @@ class MainActivity : ComponentActivity() {
             serverUrl = serverUrl,
             onFailure = { result ->
                 showServerValidationRecoveryDialog(
-                    serverUrl, result, "Save server",
+                    serverUrl, result, getString(R.string.server_save),
                     onUseHttpsUrl = { saveSettings(it, profileName, serverType) }
                 ) { persist() }
             }
@@ -2793,7 +2779,7 @@ class MainActivity : ComponentActivity() {
         if (shouldRequireVpnForServerUrl(serverUrl) && !isVpnTransportActive()) {
             queueVpnGuardedLoad(
                 serverUrl = serverUrl,
-                details = "Trying to connect Tailscale automatically. Hermes retries every second while waiting for VPN."
+                details = getString(R.string.vpn_connecting)
             )
             return
         }
@@ -2826,10 +2812,10 @@ class MainActivity : ComponentActivity() {
         onProceedAnyway: () -> Unit
     ) {
         val body = buildString {
-            appendLine(result.message)
+            appendLine(ServerMessages.of(this@MainActivity, result))
             result.diagnostics?.takeIf { it.isNotBlank() }?.let {
                 appendLine()
-                appendLine("Diagnostics:")
+                appendLine(getString(R.string.server_diagnostics))
                 append(it)
             }
         }.trim()
@@ -2843,10 +2829,10 @@ class MainActivity : ComponentActivity() {
         )
         val httpsUrl = result.httpsUpgradeUrl?.takeIf { onUseHttpsUrl != null }
         val builder = AlertDialog.Builder(this)
-            .setTitle("Server check failed")
+            .setTitle(getString(R.string.server_check_failed))
             .setMessage(body)
         if (httpsUrl != null) {
-            builder.setNeutralButton("Use HTTPS") { _, _ ->
+            builder.setNeutralButton(getString(R.string.server_use_https)) { _, _ ->
                 DiagnosticsLogger.record(
                     this,
                     "server_validation_use_https",
@@ -2855,7 +2841,7 @@ class MainActivity : ComponentActivity() {
                 onUseHttpsUrl?.invoke(httpsUrl)
             }
         } else {
-            builder.setNeutralButton("Open in browser") { _, _ ->
+            builder.setNeutralButton(getString(R.string.server_open_browser)) { _, _ ->
                 DiagnosticsLogger.record(
                     this,
                     "server_validation_open_browser",
@@ -2868,7 +2854,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         builder
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(getString(R.string.common_cancel), null)
             .setPositiveButton(positiveLabel) { _, _ ->
                 DiagnosticsLogger.record(
                     this,
@@ -2907,7 +2893,7 @@ class MainActivity : ComponentActivity() {
             }
         )
         showPageForServer()
-        Toast.makeText(this, "Switched to ${profile.name}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.server_switched, profile.name), Toast.LENGTH_SHORT).show()
     }
 
     private fun clearWebViewStateForServerSwitch() {
@@ -2959,7 +2945,7 @@ class MainActivity : ComponentActivity() {
             Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
         }.putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
         runCatching { startActivity(intent) }.onFailure {
-            Toast.makeText(this, "Could not open notification settings", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.settings_notifications_open_failed), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2977,7 +2963,7 @@ class MainActivity : ComponentActivity() {
         val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         val opened = (!batteryUnrestricted && runCatching { startActivity(request) }.isSuccess) ||
             runCatching { startActivity(list) }.isSuccess
-        if (!opened) Toast.makeText(this, "Could not open battery settings", Toast.LENGTH_SHORT).show()
+        if (!opened) Toast.makeText(this, getString(R.string.settings_battery_open_failed), Toast.LENGTH_SHORT).show()
     }
 
     private fun openInExternalBrowser(url: String) {
@@ -2985,7 +2971,7 @@ class MainActivity : ComponentActivity() {
         try {
             startActivity(browserIntent)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "No browser found to open link", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.browser_missing), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -3022,7 +3008,7 @@ class MainActivity : ComponentActivity() {
         payload.sharedText?.let { text ->
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
                 ?: return@let
-            clipboard.setPrimaryClip(ClipData.newPlainText("Hermes shared text", text))
+            clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.share_clip_label), text))
         }
         viewModel.consumeSharePayload(payload)
     }
@@ -3060,7 +3046,7 @@ class MainActivity : ComponentActivity() {
 
         queueVpnGuardedLoad(
             serverUrl = url,
-            details = "Trying to connect Tailscale automatically. Hermes retries every second while waiting for VPN.",
+            details = getString(R.string.vpn_connecting),
             oauthRecoveryGeneration = oauthRecoveryGeneration
         )
     }
@@ -3132,7 +3118,7 @@ class MainActivity : ComponentActivity() {
         }
 
         if (showPrompt) {
-            Toast.makeText(this, "Start your VPN, then reconnect Hermes.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.vpn_start_then_reconnect), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -3169,7 +3155,7 @@ class MainActivity : ComponentActivity() {
             if (showPrompt) {
                 Toast.makeText(
                     this@MainActivity,
-                    "Tailscale is taking longer than expected. Complete its connection, and Hermes will continue automatically.",
+                    getString(R.string.vpn_slow),
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -3307,7 +3293,7 @@ class MainActivity : ComponentActivity() {
         maybeLaunchVpnForServer(serverUrl, showPrompt = true)
         startVpnReconnectWaitLoopIfNeeded()
         viewModel.openSettingsWithServerValidation(
-            message = "VPN is required before connecting to this Tailscale Hermes server.",
+            message = getString(R.string.vpn_required),
             isError = true,
             details = details
         )
@@ -3386,8 +3372,8 @@ class MainActivity : ComponentActivity() {
         )
         val notification = NotificationCompat.Builder(this, HermesNotificationChannelId)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Hermes reconnected")
-            .setContentText("Tailscale and your Hermes server are ready.")
+            .setContentTitle(getString(R.string.vpn_reconnected_title))
+            .setContentText(getString(R.string.vpn_reconnected_text))
             .setContentIntent(openHermesPendingIntent)
             .setAutoCancel(true)
             .build()

@@ -163,7 +163,7 @@
             android:name=".WebUiLauncher"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@mipmap/ic_launcher_agent"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>

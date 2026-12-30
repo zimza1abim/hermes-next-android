@@ -116,7 +116,7 @@ class HermesApiClientStatusTest {
         )
 
         assertThat(result.isReady).isFalse()
-        assertThat(result.message).contains("does not look like a ready Hermes WebUI")
+        assertThat(result.message).contains("does not look like a ready Hermes server")
         assertThat(result.status).isEqualTo(HermesApiClient.ServerReadinessStatus.NOT_HERMES)
     }
 
@@ -184,7 +184,7 @@ class HermesApiClientStatusTest {
         )
 
         assertThat(result.isReady).isFalse()
-        assertThat(result.message).contains("does not look like a ready Hermes WebUI")
+        assertThat(result.message).contains("does not look like a ready Hermes server")
     }
 
     @Test

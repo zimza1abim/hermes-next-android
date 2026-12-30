@@ -87,7 +87,7 @@ fun WebShell(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = if (isOffline) "You are offline" else "Unable to open Hermes",
+                    text = if (isOffline) stringResource(R.string.page_offline) else stringResource(R.string.page_unreachable),
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
@@ -104,17 +104,17 @@ fun WebShell(
                     )
                 }
                 Button(onClick = onRetry) {
-                    Text("Retry")
+                    Text(stringResource(R.string.common_retry))
                 }
                 Button(modifier = Modifier.padding(top = 8.dp), onClick = onOpenExternal) {
-                    Text("Open in browser")
+                    Text(stringResource(R.string.server_open_browser))
                 }
                 Button(modifier = Modifier.padding(top = 8.dp), onClick = onOpenSettings) {
                     Text(stringResource(R.string.action_edit_server_url))
                 }
                 if (onBack != null) {
                     Button(modifier = Modifier.padding(top = 8.dp), onClick = onBack) {
-                        Text("Go back")
+                        Text(stringResource(R.string.common_back))
                     }
                 }
             }

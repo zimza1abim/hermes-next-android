@@ -141,7 +141,7 @@ class WelcomeFirstRunInstrumentationTest {
                 }
                 instrumentation.addMonitor(browser)
                 try {
-                    compose.onNodeWithText("Latest GitHub release notes")
+                    compose.onNodeWithText("Latest release notes")
                         .performScrollTo()
                         .performClick()
                     compose.waitUntil(5_000) { opened.get() != null }

@@ -123,7 +123,7 @@ object HermesApiClient {
 
     /** The prompt text a user can paste into Hermes chat to ask it to enable session SSE. */
     const val SSE_ENABLE_HERMES_PROMPT =
-        "Please enable Hermes WebUI agent sessions on this server. " +
+        "Please enable agent sessions on this server. " +
         "Enable the server setting that exposes gateway/session SSE (currently reports 'agent sessions not enabled'), " +
         "restart Hermes if needed, then re-run the Android app's SSE support check. " +
         "(Note: the app uses /api/session/stream for persistent session updates; this setting affects the gateway probe response and advanced approval features.)"
@@ -468,7 +468,7 @@ object HermesApiClient {
         )
         null -> ServerReadinessResult(
             isReady = false,
-            message = "This URL redirected instead of returning Hermes status directly. Use the final Hermes WebUI URL instead.",
+            message = "This URL redirected instead of returning Hermes status directly. Use the final server URL instead.",
             status = ServerReadinessStatus.REDIRECTED
         )
     }
@@ -490,7 +490,7 @@ object HermesApiClient {
                 )
                 404 -> ServerReadinessResult(
                     isReady = false,
-                    message = "This URL responded, but it does not expose Hermes WebUI's /api/status endpoint.",
+                    message = "This URL responded, but it does not expose the /api/status endpoint of a Hermes server.",
                     status = ServerReadinessStatus.NOT_HERMES
                 )
                 401, 403 -> ServerReadinessResult(
@@ -513,7 +513,7 @@ object HermesApiClient {
                 message = if (contentType?.contains("json", ignoreCase = true) == true) {
                     "Hermes returned an unreadable status response."
                 } else {
-                    "This server responded, but it does not look like a ready Hermes WebUI instance. Check the URL and finish setup first."
+                    "This server responded, but it does not look like a ready Hermes server. Check the URL and finish setup first."
                 },
                 status = ServerReadinessStatus.NOT_HERMES
             )
@@ -556,7 +556,7 @@ object HermesApiClient {
 
         return ServerReadinessResult(
             isReady = false,
-            message = "This server responded, but it does not look like a ready Hermes WebUI instance.",
+            message = "This server responded, but it does not look like a ready Hermes server.",
             status = ServerReadinessStatus.NOT_HERMES
         )
     }

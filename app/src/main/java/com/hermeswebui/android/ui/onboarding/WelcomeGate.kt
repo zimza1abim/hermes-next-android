@@ -20,7 +20,6 @@ internal object WelcomeGate {
 
 /** Hard-coded external pages the guide links to. Opened in the browser only; nothing is fetched. */
 internal object WelcomeLinks {
-    const val HERMES_WEBUI = "https://github.com/nesquena/hermes-webui"
     const val HERMES_WEBAPP_DOCS = "https://hermes-agent.nousresearch.com/docs/user-guide/desktop"
 
     data class Option(val name: String, val url: String)
@@ -34,5 +33,5 @@ internal object WelcomeLinks {
         Option("Cloudflare Tunnel", "https://www.cloudflare.com/products/tunnel/")
     )
 
-    val all: List<String> = listOf(HERMES_WEBUI, HERMES_WEBAPP_DOCS) + remoteAccessOptions.map { it.url }
+    val all: List<String> = listOf(HERMES_WEBAPP_DOCS) + remoteAccessOptions.map { it.url }
 }

@@ -48,9 +48,13 @@ class HermesAppUpdateCoordinator(
         const val EXTRA_APP_UPDATE_FILE_NAME = "com.hermeswebui.android.extra.APP_UPDATE_FILE_NAME"
         const val EXTRA_APP_UPDATE_DOWNLOAD_ID = "com.hermeswebui.android.extra.APP_UPDATE_DOWNLOAD_ID"
 
-        private const val APP_UPDATE_NOTIFICATION_ID = 7_001
+        private const val APP_UPDATE_NOTIFICATION_ID = AppUpdateNotice.NOTIFICATION_ID
         private const val APP_UPDATE_INSTALL_READY_NOTIFICATION_ID = 7_002
         private const val GITHUB_DOWNLOAD_MONITOR_INTERVAL_MS = 5_000L
+
+        /** Whether an update's own notification started the app. */
+        fun isUpdateAction(action: String?): Boolean =
+            action == ACTION_START_PLAY_UPDATE || action == ACTION_DOWNLOAD_APP_UPDATE || action == ACTION_INSTALL_DOWNLOADED_APP_UPDATE
     }
 
     private var automaticAppUpdateCheckJob: Job? = null
@@ -60,7 +64,7 @@ class HermesAppUpdateCoordinator(
         return when (updateChannel) {
             "github" -> "GitHub Releases"
             "play" -> "Google Play"
-            else -> "this build channel"
+            else -> context.getString(R.string.update_channel_none)
         }
     }
 
@@ -109,7 +113,7 @@ class HermesAppUpdateCoordinator(
 
     fun checkForAppUpdates(force: Boolean) {
         if (!settingsRepository.shouldCheckForAppUpdates(force)) return
-        viewModel.setAppUpdateStatus(if (force) "Checking ${appUpdateChannelLabel()}..." else null)
+        viewModel.setAppUpdateStatus(if (force) context.getString(R.string.update_status_checking) else null)
 
         when (updateChannel) {
             "github" -> checkGitHubAppUpdate(force)
@@ -182,14 +186,14 @@ class HermesAppUpdateCoordinator(
                 if (status == DownloadManager.STATUS_FAILED) {
                     settingsRepository.clearPendingGitHubUpdateDownload()
                     viewModel.setAppUpdateInstallReady(false)
-                    Toast.makeText(context, "GitHub APK download failed", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, context.getString(R.string.update_download_failed), Toast.LENGTH_LONG).show()
                 }
                 return
             }
         }
         if (isActivityVisible()) {
             viewModel.setAppUpdateInstallReady(true)
-            Toast.makeText(context, "GitHub APK downloaded. Tap Install in Settings.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.update_downloaded_hint), Toast.LENGTH_LONG).show()
         } else {
             viewModel.setAppUpdateInstallReady(true)
             showInstallReadyNotification(downloadId)
@@ -273,20 +277,23 @@ class HermesAppUpdateCoordinator(
             when (result) {
                 is AppUpdateCheckResult.Available -> {
                     viewModel.setAvailableAppUpdate(result)
+                    viewModel.setAppUpdateStatus(context.getString(R.string.update_status_available, result.version))
                     maybeShowGitHubAppUpdateNotification(result, force)
                 }
 
                 is AppUpdateCheckResult.Current -> {
                     viewModel.setCurrentAppRelease(result)
+                    viewModel.setAppUpdateStatus(context.getString(R.string.update_status_current, appVersionName().removeSuffix("-github")))
                     if (force) {
-                        Toast.makeText(context, "No GitHub update found", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.update_none), Toast.LENGTH_SHORT).show()
                     }
                 }
 
                 is AppUpdateCheckResult.Failed -> {
                     if (force) {
-                        viewModel.clearAvailableAppUpdate(result.message)
-                        Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                        val message = context.getString(R.string.update_check_failed)
+                        viewModel.clearAvailableAppUpdate(message)
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     }
                 }
 
@@ -325,28 +332,9 @@ class HermesAppUpdateCoordinator(
         update: AppUpdateCheckResult.Available,
         force: Boolean
     ) {
-        if (!settingsRepository.shouldNotifyAppUpdate(update.version, force)) return
-        val releaseNotesIntent = PendingIntent.getActivity(
-            context,
-            update.releaseUrl.hashCode(),
-            Intent(Intent.ACTION_VIEW, update.releaseUrl.toUri()),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val downloadIntent = update.downloadUrl?.let { downloadUrl ->
-            buildAppUpdateDownloadPendingIntent(
-                downloadUrl = downloadUrl,
-                fileName = update.fileName ?: "hermes-webui-v${update.version}-github.apk"
-            )
-        }
-        showAppUpdateNotification(
-            title = update.title,
-            body = update.body,
-            version = update.version,
-            pendingIntent = downloadIntent ?: releaseNotesIntent,
-            secondaryActionLabel = if (downloadIntent != null) "Release notes" else null,
-            secondaryActionIntent = if (downloadIntent != null) releaseNotesIntent else null,
-            force = force
-        )
+        if (!settingsRepository.isAppUpdateAlertsEnabled() || !settingsRepository.shouldNotifyAppUpdate(update.version, force)) return
+        if (AppUpdateNotice.post(context, update)) settingsRepository.markAppUpdateNotified(update.version)
+        else if (force) requestNotificationPermissionIfNeeded()
     }
 
     private fun maybeShowPlayUpdateNotification(version: String, force: Boolean) {
@@ -361,7 +349,7 @@ class HermesAppUpdateCoordinator(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         showAppUpdateNotification(
-            title = "Hermes WebUI update available",
+            title = "Hermes Next update available",
             body = "A newer Google Play build is ready to install.",
             version = "play-$version",
             pendingIntent = pendingIntent,
@@ -371,28 +359,10 @@ class HermesAppUpdateCoordinator(
         )
     }
 
-    private fun buildAppUpdateDownloadPendingIntent(
-        downloadUrl: String,
-        fileName: String
-    ): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            action = ACTION_DOWNLOAD_APP_UPDATE
-            putExtra(EXTRA_APP_UPDATE_DOWNLOAD_URL, downloadUrl)
-            putExtra(EXTRA_APP_UPDATE_FILE_NAME, fileName)
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        return PendingIntent.getActivity(
-            context,
-            downloadUrl.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
     private fun downloadGitHubUpdate(downloadUrl: String?, fileName: String?) {
         val url = downloadUrl?.trim().orEmpty()
         if (!AppUpdateDownloadPolicy.isTrustedApkDownloadUrl(url)) {
-            Toast.makeText(context, "No GitHub APK download is available", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.update_nothing_to_download), Toast.LENGTH_LONG).show()
             return
         }
         viewModel.setAppUpdateInstallReady(false)
@@ -406,7 +376,7 @@ class HermesAppUpdateCoordinator(
         val request = DownloadManager.Request(parsed).apply {
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setTitle(safeFileName)
-            setDescription("Downloading Hermes WebUI GitHub APK")
+            setDescription(context.getString(R.string.update_download_started))
             setAllowedOverMetered(true)
             setMimeType("application/vnd.android.package-archive")
             setDestinationInExternalFilesDir(
@@ -418,7 +388,7 @@ class HermesAppUpdateCoordinator(
         val downloadId = context.getSystemService(DownloadManager::class.java).enqueue(request)
         settingsRepository.markPendingGitHubUpdateDownload(downloadId)
         startPendingGitHubDownloadMonitor()
-        Toast.makeText(context, "GitHub APK download started", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.update_download_started), Toast.LENGTH_SHORT).show()
     }
 
     private fun promptUnknownAppInstallPermissionForUpcomingUpdateInstall() {
@@ -430,7 +400,7 @@ class HermesAppUpdateCoordinator(
         runCatching { context.startActivity(settingsIntent) }
         Toast.makeText(
             context,
-            "Allow installs from Hermes WebUI while the APK downloads.",
+            context.getString(R.string.update_allow_installs),
             Toast.LENGTH_LONG
         ).show()
     }
@@ -438,7 +408,7 @@ class HermesAppUpdateCoordinator(
     private fun promptInstallDownloadedGithubUpdate(downloadId: Long) {
         if (downloadId <= 0L) {
             viewModel.setAppUpdateInstallReady(false)
-            Toast.makeText(context, "No downloaded update is ready to install", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.update_nothing_to_download), Toast.LENGTH_SHORT).show()
             return
         }
         val manager = context.getSystemService(DownloadManager::class.java)
@@ -448,7 +418,7 @@ class HermesAppUpdateCoordinator(
             if (!it.moveToFirst()) {
                 settingsRepository.clearPendingGitHubUpdateDownload()
                 viewModel.setAppUpdateInstallReady(false)
-                Toast.makeText(context, "Downloaded update is no longer available", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.update_file_gone), Toast.LENGTH_SHORT).show()
                 return
             }
 
@@ -460,7 +430,7 @@ class HermesAppUpdateCoordinator(
                     if (apkUri == null) {
                         settingsRepository.clearPendingGitHubUpdateDownload()
                         viewModel.setAppUpdateInstallReady(false)
-                        Toast.makeText(context, "Unable to open downloaded APK", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, context.getString(R.string.update_file_gone), Toast.LENGTH_LONG).show()
                         return
                     }
                     launchPackageInstaller(downloadId, apkUri)
@@ -470,13 +440,13 @@ class HermesAppUpdateCoordinator(
                 DownloadManager.STATUS_RUNNING,
                 DownloadManager.STATUS_PAUSED -> {
                     viewModel.setAppUpdateInstallReady(false)
-                    Toast.makeText(context, "GitHub APK is still downloading", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.update_still_downloading), Toast.LENGTH_SHORT).show()
                 }
 
                 else -> {
                     settingsRepository.clearPendingGitHubUpdateDownload()
                     viewModel.setAppUpdateInstallReady(false)
-                    Toast.makeText(context, "GitHub APK download failed", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, context.getString(R.string.update_download_failed), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -493,7 +463,7 @@ class HermesAppUpdateCoordinator(
             runCatching { context.startActivity(settingsIntent) }
             Toast.makeText(
                 context,
-                "Allow installs from Hermes WebUI, then install the downloaded update.",
+                context.getString(R.string.update_allow_installs),
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -511,7 +481,7 @@ class HermesAppUpdateCoordinator(
             viewModel.setAppUpdateInstallReady(false)
         } else {
             viewModel.setAppUpdateInstallReady(true)
-            Toast.makeText(context, "No installer app was found for the downloaded APK", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.update_no_installer), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -535,15 +505,14 @@ class HermesAppUpdateCoordinator(
         )
         val notification = NotificationCompat.Builder(context, notificationChannelId)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("GitHub APK downloaded")
-            .setContentText("Tap to install the update.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("Tap to install the downloaded Hermes WebUI update APK."))
+            .setContentTitle(context.getString(R.string.update_downloaded_title))
+            .setContentText(context.getString(R.string.update_downloaded_text))
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setColor(ContextCompat.getColor(context, R.color.brand_sky))
             .setContentIntent(installIntent)
-            .addAction(0, "Install", installIntent)
+            .addAction(0, context.getString(R.string.update_install), installIntent)
             .build()
         NotificationManagerCompat.from(context).notify(APP_UPDATE_INSTALL_READY_NOTIFICATION_ID, notification)
     }

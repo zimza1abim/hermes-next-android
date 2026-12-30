@@ -79,18 +79,18 @@ class HermesServerProfileCoordinator(
         val trimmedUrl = url.trim()
 
         if (!serverUrlValidator.isValid(trimmedUrl)) {
-            Toast.makeText(context, "Server URL must be a valid http:// or https:// URL", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.server_url_invalid), Toast.LENGTH_LONG).show()
             return
         }
 
         val existingProfiles = settingsRepository.getProfiles()
         when (ServerProfileRules.findConflict(existingProfiles, trimmedName, trimmedUrl)) {
             ServerProfileConflict.URL -> {
-                Toast.makeText(context, "A server with this URL already exists", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.server_url_exists), Toast.LENGTH_LONG).show()
                 return
             }
             ServerProfileConflict.NAME -> {
-                Toast.makeText(context, "A server with this name already exists", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.server_name_exists), Toast.LENGTH_LONG).show()
                 return
             }
             null -> Unit
@@ -102,7 +102,7 @@ class HermesServerProfileCoordinator(
                 showServerValidationRecoveryDialog(
                     trimmedUrl,
                     result,
-                    "Add server",
+                    context.getString(R.string.server_add),
                     onUseHttpsUrl = { httpsUrl -> handleAddServerProfile(trimmedName, httpsUrl, serverType) }
                 ) {
                     val profile = viewModel.addServerProfile(
@@ -111,9 +111,9 @@ class HermesServerProfileCoordinator(
                         serverType = serverType
                     )
                     if (profile != null) {
-                        Toast.makeText(context, "Server profile \"${profile.name}\" added (readiness check skipped)", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, context.getString(R.string.server_added_unchecked, profile.name), Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(context, "Failed to add profile", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.server_add_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -124,9 +124,9 @@ class HermesServerProfileCoordinator(
                 serverType = serverType
             )
             if (profile != null) {
-                Toast.makeText(context, "Server profile \"${profile.name}\" added", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.server_added, profile.name), Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(context, "Failed to add profile", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.server_add_failed), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -135,7 +135,7 @@ class HermesServerProfileCoordinator(
         val trimmedName = newName.trim()
         val trimmedUrl = newUrl.trim()
         if (!serverUrlValidator.isValid(trimmedUrl)) {
-            Toast.makeText(context, "Server URL must be a valid http:// or https:// URL", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.server_url_invalid), Toast.LENGTH_LONG).show()
             return
         }
         when (
@@ -147,18 +147,18 @@ class HermesServerProfileCoordinator(
             )
         ) {
             ServerProfileConflict.URL -> {
-                Toast.makeText(context, "A server with this URL already exists", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.server_url_exists), Toast.LENGTH_LONG).show()
                 return
             }
             ServerProfileConflict.NAME -> {
-                Toast.makeText(context, "A server with this name already exists", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.server_name_exists), Toast.LENGTH_LONG).show()
                 return
             }
             null -> Unit
         }
         if (settingsRepository.getProfiles().any { it.id == profileId && it.url == trimmedUrl }) {
             updateProfileAndFollowCurrent(profileId, trimmedName, trimmedUrl, serverType)
-            Toast.makeText(context, "Profile updated", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.server_updated), Toast.LENGTH_SHORT).show()
             return
         }
         validateServerBeforePersist(
@@ -167,16 +167,16 @@ class HermesServerProfileCoordinator(
                 showServerValidationRecoveryDialog(
                     trimmedUrl,
                     result,
-                    "Save changes",
+                    context.getString(R.string.server_save_changes),
                     onUseHttpsUrl = { httpsUrl -> handleEditServerProfile(profileId, trimmedName, httpsUrl, serverType) }
                 ) {
                     updateProfileAndFollowCurrent(profileId, trimmedName, trimmedUrl, serverType)
-                    Toast.makeText(context, "Profile updated (readiness check skipped)", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, context.getString(R.string.server_updated_unchecked), Toast.LENGTH_LONG).show()
                 }
             }
         ) {
             updateProfileAndFollowCurrent(profileId, trimmedName, trimmedUrl, serverType)
-            Toast.makeText(context, "Profile updated", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.server_updated), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -201,7 +201,7 @@ class HermesServerProfileCoordinator(
             settingsRepository.clearSilencedAuthPromptForUrl(profile.url)
         }
         viewModel.deleteServerProfile(profileId)
-        Toast.makeText(context, "Profile deleted", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.server_deleted), Toast.LENGTH_SHORT).show()
     }
 
     fun handleSwitchServerProfile(profileId: String) {
@@ -216,7 +216,7 @@ class HermesServerProfileCoordinator(
                     "decision" to "invalid_url"
                 )
             )
-            Toast.makeText(context, "Invalid server URL: ${newProfile.url}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.server_invalid_named, newProfile.url), Toast.LENGTH_LONG).show()
             return
         }
 
@@ -231,7 +231,7 @@ class HermesServerProfileCoordinator(
         )
         viewModel.setServerValidationState(
             isChecking = true,
-            message = "Checking ${newProfile.name} before switching...",
+            message = context.getString(R.string.server_switch_checking, newProfile.name),
             isError = false
         )
         serverValidationJob = activityScope.launch {
@@ -262,13 +262,13 @@ class HermesServerProfileCoordinator(
                 authPromptSilenced = settingsRepository.isAuthPromptSilencedForUrl(newProfile.url)
             )
             if (action == ServerSwitchAction.CONFIRM_SWITCH) {
-                val message = "${newProfile.name} is reachable. Switch to this server now?"
+                val message = context.getString(R.string.server_switch_ready, newProfile.name)
                 viewModel.setServerValidationState(
                     isChecking = false,
                     message = message,
                     isError = false
                 )
-                showServerSwitchConfirmation(newProfile, "Server reachable", message)
+                showServerSwitchConfirmation(newProfile, context.getString(R.string.server_reachable_title), message)
                 return@launch
             }
 
@@ -286,7 +286,7 @@ class HermesServerProfileCoordinator(
                     performServerProfileSwitch(newProfile)
                     return@launch
                 }
-                val message = "${newProfile.name} is reachable, but requires sign-in before Android can read /api/status. Switch and sign in?"
+                val message = context.getString(R.string.server_switch_sign_in, newProfile.name)
                 viewModel.setServerValidationState(
                     isChecking = false,
                     message = message,
@@ -296,7 +296,7 @@ class HermesServerProfileCoordinator(
                 return@launch
             }
 
-            val blockedMessage = "${newProfile.name}: ${result.message}"
+            val blockedMessage = "${newProfile.name}: ${ServerMessages.of(context, result)}"
             viewModel.setServerValidationState(
                 isChecking = false,
                 message = blockedMessage,
@@ -320,7 +320,7 @@ class HermesServerProfileCoordinator(
         AlertDialog.Builder(context)
             .setTitle(title)
             .setMessage(message)
-            .setNegativeButton("Cancel") { dialog, _ ->
+            .setNegativeButton(context.getString(R.string.common_cancel)) { dialog, _ ->
                 DiagnosticsLogger.record(
                     context,
                     "server_switch_cancelled",
@@ -328,7 +328,7 @@ class HermesServerProfileCoordinator(
                 )
                 dialog.dismiss()
             }
-            .setPositiveButton("Switch") { _, _ ->
+            .setPositiveButton(context.getString(R.string.server_switch)) { _, _ ->
                 performServerProfileSwitch(profile)
             }
             .show()
@@ -351,9 +351,9 @@ class HermesServerProfileCoordinator(
         }
 
         AlertDialog.Builder(context)
-            .setTitle("Sign-in required")
+            .setTitle(context.getString(R.string.server_sign_in_required))
             .setView(container)
-            .setNegativeButton("Cancel") { dialog, _ ->
+            .setNegativeButton(context.getString(R.string.common_cancel)) { dialog, _ ->
                 DiagnosticsLogger.record(
                     context,
                     "server_switch_cancelled",
@@ -361,7 +361,7 @@ class HermesServerProfileCoordinator(
                 )
                 dialog.dismiss()
             }
-            .setPositiveButton("Switch") { _, _ ->
+            .setPositiveButton(context.getString(R.string.server_switch)) { _, _ ->
                 if (checkBox.isChecked) {
                     settingsRepository.silenceAuthPromptForUrl(profile.url)
                     DiagnosticsLogger.record(
@@ -385,7 +385,7 @@ class HermesServerProfileCoordinator(
         showServerValidationRecoveryDialog(
             url = profile.url,
             result = result,
-            positiveLabel = "Switch anyway"
+            positiveLabel = context.getString(R.string.server_switch_anyway)
         ) { performServerProfileSwitch(profile) }
     }
 
@@ -397,10 +397,10 @@ class HermesServerProfileCoordinator(
         onProceedAnyway: () -> Unit
     ) {
         val body = buildString {
-            appendLine(result.message)
+            appendLine(ServerMessages.of(context, result))
             result.diagnostics?.takeIf { it.isNotBlank() }?.let {
                 appendLine()
-                appendLine("Diagnostics:")
+                appendLine(context.getString(R.string.server_diagnostics))
                 append(it)
             }
         }.trim()
@@ -414,11 +414,11 @@ class HermesServerProfileCoordinator(
         )
         val httpsUpgradeUrl = result.httpsUpgradeUrl
         val builder = AlertDialog.Builder(context)
-            .setTitle("Server check failed")
+            .setTitle(context.getString(R.string.server_check_failed))
             .setMessage(body)
         if (httpsUpgradeUrl != null && onUseHttpsUrl != null) {
             // Re-runs the same add/edit validation with the upgraded URL before anything is saved.
-            builder.setNeutralButton("Use HTTPS") { _, _ ->
+            builder.setNeutralButton(context.getString(R.string.server_use_https)) { _, _ ->
                 DiagnosticsLogger.record(
                     context,
                     "server_validation_use_https",
@@ -427,7 +427,7 @@ class HermesServerProfileCoordinator(
                 onUseHttpsUrl(httpsUpgradeUrl)
             }
         } else {
-            builder.setNeutralButton("Open in browser") { _, _ ->
+            builder.setNeutralButton(context.getString(R.string.server_open_browser)) { _, _ ->
                 DiagnosticsLogger.record(
                     context,
                     "server_validation_open_browser",
@@ -440,7 +440,7 @@ class HermesServerProfileCoordinator(
             }
         }
         builder
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(context.getString(R.string.common_cancel), null)
             .setPositiveButton(positiveLabel) { _, _ ->
                 DiagnosticsLogger.record(
                     context,
@@ -469,18 +469,16 @@ class HermesServerProfileCoordinator(
         proxySignInDialog?.dismiss()
         viewModel.setServerValidationState(
             isChecking = false,
-            message = "Sign in to verify this server.",
+            message = context.getString(R.string.server_sign_in_verify),
             isError = false
         )
         proxySignInDialog = AlertDialog.Builder(context)
-            .setTitle("Continue to server sign-in?")
+            .setTitle(context.getString(R.string.server_sign_in_continue_title))
             .setMessage(
-                "${UrlOrigins.pageOrigin(serverUrl)} redirected its status check to $loginOrigin.\n\n" +
-                    "Hermes has not been verified yet. Continue only if this is your server's sign-in service. " +
-                    "Access lasts five minutes and is limited to these two origins."
+                context.getString(R.string.server_sign_in_redirected_check, UrlOrigins.pageOrigin(serverUrl).orEmpty(), loginOrigin)
             )
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Continue") { _, _ ->
+            .setNegativeButton(context.getString(R.string.common_cancel), null)
+            .setPositiveButton(context.getString(R.string.common_continue)) { _, _ ->
                 if (serverValidationJob === validationJob) {
                     onApproveProxySignIn(serverUrl, loginOrigin)
                     viewModel.clearServerValidationState()
@@ -505,7 +503,7 @@ class HermesServerProfileCoordinator(
         )
         viewModel.setServerValidationState(
             isChecking = true,
-            message = "Checking Hermes server readiness...",
+            message = context.getString(R.string.server_checking),
             isError = false
         )
         serverValidationJob = activityScope.launch {
@@ -537,7 +535,7 @@ class HermesServerProfileCoordinator(
                 if (shouldShowAuthRequiredToast(validationFlow)) {
                     Toast.makeText(
                         context,
-                        "Server reachable — sign in on the Hermes page to finish.",
+                        context.getString(R.string.server_sign_in_finish),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -548,7 +546,7 @@ class HermesServerProfileCoordinator(
             if (!result.isReady) {
                 viewModel.setServerValidationState(
                     isChecking = false,
-                    message = result.message,
+                    message = ServerMessages.of(context, result),
                     isError = true,
                     details = result.diagnostics
                 )
@@ -557,9 +555,9 @@ class HermesServerProfileCoordinator(
                     onFailure.invoke(result)
                 } else {
                     if (openSettingsOnFailure) {
-                        viewModel.openSettingsWithServerValidation(result.message, details = result.diagnostics)
+                        viewModel.openSettingsWithServerValidation(ServerMessages.of(context, result), details = result.diagnostics)
                     }
-                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, ServerMessages.of(context, result), Toast.LENGTH_LONG).show()
                 }
                 return@launch
             }

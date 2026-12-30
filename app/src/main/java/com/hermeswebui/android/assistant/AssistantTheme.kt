@@ -1,5 +1,9 @@
 package com.hermeswebui.android.assistant
 
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.LaunchedEffect
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
@@ -73,17 +77,37 @@ internal object Ink {
     val Shadow: Color get() = if (dark) Color(0x66000000) else Color(0x24000000)
 }
 
-/** Syncs [Ink.dark] and the system bars' icon polarity with system light/dark mode. */
+/** Whether the app is dark now: as the user picked, else as the phone is. */
 @Composable
-internal fun SyncInkTheme(dark: Boolean = isSystemInDarkTheme()) {
+internal fun isInkDark(): Boolean {
+    val context = LocalContext.current
+    remember { HermesThemes.preload(context) }
+    return HermesThemes.brightness.isDark(isSystemInDarkTheme())
+}
+
+/** Syncs [Ink.dark] and the system bars' icon polarity with [isInkDark]. */
+@Composable
+internal fun SyncInkTheme(dark: Boolean = isInkDark()) {
     Ink.dark = dark
     val view = LocalView.current
-    SideEffect {
-        val window = (view.context as? Activity)?.window ?: return@SideEffect
-        WindowCompat.getInsetsController(window, view).run {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+    val sync = {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).run {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
         }
+    }
+    SideEffect { sync() }
+    // A change of brightness that reaches a screen while it is behind another one puts the bars back to what its
+    // window started with, after the effect above: once more when the change is through, and when it comes up again.
+    LaunchedEffect(dark, LocalConfiguration.current) {
+        withFrameNanos { }
+        sync()
+    }
+    LifecycleResumeEffect(dark) {
+        sync()
+        onPauseOrDispose { }
     }
 }
 
@@ -147,7 +171,7 @@ private val InkTypography = Typography().run {
 
 /** Material3 in the app's own colours, shapes and picked font; every activity's content goes in it. */
 @Composable
-internal fun HermesTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+internal fun HermesTheme(dark: Boolean = isInkDark(), content: @Composable () -> Unit) {
     val context = LocalContext.current
     // Before anything is drawn, so a screen never shows in the other theme first.
     remember { HermesThemes.preload(context) }

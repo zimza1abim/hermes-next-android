@@ -86,17 +86,15 @@ class WelcomeScreenTest {
     }
 
     @Test
-    fun interfacePageExplainsBothWebUiAndTheOfficialWebapp() {
+    fun connectionPageExplainsTheOfficialWebapp() {
         goToPage(1)
-        compose.onNodeWithText(text(R.string.welcome_webui_title)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.welcome_webapp_title)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.welcome_webapp_body)).assertIsDisplayed()
     }
 
     @Test
-    fun setupPageOffersBothCopyCommandsAndSaysCopyingChecksNothing() {
+    fun setupPageOffersTheCopyCommandAndSaysCopyingChecksNothing() {
         goToPage(2)
-        compose.onNodeWithText(text(R.string.setup_copy_webui)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.setup_copy_webapp)).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.welcome_setup_note)).assertIsDisplayed()
     }

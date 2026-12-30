@@ -91,7 +91,7 @@ class ManifestContractTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 33)
-    fun noServiceCanKeepMicrophoneCaptureAliveInTheBackground() {
+    fun onlyACallCanKeepMicrophoneCaptureAliveInTheBackground() {
         // This pins service ownership, not whether WebUI ends an already-granted track.
         val services = packageManager.getPackageInfo(
             context.packageName,
@@ -99,7 +99,10 @@ class ManifestContractTest {
         ).services.orEmpty()
 
         assertThat(services).isNotEmpty()
-        services.forEach { service ->
+        // A native call is the one thing that listens with the screen off, and it says so.
+        val (call, others) = services.partition { it.name == com.hermeswebui.android.assistant.voice.VoiceService::class.java.name }
+        assertThat(call.single().foregroundServiceType).isEqualTo(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        others.forEach { service ->
             assertThat(service.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                 .isEqualTo(0)
         }

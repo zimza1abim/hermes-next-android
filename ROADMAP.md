@@ -30,6 +30,16 @@ Nothing open.
 | BUG-069 | 2026-12-30 | Notifications | A bot's answer in a group rang twice: once for the group and once more as a finished chat of the bot's own hidden session. Only the group tells it now; a bot's approvals and questions in a group still reach the tray. |
 | BUG-070 | 2026-12-30 | Tooling | The checks of every change pass again: Android Lint, the runtime guard for injected scripts and the release tooling tests had been failing. The setup guide, reply and approval notices and other text that was English on a Korean phone is translated. |
 | REL-045 | 2026-12-30 | Release preparation | Version 1.2.0 (version code 10200). GitHub releases are built and published by one workflow, signed with the key of the installed app; another key stops the run. Builds made on a PC look for updates in this repository, not upstream. |
+| BUG-071 | 2026-12-30 | Navigation | Opening the app any other way than by its icon, such as from an installer after an update, showed the server's web page first. Every plain opening shows the chats now, and an update's notification goes on in Settings. |
+| UX-010 | 2026-12-30 | Settings | Removed what led to the other project: its launcher icon, setup command, welcome card and server label, and the **Web version** button in Settings. Issue links and update texts name Hermes Next. |
 | BATT-001 | 2026-12-30 | Battery and memory | The background monitor asks only when the server says something changed, pings a third as often, waits longer while the server is away, and gives picture memory back when the app is hidden. |
 | UX-006 | 2026-12-30 | Native chats | Calmer, continuous motion between the list, a chat and the menu, with the system's predictive back; mentions as pills with the bot's picture, name and color; boxes behind inline code no longer touch from line to line. |
 | UX-007 | 2026-12-30 | Launcher | The app is called **Hermes Next** (test builds **Hermes Next DEBUG**); application IDs are unchanged. The portrait on the icon is a tenth smaller, on faintly tinted glass. |
+| BUG-072 | 2026-12-30 | Updates | A new version was looked for only when Settings opened, so whoever stays in the chats never heard of it. The chats look too, every few hours. |
+| BUG-073 | 2026-12-30 | Updates | A screen Android brought back after ending the process downloaded the same update again. |
+| UX-011 | 2026-12-30 | Settings | Everything in Settings, the server checks, the sign-in dialogs and the update notices is in Korean too. |
+| SHARE-001 | 2026-12-30 | Native chats | What another app shares (a text, photos, files) no longer opens the web page: the chats ask which bot it is for, and it waits in the field of a new chat with it. |
+| BUG-074 | 2026-12-30 | Native chats | The keyboard stays up after a message is sent, in a chat and in a group; the field is empty also while a word was still being composed. |
+| QA-002 | 2026-12-30 | Tests | Device tests that expected how the app was before (one settings store per test, no call service, the page as home) follow how it is now. |
+| UX-012 | 2026-12-30 | Appearance | Light or dark can be picked for the app, in the theme page and in Settings, or left to the phone. |
+| UX-013 | 2026-12-30 | Native chats | The rows that opened the web page are gone from the chats' menu and from a chat, and so is the switch that made it the home. |

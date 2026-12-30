@@ -172,13 +172,6 @@ private fun WelcomePage(page: Int) {
             body = R.string.welcome_interfaces_body
         ) {
             InterfaceCard(
-                title = R.string.welcome_webui_title,
-                body = R.string.welcome_webui_body,
-                linkLabel = R.string.welcome_webui_link,
-                url = WelcomeLinks.HERMES_WEBUI,
-                context = context
-            )
-            InterfaceCard(
                 title = R.string.welcome_webapp_title,
                 body = R.string.welcome_webapp_body,
                 linkLabel = R.string.welcome_webapp_link,
@@ -191,14 +184,6 @@ private fun WelcomePage(page: Int) {
             title = R.string.welcome_setup_title,
             body = R.string.welcome_setup_body
         ) {
-            FilledTonalButton(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                onClick = { copySetupPrompt(context, R.raw.setup_webui_prompt, R.string.setup_copy_webui) }
-            ) {
-                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.setup_copy_webui))
-            }
             FilledTonalButton(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 onClick = { copySetupPrompt(context, R.raw.setup_webapp_prompt, R.string.setup_copy_webapp) }

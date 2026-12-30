@@ -81,7 +81,6 @@ import androidx.compose.ui.res.stringResource
 import com.hermeswebui.android.R
 import com.hermeswebui.android.data.ServerProfile
 import com.hermeswebui.android.data.ServerType
-import com.hermeswebui.android.launcher.LauncherIcon
 import com.hermeswebui.android.server.ServerProfileRules
 import com.hermeswebui.android.ui.ServerValidationUiState
 import com.hermeswebui.android.webapp.WebappBackgroundSettings
@@ -158,13 +157,9 @@ fun SettingsScreen(
     onReconnectCurrentServer: () -> Unit,
     onClearServerValidation: () -> Unit,
     modifier: Modifier = Modifier,
-    launcherIcon: LauncherIcon = LauncherIcon.DEFAULT,
-    onSetLauncherIcon: (LauncherIcon) -> Unit = {},
     batteryUnrestricted: Boolean = true,
     onOpenBatterySettings: () -> Unit = {},
     onOpenLatestReleaseNotes: () -> Unit = onOpenAppUpdateRelease,
-    /** Opens the server's own web page; null offers no button. */
-    onOpenWebVersion: (() -> Unit)? = null
 ) = com.hermeswebui.android.assistant.HermesTheme {
     BackHandler(onBack = onDismiss)
 
@@ -182,6 +177,10 @@ fun SettingsScreen(
         mutableStateOf(if (isConfigured) initialServerUrl else "")
     }
     val context = LocalContext.current
+    // Read here: a callback has no say in when the texts change with the language.
+    val certificateNotLasting = stringResource(R.string.cert_no_lasting_access)
+    val certificateNoPicker = stringResource(R.string.cert_no_picker)
+    val notificationsFailed = stringResource(R.string.settings_notifications_failed)
     val clientCertificatePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -203,7 +202,7 @@ fun SettingsScreen(
                 clientCertificatePickerError = null
             } else {
                 clientCertificatePickerError =
-                    "This document provider cannot grant lasting access. Choose the certificate from another provider."
+                    certificateNotLasting
             }
         }
     }
@@ -240,7 +239,7 @@ fun SettingsScreen(
 
     if (editCurrentServerWithoutProfile) {
         EditProfileDialog(
-            currentName = "Current server",
+            currentName = stringResource(R.string.server_current),
             currentUrl = initialServerUrl,
             onConfirm = { name, newUrl, type ->
                 onEditCurrentServer(name, newUrl, type)
@@ -252,14 +251,14 @@ fun SettingsScreen(
     profileToDelete?.let { deleting ->
         AlertDialog(
             onDismissRequest = { profileToDelete = null },
-            title = { Text("Delete server?") },
-            text = { Text("Remove \"${deleting.name}\" from your saved servers?") },
+            title = { Text(stringResource(R.string.server_delete_title)) },
+            text = { Text(stringResource(R.string.server_delete_text, deleting.name)) },
             dismissButton = {
-                TextButton(onClick = { profileToDelete = null }) { Text("Cancel") }
+                TextButton(onClick = { profileToDelete = null }) { Text(stringResource(R.string.common_cancel)) }
             },
             confirmButton = {
                 TextButton(onClick = { onDeleteProfile(deleting.id); profileToDelete = null }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
                 }
             }
         )
@@ -285,7 +284,7 @@ fun SettingsScreen(
                 clientCertificatePickerError = null
                 runCatching { clientCertificatePicker.launch(arrayOf("*/*")) }
                     .onFailure {
-                        clientCertificatePickerError = "No file picker app is available on this device."
+                        clientCertificatePickerError = certificateNoPicker
                     }
             },
             onSave = {
@@ -318,7 +317,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Settings",
+                        text = stringResource(R.string.settings_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = onSurface
@@ -327,7 +326,7 @@ fun SettingsScreen(
                 navigationIcon = {
                     Box(Modifier.padding(start = 8.dp, end = 4.dp)) {
                         com.hermeswebui.android.assistant.RoundIcon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Back", filled = true, onClick = onDismiss
+                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.settings_back_cd), filled = true, onClick = onDismiss
                         )
                     }
                 },
@@ -356,13 +355,13 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        text = "Connect to Hermes",
+                        text = stringResource(R.string.connect_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = primaryColor
                     )
                     Text(
-                        text = "Enter your official Hermes Webapp or Hermes WebUI URL to get started.",
+                        text = stringResource(R.string.connect_body),
                         style = MaterialTheme.typography.bodyMedium,
                         color = onSurfaceVar
                     )
@@ -374,9 +373,9 @@ fun SettingsScreen(
                             onClearServerValidation()
                         },
                         singleLine = true,
-                        label = { Text("Hermes server URL") },
+                        label = { Text(stringResource(R.string.connect_url)) },
                         placeholder = { Text("https://hermes.example.com") },
-                        supportingText = { Text("Official Webapp or WebUI. HTTP or HTTPS; HTTPS is recommended for microphone access. Host is automatically allowlisted.") }
+                        supportingText = { Text(stringResource(R.string.connect_url_hint)) }
                     )
                     ServerValidationStatus(serverValidation = serverValidation)
                     Button(
@@ -389,7 +388,7 @@ fun SettingsScreen(
                         )
                     ) {
                         Text(
-                            if (serverValidation.isChecking) "Checking server..." else "Connect",
+                            if (serverValidation.isChecking) stringResource(R.string.connect_checking) else stringResource(R.string.connect_button),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -400,7 +399,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // ── Servers ───────────────────────────────────────────────
-                SectionHeader("Servers")
+                SectionHeader(stringResource(R.string.settings_servers))
 
                 val activeProfile = remember(serverProfiles, initialServerUrl) {
                     serverProfiles.firstOrNull { it.isActive }
@@ -420,7 +419,7 @@ fun SettingsScreen(
                     Column {
                         if (sortedProfiles.isEmpty()) {
                             ListItem(
-                                headlineContent = { Text("Current server", maxLines = 1, color = onSurface) },
+                                headlineContent = { Text(stringResource(R.string.server_current), maxLines = 1, color = onSurface) },
                                 supportingContent = {
                                     Text(
                                         initialServerUrl,
@@ -501,7 +500,7 @@ fun SettingsScreen(
                         HorizontalDivider(color = outlineVar.copy(alpha = 0.5f))
                         ListItem(
                             headlineContent = {
-                                Text("Add server", color = primaryColor, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.server_add), color = primaryColor, fontWeight = FontWeight.Medium)
                             },
                             leadingContent = {
                                 Icon(Icons.Default.Add, contentDescription = null, tint = primaryColor)
@@ -513,7 +512,7 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = "Tap to check connection  •  Long-press to edit",
+                    text = stringResource(R.string.server_row_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = onSurfaceVar.copy(alpha = 0.7f),
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
@@ -532,24 +531,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // ── Application ───────────────────────────────────────────
-                if (onOpenWebVersion != null) {
-                    SectionHeader(stringResource(R.string.settings_web_title))
-                    Surface(
-                        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        color = surfaceColor
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(stringResource(R.string.settings_web_hint), style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = onOpenWebVersion, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.settings_web_open))
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                SectionHeader("Notifications")
+                SectionHeader(stringResource(R.string.settings_notifications))
 
                 Box(
                     modifier = Modifier
@@ -560,10 +542,10 @@ fun SettingsScreen(
                 ) {
                     Column {
                         ListItem(
-                            headlineContent = { Text("Android notification settings", color = onSurface) },
+                            headlineContent = { Text(stringResource(R.string.settings_android_notifications), color = onSurface) },
                             supportingContent = {
                                 Text(
-                                    "Allow or mute messages, sounds, badges and lock-screen previews.",
+                                    stringResource(R.string.settings_android_notifications_detail),
                                     color = onSurfaceVar
                                 )
                             },
@@ -577,7 +559,7 @@ fun SettingsScreen(
                                 }.onFailure {
                                     android.widget.Toast.makeText(
                                         context,
-                                        "Notification settings could not be opened on this device.",
+                                        notificationsFailed,
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -587,14 +569,14 @@ fun SettingsScreen(
                         ListItem(
                             headlineContent = {
                                 Text(
-                                    "While open or working",
+                                    stringResource(R.string.settings_while_open),
                                     color = onSurface,
                                     fontWeight = FontWeight.Medium
                                 )
                             },
                             supportingContent = {
                                 Text(
-                                    "Show a quiet Settings shortcut while Hermes is visible and monitor WebUI sessions in the background. Messages replace the shortcut; no idle shortcut stays after leaving the app.",
+                                    stringResource(R.string.settings_while_open_detail),
                                     color = onSurfaceVar,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -622,14 +604,14 @@ fun SettingsScreen(
                         ListItem(
                             headlineContent = {
                                 Text(
-                                    "Show full activity text on lock screen",
+                                    stringResource(R.string.settings_lock_text),
                                     color = onSurface,
                                     fontWeight = FontWeight.Medium
                                 )
                             },
                             supportingContent = {
                                 Text(
-                                    "Off keeps the lock screen redacted with a generic Hermes status message.",
+                                    stringResource(R.string.settings_lock_text_detail),
                                     color = onSurfaceVar,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -661,7 +643,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // ── Connection ────────────────────────────────────────────
-                SectionHeader("Connection")
+                SectionHeader(stringResource(R.string.settings_connection))
 
                 Box(
                     modifier = Modifier
@@ -675,14 +657,14 @@ fun SettingsScreen(
                         ListItem(
                             headlineContent = {
                                 Text(
-                                    "Require VPN for Tailscale servers",
+                                    stringResource(R.string.settings_require_vpn),
                                     color = onSurface,
                                     fontWeight = FontWeight.Medium
                                 )
                             },
                             supportingContent = {
                                 Text(
-                                    "When the server URL looks like Tailscale (.ts.net or 100.64.0.0/10), Hermes only connects while a VPN is active and will try opening Tailscale/VPN settings first.",
+                                    stringResource(R.string.settings_require_vpn_detail),
                                     color = onSurfaceVar,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -718,7 +700,7 @@ fun SettingsScreen(
                                     }
                                 }
                                 Text(
-                                    text = "Preferred VPN app",
+                                    text = stringResource(R.string.vpn_app),
                                     color = onSurface,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Medium
@@ -728,7 +710,7 @@ fun SettingsScreen(
                                     onValueChange = onSetVpnLaunchPackageName,
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
-                                    label = { Text("Package name") }
+                                    label = { Text(stringResource(R.string.vpn_package)) }
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -738,18 +720,18 @@ fun SettingsScreen(
                                         onClick = { showVpnAppPickerDialog = true },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Choose app")
+                                        Text(stringResource(R.string.vpn_choose))
                                     }
                                     TextButton(
                                         onClick = { onSetVpnLaunchPackageName(DefaultTailscalePackage) },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Use Tailscale")
+                                        Text(stringResource(R.string.vpn_use_tailscale))
                                     }
                                 }
                                 if (selectedVpnApp != null) {
                                     Text(
-                                        text = "Selected: ${selectedVpnApp.displayName}",
+                                        text = stringResource(R.string.vpn_selected, selectedVpnApp.displayName),
                                         color = onSurfaceVar.copy(alpha = 0.88f),
                                         style = MaterialTheme.typography.labelSmall
                                     )
@@ -767,13 +749,13 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Previously remembered sign-ins are inactive; server URLs and names are unaffected.",
+                                    text = stringResource(R.string.auth_saved_inactive),
                                     color = onSurfaceVar,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(onClick = onForgetSavedHttpAuth) {
-                                    Text("Forget saved sign-ins")
+                                    Text(stringResource(R.string.auth_forget_saved))
                                 }
                             }
                             HorizontalDivider(color = outlineVar.copy(alpha = 0.5f))
@@ -782,14 +764,14 @@ fun SettingsScreen(
                         ListItem(
                             headlineContent = {
                                 Text(
-                                    "Sign in with Chrome",
+                                    stringResource(R.string.auth_chrome),
                                     color = onSurface,
                                     fontWeight = FontWeight.Medium
                                 )
                             },
                             supportingContent = {
                                 Text(
-                                    "Opens single sign-on providers (for example passkey logins) in a Chrome sign-in tab and returns the result to the app. Needs Chrome 137 or later, an https sign-in callback, and the app's assetlinks.json file published on the callback's site. Otherwise sign-in continues inside the app.",
+                                    stringResource(R.string.auth_chrome_detail),
                                     color = onSurfaceVar,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -820,13 +802,13 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Publish at https://<callback host>/.well-known/assetlinks.json",
+                                    text = stringResource(R.string.auth_publish_at),
                                     color = onSurfaceVar,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(onClick = onCopyBrowserSignInAssetLinks) {
-                                    Text("Copy assetlinks.json")
+                                    Text(stringResource(R.string.auth_copy_assetlinks))
                                 }
                             }
                         }
@@ -835,11 +817,11 @@ fun SettingsScreen(
 
                         ListItem(
                             headlineContent = {
-                                Text("Advanced connection options", fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.conn_advanced), fontWeight = FontWeight.Medium)
                             },
                             supportingContent = {
                                 Text(
-                                    "SSE transport, capability checks, and reconnect timing",
+                                    stringResource(R.string.conn_advanced_detail),
                                     color = onSurfaceVar,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -852,9 +834,9 @@ fun SettingsScreen(
                                         Icons.Default.ExpandMore
                                     },
                                     contentDescription = if (showAdvancedConnectionOptions) {
-                                        "Collapse advanced connection options"
+                                        stringResource(R.string.conn_advanced_collapse)
                                     } else {
-                                        "Expand advanced connection options"
+                                        stringResource(R.string.conn_advanced_expand)
                                     },
                                     tint = onSurfaceVar
                                 )
@@ -872,7 +854,7 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Reconnect polling interval",
+                                text = stringResource(R.string.conn_interval),
                                 color = onSurface,
                                 fontWeight = FontWeight.Medium,
                                 style = MaterialTheme.typography.bodyMedium
@@ -904,22 +886,22 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.End
                             ) {
                                 TextButton(onClick = { onSetReconnectPollIntervalSeconds(1) }) {
-                                    Text("Reset to 1s")
+                                    Text(stringResource(R.string.conn_interval_reset))
                                 }
                             }
                             Text(
-                                text = "Used for reconnect fallback polling when Hermes is recovering after a disconnect.",
+                                text = stringResource(R.string.conn_interval_detail),
                                 color = onSurfaceVar.copy(alpha = 0.75f),
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Text(
-                                text = "Recommended: 1-3 seconds for quick recovery.",
+                                text = stringResource(R.string.conn_interval_advice),
                                 color = onSurfaceVar.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.labelSmall
                             )
                             if (reconnectPollIntervalSeconds >= 6) {
                                 Text(
-                                    text = "Higher intervals reduce checks but may delay reconnect updates.",
+                                    text = stringResource(R.string.conn_interval_long),
                                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -931,14 +913,14 @@ fun SettingsScreen(
                             ListItem(
                                 headlineContent = {
                                     Text(
-                                        text = "Use SSE transport",
+                                        text = stringResource(R.string.conn_sse),
                                         color = onSurface,
                                         fontWeight = FontWeight.Medium
                                     )
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "Uses the persistent session stream for background activity updates, with reconnect polling as a fallback.",
+                                        text = stringResource(R.string.conn_sse_detail),
                                         color = onSurfaceVar,
                                         style = MaterialTheme.typography.bodySmall
                                     )
@@ -961,7 +943,7 @@ fun SettingsScreen(
                                 }
                             )
                             Text(
-                                text = "Android uses /api/session/stream for the active authenticated session, the same persistent stream used by Hermes WebUI. The optional gateway check reports approval and notification extras; it does not disable session streaming by itself.",
+                                text = stringResource(R.string.conn_sse_note),
                                 color = onSurfaceVar.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.labelSmall
                             )
@@ -973,13 +955,13 @@ fun SettingsScreen(
                                     onClick = onCheckSseSupport,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Check SSE support now")
+                                    Text(stringResource(R.string.conn_sse_check))
                                 }
                                 OutlinedButton(
                                     onClick = onCopySsePrompt,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Copy enable prompt")
+                                    Text(stringResource(R.string.conn_sse_copy))
                                 }
                             }
                             if (!sseSupportStatus.isNullOrBlank()) {
@@ -1013,7 +995,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // ── Privacy ───────────────────────────────────────────────
-                SectionHeader("Privacy")
+                SectionHeader(stringResource(R.string.settings_privacy))
 
                 Box(
                     modifier = Modifier
@@ -1024,11 +1006,11 @@ fun SettingsScreen(
                 ) {
                     ListItem(
                         headlineContent = {
-                            Text("Block screenshots", fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.settings_block_screenshots), fontWeight = FontWeight.Medium)
                         },
                         supportingContent = {
                             Text(
-                                "Prevent screenshots and screen recording, and hide app content in the recent-apps switcher.",
+                                stringResource(R.string.settings_block_screenshots_detail),
                                 color = onSurfaceVar,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -1055,7 +1037,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // ── Troubleshooting ────────────────────────────────────────
-                SectionHeader("Troubleshooting")
+                SectionHeader(stringResource(R.string.settings_troubleshooting))
 
                 Box(
                     modifier = Modifier
@@ -1075,14 +1057,14 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Search, contentDescription = null)
-                            Text("View existing issues", modifier = Modifier.padding(start = 8.dp))
+                            Text(stringResource(R.string.settings_view_issues), modifier = Modifier.padding(start = 8.dp))
                         }
                         Button(
                             onClick = onNewGithubIssue,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.BugReport, contentDescription = null)
-                            Text("Report an issue", modifier = Modifier.padding(start = 8.dp))
+                            Text(stringResource(R.string.settings_report_issue), modifier = Modifier.padding(start = 8.dp))
                         }
                     }
                 }
@@ -1101,7 +1083,7 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                SectionHeader("Appearance")
+                SectionHeader(stringResource(R.string.settings_appearance))
                 Surface(
                     modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -1109,7 +1091,6 @@ fun SettingsScreen(
                 ) {
                     Column {
                         ThemePicker()
-                        LauncherIconPicker(launcherIcon, onSetLauncherIcon)
                     }
                 }
 
@@ -1173,11 +1154,11 @@ private fun ClientCertificateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Client certificate") },
+        title = { Text(stringResource(R.string.cert_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Use a PKCS#12 (.pfx/.p12) certificate for Hermes servers protected by mutual TLS.",
+                    text = stringResource(R.string.cert_detail),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1187,11 +1168,11 @@ private fun ClientCertificateDialog(
                     modifier = Modifier.fillMaxWidth(),
                     readOnly = true,
                     singleLine = true,
-                    label = { Text("Certificate file") },
-                    placeholder = { Text("No certificate selected") }
+                    label = { Text(stringResource(R.string.cert_file)) },
+                    placeholder = { Text(stringResource(R.string.cert_none)) }
                 )
                 OutlinedButton(onClick = onChooseCertificate, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (certificateUri.isBlank()) "Choose certificate" else "Choose another certificate")
+                    Text(if (certificateUri.isBlank()) stringResource(R.string.cert_choose) else stringResource(R.string.cert_choose_other))
                 }
                 if (!pickerError.isNullOrBlank()) {
                     Text(
@@ -1205,8 +1186,8 @@ private fun ClientCertificateDialog(
                     onValueChange = onCertificatePasswordChange,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Certificate password") },
-                    placeholder = { Text("Optional") },
+                    label = { Text(stringResource(R.string.cert_password)) },
+                    placeholder = { Text(stringResource(R.string.common_optional)) },
                     visualTransformation = if (passwordVisible) {
                         VisualTransformation.None
                     } else {
@@ -1220,24 +1201,24 @@ private fun ClientCertificateDialog(
                                 } else {
                                     Icons.Default.Visibility
                                 },
-                                contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                contentDescription = if (passwordVisible) stringResource(R.string.password_hide) else stringResource(R.string.password_show)
                             )
                         }
                     }
                 )
                 if (certificateUri.isNotBlank()) {
                     OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) {
-                        Text("Remove certificate", color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.cert_remove), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
         },
         confirmButton = {
             Button(onClick = onSave, enabled = certificateUri.isNotBlank()) {
-                Text("Save")
+                Text(stringResource(R.string.common_save))
             }
         }
     )
@@ -1265,7 +1246,7 @@ private fun VpnAppPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose VPN app") },
+        title = { Text(stringResource(R.string.vpn_picker_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -1273,11 +1254,11 @@ private fun VpnAppPickerDialog(
                     onValueChange = { query = it },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Search by app name or package") }
+                    label = { Text(stringResource(R.string.vpn_picker_search)) }
                 )
                 if (filteredApps.isEmpty()) {
                     Text(
-                        text = "No matching apps found.",
+                        text = stringResource(R.string.vpn_picker_none),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1310,7 +1291,7 @@ private fun VpnAppPickerDialog(
                                 trailingContent = {
                                     if (app.packageName.equals(selectedPackageName, ignoreCase = true)) {
                                         Text(
-                                            text = "Selected",
+                                            text = stringResource(R.string.common_selected),
                                             color = MaterialTheme.colorScheme.primary,
                                             style = MaterialTheme.typography.labelSmall
                                         )
@@ -1328,7 +1309,7 @@ private fun VpnAppPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         }
     )
 }
@@ -1370,7 +1351,7 @@ private fun ServerValidationStatus(
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = message ?: "Checking Hermes server readiness...",
+                text = message ?: stringResource(R.string.server_checking),
                 color = contentColor,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = if (serverValidation.isError) FontWeight.Medium else FontWeight.Normal
@@ -1407,7 +1388,7 @@ internal fun ServerCurrentBadge() {
         color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Text(
-            text = "Current",
+            text = stringResource(R.string.server_current_short),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1432,7 +1413,7 @@ internal fun EditProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit server") },
+        title = { Text(stringResource(R.string.server_edit)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1441,20 +1422,20 @@ internal fun EditProfileDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Server name") },
+                    label = { Text(stringResource(R.string.server_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("Server URL") },
+                    label = { Text(stringResource(R.string.server_url)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         Text(
                             if (!isValidUrl && url.isNotBlank()) "Must start with http:// or https://"
-                            else "HTTP or HTTPS"
+                            else stringResource(R.string.server_url_hint)
                         )
                     },
                     isError = !isValidUrl && url.isNotBlank()
@@ -1462,12 +1443,12 @@ internal fun EditProfileDialog(
                 ServerTypePicker(type) { type = it }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
         confirmButton = {
             Button(
                 onClick = { if (trimmedName.isNotEmpty() && isValidUrl) onConfirm(trimmedName, trimmedUrl, type) },
                 enabled = trimmedName.isNotEmpty() && isValidUrl
-            ) { Text("Save") }
+            ) { Text(stringResource(R.string.common_save)) }
         }
     )
 }
@@ -1494,7 +1475,7 @@ internal fun AddServerProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add server") },
+        title = { Text(stringResource(R.string.server_add)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1503,15 +1484,15 @@ internal fun AddServerProfileDialog(
                 OutlinedTextField(
                     value = profileUrl,
                     onValueChange = { profileUrl = it },
-                    label = { Text("Server URL") },
+                    label = { Text(stringResource(R.string.server_url)) },
                     placeholder = { Text("https://hermes.example.com") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         Text(
                             if (!isValidUrl && trimmedUrl.isNotBlank()) "Must start with http:// or https://"
-                            else if (isDuplicateUrl) "A server with this URL already exists"
-                            else "HTTP or HTTPS"
+                            else if (isDuplicateUrl) stringResource(R.string.server_url_exists)
+                            else stringResource(R.string.server_url_hint)
                         )
                     },
                     isError = (!isValidUrl && trimmedUrl.isNotBlank()) || isDuplicateUrl
@@ -1519,13 +1500,13 @@ internal fun AddServerProfileDialog(
                 OutlinedTextField(
                     value = profileName,
                     onValueChange = { profileName = it },
-                    label = { Text("Server name (optional)") },
+                    label = { Text(stringResource(R.string.server_name_optional)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         Text(
-                            if (isDuplicateName) "A server with this name already exists"
-                            else "Optional friendly name"
+                            if (isDuplicateName) stringResource(R.string.server_name_exists)
+                            else stringResource(R.string.server_name_hint)
                         )
                     },
                     isError = isDuplicateName
@@ -1533,12 +1514,12 @@ internal fun AddServerProfileDialog(
                 ServerTypePicker(type) { type = it }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
         confirmButton = {
             Button(
                 onClick = { if (canSubmit) { onConfirm(trimmedName.ifBlank { trimmedUrl }, trimmedUrl, type); onDismiss() } },
                 enabled = canSubmit
-            ) { Text("Add") }
+            ) { Text(stringResource(R.string.common_add)) }
         }
     )
 }

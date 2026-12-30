@@ -40,7 +40,6 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private val pane = mutableStateOf(Pane.LIST)
     private val admin by lazy { HermesAdmin(this) }
     private val fonts = kotlinx.coroutines.flow.MutableStateFlow(Listing<FontChoice>())
-    private val nativeHome = mutableStateOf(true)
     private val tab = mutableStateOf<String?>(ChatsView.ALL)
     private val listNotice = mutableStateOf<String?>(null)
     /** The bot the open tab stands for; the full list and the main bot's tab are the server's own profile. */
@@ -92,7 +91,6 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         pane.value = if (chatGone || roomGone || (restored.ofBot && bot == null)) Pane.LIST else restored
         if (restored.ofBot && bot != null) bots.open(bot)
         load(pane.value)
-        nativeHome.value = NativeHome.enabled(this)
         if (savedInstanceState != null) tab.value = savedInstanceState.getString(STATE_TAB)
         controller.loadAvatars()
         if (savedInstanceState == null) openFrom(intent)
@@ -134,7 +132,6 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val currentTab = tab.value
             val currentPane = pane.value
             val currentListNotice = listNotice.value
-            val currentNativeHome = nativeHome.value
             val modelChoice = remember(favourites, setup, catalog) { ModelChoice(favourites, setup, catalog) }
             val botOrder = ListPrefs.botOrder
             val groupable = remember(state.profiles, roomState.link, roomState.driver, roomState.seatable) {
@@ -148,8 +145,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val chatsView = remember(listed, loading, avatars, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek) {
                 ChatsView(listed, loading, avatars, controller::avatarKey, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek)
             }
-            val menuView = remember(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, currentNativeHome) {
-                MenuView(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, currentNativeHome)
+            val menuView = remember(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice) {
+                MenuView(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice)
             }
             val roomModel = remember(roomState, roomDraft) { RoomScreenModel(roomState, roomDraft, roomActions) }
             Box {
@@ -170,6 +167,17 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 botActions = botActions,
                 work = work,
                 )
+                shared.value?.let { share ->
+                    HermesTheme {
+                        ShareSheet(
+                            what = remember(share) { described(share) },
+                            bots = sortBotsByRecentActivity(state.profiles.ifEmpty { BotDirectory.known(applicationContext) }, chats),
+                            avatar = { avatars[controller.avatarKey(it)] },
+                            onDismiss = { shared.value = null },
+                            onPick = { bot -> shareWith(bot, share) },
+                        )
+                    }
+                }
                 // A running call is visible from the conversation it was started in, and one tap returns.
                 CallBarHost(modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter))
             }
@@ -298,8 +306,41 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         admin.changeChat(row, ChatChange(unread = false)) { done() }
     }
 
-    /** A notification or the quick panel names the chat to show, by its stored id. */
+    /** Shared from another app and waiting for a bot to be picked. */
+    private val shared = mutableStateOf<com.hermeswebui.android.data.SharePayload?>(null)
+
+    private fun described(share: com.hermeswebui.android.data.SharePayload): String {
+        val photos = share.fileUris.count { SharedToBot.isPhoto(applicationContext, it) }
+        val files = share.fileUris.size - photos
+        return listOfNotNull(
+            if (photos > 0) getString(com.hermeswebui.android.R.string.share_photos, photos) else null,
+            if (files > 0) getString(com.hermeswebui.android.R.string.share_files, files) else null,
+            share.sharedText?.replace(Regex("\\s+"), " ")?.take(200),
+        ).joinToString(" · ")
+    }
+
+    /** A new chat with [bot], with what was shared in its field: nothing is sent before the user says so. */
+    private fun shareWith(bot: ProfileRow, share: com.hermeswebui.android.data.SharePayload) {
+        shared.value = null
+        if (!controller.selectProfile(bot.name.takeUnless { bot.own }, leave = true)) {
+            listNotice.value = NOT_NOW_CALL
+            return
+        }
+        shownRow = null
+        pane.value = Pane.CHAT
+        share.sharedText?.let { controller.setDraft(SharedToBot.joined(controller.draft.value, it)) }
+        if (share.fileUris.isNotEmpty()) controller.addShared(share.fileUris) { skipped ->
+            android.widget.Toast.makeText(applicationContext, getString(com.hermeswebui.android.R.string.share_skipped, skipped), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** A notification or the quick panel names the chat to show, by its stored id; another app shares something. */
     private fun openFrom(intent: Intent?) {
+        SharedToBot.read(applicationContext, intent)?.let { share ->
+            pane.value = Pane.LIST
+            shared.value = share
+            return
+        }
         intent?.getStringExtra(EXTRA_ROOM)?.takeIf { it.isNotBlank() && it.length <= 200 }?.let { id ->
             pane.value = Pane.LIST
             roomWait?.cancel()
@@ -387,10 +428,6 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 controller.refreshChats()
                 controller.refreshProfiles()
                 rooms.refresh()
-            },
-            onNativeHome = { on ->
-                NativeHome.set(this, on)
-                nativeHome.value = on
             },
             onNoticeShown = { admin.notice.value = null },
         )
@@ -565,6 +602,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
 
     override fun onStart() {
         super.onStart()
+        lifecycleScope.launch { com.hermeswebui.android.update.AppUpdateNotice.look(applicationContext) }
         com.hermeswebui.android.webapp.WebappGatewayCoordinator.obtain(this).startBesideChats()
         controller.show(true)
         rooms.show(true)

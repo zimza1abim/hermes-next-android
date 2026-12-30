@@ -39,10 +39,6 @@ internal fun ServerSetupHelp(initiallyExpanded: Boolean) {
             Text(stringResource(R.string.setup_help_instructions), style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = { copySetupPrompt(context, R.raw.setup_webui_prompt, R.string.setup_copy_webui) }
-            ) { Text(stringResource(R.string.setup_copy_webui)) }
-            OutlinedButton(
-                modifier = Modifier.fillMaxWidth(),
                 onClick = { copySetupPrompt(context, R.raw.setup_webapp_prompt, R.string.setup_copy_webapp) }
             ) { Text(stringResource(R.string.setup_copy_webapp)) }
             Text(stringResource(R.string.setup_help_next), style = MaterialTheme.typography.bodySmall)

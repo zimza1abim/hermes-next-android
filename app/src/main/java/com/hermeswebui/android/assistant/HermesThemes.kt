@@ -1,6 +1,8 @@
 package com.hermeswebui.android.assistant
 
+import android.app.UiModeManager
 import android.content.Context
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -115,13 +117,33 @@ internal enum class InkTheme(
     }
 }
 
-/** The picked colour theme of every native screen, kept across starts like the picked font ([HermesFonts]). */
+/** Light or dark, as the phone is or as the user wants this app to be. [id] is what is stored. */
+internal enum class Brightness(val id: String, @param:StringRes val label: Int) {
+    PHONE("phone", R.string.brightness_phone),
+    LIGHT("light", R.string.brightness_light),
+    DARK("dark", R.string.brightness_dark);
+
+    fun isDark(phoneIsDark: Boolean): Boolean = when (this) {
+        PHONE -> phoneIsDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        fun byId(id: String?): Brightness = entries.firstOrNull { it.id == id } ?: PHONE
+    }
+}
+
+/** The picked colour theme and brightness of every native screen, kept across starts like the picked font ([HermesFonts]). */
 internal object HermesThemes {
     private const val PREFS = "hermes_theme"
     private const val KEY = "theme"
+    private const val KEY_BRIGHTNESS = "brightness"
 
     /** Compose state, so a new pick redraws every screen at once. */
     var current: InkTheme by mutableStateOf(InkTheme.MONO)
+        internal set
+    var brightness: Brightness by mutableStateOf(Brightness.PHONE)
         internal set
     private var loaded = false
 
@@ -129,13 +151,34 @@ internal object HermesThemes {
     fun preload(context: Context): InkTheme {
         if (!loaded) {
             loaded = true
-            current = InkTheme.byId(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
+            val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            current = InkTheme.byId(stored.getString(KEY, null))
+            brightness = Brightness.byId(stored.getString(KEY_BRIGHTNESS, null))
         }
         return current
     }
 
+    /**
+     * From Android 12 on the system is told too: it draws the app's first moment, and a page of the server follows it.
+     * Before that only the app's own screens can differ from the phone.
+     */
+    fun pick(context: Context, brightness: Brightness) {
+        preload(context)
+        this.brightness = brightness
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_BRIGHTNESS, brightness.id).apply()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+                when (brightness) {
+                    Brightness.PHONE -> UiModeManager.MODE_NIGHT_AUTO
+                    Brightness.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                    Brightness.DARK -> UiModeManager.MODE_NIGHT_YES
+                },
+            )
+        }
+    }
+
     fun pick(context: Context, theme: InkTheme) {
-        loaded = true
+        preload(context)
         current = theme
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, theme.id).apply()
     }

@@ -39,7 +39,7 @@ you need on a phone.
 | | |
 |---|---|
 | **Package ID** | `dev.hermes.next` |
-| **Current version** | `1.2.0` (version code `10200`) |
+| **Current version** | `1.2.1` (version code `10201`) |
 | **Android support** | Android 8.0 / API 26 or later; target SDK 37 |
 | **Native mode requires** | A signed-in official Hermes Agent Webapp with its gateway enabled |
 | **Gateway endpoints** | `/api/webapp/socket-ticket` and `/api/ws` |
@@ -64,33 +64,19 @@ not expose an unauthenticated Hermes server directly to the public internet,
 and do not save a short-lived sign-in URL as the server address.
 
 The embedded WebView remains available for sign-in and for Webapp features not
-yet offered natively. Hermes WebUI deployments can still use the upstream
-WebView experience; the native-chat features are built for the official
-Webapp gateway.
+yet offered natively.
 
 ### Server setup help
 
-The first-run guide can copy either of the following prompts. Paste one into an
+The first-run guide can copy the following prompt. Paste it into an
 existing Hermes chat on the computer or server that runs Hermes—not into a
 terminal and not on the phone. Copying a prompt does not install anything or
 verify that the phone can reach the server.
 
-**Copy command to set up WebUI** (paste into Hermes chat):
-
-```text
-Help me set up Hermes WebUI for the Hermes-Android app on my phone. Work on the computer/server that runs my existing Hermes Agent, not on the Android phone. First check the operating system, existing Hermes/WebUI installations, active profile, ports and network access. Preserve my models, credentials, conversations and configuration; do not reinstall or overwrite a working setup.
-
-Read https://github.com/nesquena/hermes-webui and its docs/onboarding-agent-checklist.md for current instructions. Reuse an existing WebUI installation. If it is missing, explain the installation plan and ask before installing dependencies or downloading/running installers. The documented bootstrap uses git clone https://github.com/nesquena/hermes-webui.git hermes-webui, then cd hermes-webui and python3 bootstrap.py; native Windows needs a supported alternative such as WSL2. Check compatibility instead of blindly running these commands.
-
-Help me choose safe phone access using an existing trusted VPN such as Tailscale, an SSH tunnel, or an authenticated HTTPS reverse proxy. Localhost/127.0.0.1 on my phone is the phone, not this server. Keep authentication enabled. Do not expose an unauthenticated service, open router ports, disable TLS verification or change firewall/network settings without explaining the risks and asking me first. Prefer HTTPS for microphone and browser features.
-
-Verify the server's health and sign-in locally, then guide me through a phone-side connection check; do not claim phone reachability from a localhost check. Give me the reusable server URL to paste into Hermes-Android, simple sign-in steps and how to stop/restart the service. Never include passwords, API keys, bearer tokens or one-use login links in the saved URL or your response. If access or a check is unavailable, state what remains unverified.
-```
-
 **Copy command to set up Hermes WebApp** (paste into Hermes chat):
 
 ```text
-Help me enable the official Hermes Agent WebApp (the browser-hosted Desktop workspace) for the Hermes-Android app on my phone. This is not the admin Dashboard and does not require the separate Hermes WebUI repository. Work on the computer/server running my existing Hermes Agent, not on the Android phone. Check the installed version, active profile, gateway state and network access first. Preserve my credentials, conversations, models and working configuration.
+Help me enable the official Hermes Agent WebApp (the browser-hosted Desktop workspace) for the Hermes-Android app on my phone. This is not the admin Dashboard. Work on the computer/server running my existing Hermes Agent, not on the Android phone. Check the installed version, active profile, gateway state and network access first. Preserve my credentials, conversations, models and working configuration.
 
 Read https://hermes-agent.nousresearch.com/docs/user-guide/desktop and the linked Webapp configuration/authentication documentation for the installed version. The basic host commands are hermes config set webapp.enabled true and hermes webapp. Explain the plan and ask before updating Hermes, downloading/building dependencies or restarting a gateway that may have active chats. Use the existing profile and do not install Hermes WebUI as a substitute.
 
@@ -233,8 +219,8 @@ app data; a different signing key is a different Android app identity.
 
 ### Release metadata
 
-- Version name: `1.2.0`
-- Version code: `10200`
+- Version name: `1.2.1`
+- Version code: `10201`
 
 See [RELEASE.md](RELEASE.md) for how a version is released.
 

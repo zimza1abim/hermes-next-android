@@ -1,11 +1,9 @@
 package com.hermeswebui.android.ui.settings
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilterChip
@@ -13,19 +11,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.CircleShape
 import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.Brightness
 import com.hermeswebui.android.assistant.HermesThemes
 import com.hermeswebui.android.assistant.InkTheme
 import com.hermeswebui.android.data.ServerType
-import com.hermeswebui.android.launcher.LauncherIcon
 
 @Composable
 internal fun serverTypeLabel(type: ServerType): String = stringResource(when (type) {
@@ -53,7 +49,8 @@ internal fun ServerTypePicker(selected: ServerType, onSelect: (ServerType) -> Un
     Column {
         Text(stringResource(R.string.server_type_title), style = MaterialTheme.typography.titleSmall)
         // A vertical selector stays readable at large font sizes and on narrow phones.
-        ServerType.entries.forEach { type ->
+        // The other frontend is no longer offered; a profile that was labelled so before keeps its label.
+        ServerType.entries.filter { it != ServerType.WEBUI || it == selected }.forEach { type ->
             FilterChip(
                 selected = selected == type,
                 onClick = { onSelect(type) },
@@ -87,34 +84,20 @@ internal fun ThemePicker() {
                 leadingIcon = { Box(Modifier.size(14.dp).background(theme.palette(dark = false).primary, CircleShape)) }
             )
         }
-        Text(stringResource(R.string.settings_theme_hint), style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-@Composable
-internal fun LauncherIconPicker(selected: LauncherIcon, onSelect: (LauncherIcon) -> Unit) {
-    Column(
-        modifier = Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(stringResource(R.string.launcher_icon_title), style = MaterialTheme.typography.titleSmall)
-        LauncherIcon.entries.forEach { icon ->
-            val label = serverTypeLabel(if (icon == LauncherIcon.AGENT) ServerType.AGENT else ServerType.WEBUI)
+        Text(stringResource(R.string.settings_brightness_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
+        Brightness.entries.forEach { choice ->
             FilterChip(
-                selected = selected == icon,
-                onClick = { onSelect(icon) },
+                selected = HermesThemes.brightness == choice,
+                onClick = { HermesThemes.pick(context, choice) },
                 label = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Image(
-                            painterResource(if (icon == LauncherIcon.AGENT) R.drawable.hermes_agent_icon else R.drawable.ic_launcher_foreground),
-                            contentDescription = null,
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Text(label)
-                    }
+                    Text(stringResource(when (choice) {
+                        Brightness.PHONE -> R.string.settings_brightness_phone
+                        Brightness.LIGHT -> R.string.settings_brightness_light
+                        Brightness.DARK -> R.string.settings_brightness_dark
+                    }))
                 }
             )
         }
-        Text(stringResource(R.string.launcher_icon_hint), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.settings_theme_hint), style = MaterialTheme.typography.bodySmall)
     }
 }

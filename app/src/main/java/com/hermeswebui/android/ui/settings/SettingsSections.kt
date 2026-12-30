@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hermeswebui.android.R
 import com.hermeswebui.android.webapp.GatewayAlertKind
 import com.hermeswebui.android.webapp.WebappBackgroundSettings
 
@@ -59,7 +60,7 @@ internal fun UpdatesSettingsSection(
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val outlineVariant = MaterialTheme.colorScheme.outlineVariant
 
-    SectionHeader("Updates")
+    SectionHeader(stringResource(R.string.update_section))
     Box(
         modifier = Modifier
             .padding(horizontal = 16.dp)
@@ -70,11 +71,11 @@ internal fun UpdatesSettingsSection(
         Column {
             ListItem(
                 headlineContent = {
-                    Text("App update alerts", color = onSurface, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.update_alerts), color = onSurface, fontWeight = FontWeight.Medium)
                 },
                 supportingContent = {
                     Text(
-                        "Check $appUpdateChannelLabel and notify when an update is available.",
+                        stringResource(R.string.update_alerts_detail, appUpdateChannelLabel),
                         color = onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -101,11 +102,11 @@ internal fun UpdatesSettingsSection(
 
             ListItem(
                 headlineContent = {
-                    Text("Automatic checks", color = onSurface, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.update_auto), color = onSurface, fontWeight = FontWeight.Medium)
                 },
                 supportingContent = {
                     Text(
-                        "Check for updates whenever Hermes opens.",
+                        stringResource(R.string.update_auto_detail),
                         color = onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -136,10 +137,10 @@ internal fun UpdatesSettingsSection(
             ) {
                 val isPlayUpdateReady = appUpdateReleaseUrl?.startsWith("play://") == true
                 val primaryActionLabel = when {
-                    appUpdateInstallReady -> "Install APK"
-                    !appUpdateDownloadUrl.isNullOrBlank() -> "Download APK"
-                    isPlayUpdateReady -> "Update now"
-                    else -> "Check for updates"
+                    appUpdateInstallReady -> stringResource(R.string.update_install)
+                    !appUpdateDownloadUrl.isNullOrBlank() -> stringResource(R.string.update_download)
+                    isPlayUpdateReady -> stringResource(R.string.update_now)
+                    else -> stringResource(R.string.update_check)
                 }
                 val primaryAction: () -> Unit = when {
                     appUpdateInstallReady || !appUpdateDownloadUrl.isNullOrBlank() -> onDownloadAppUpdate
@@ -173,7 +174,7 @@ internal fun UpdatesSettingsSection(
                 }
                 if (!appUpdateReleaseNotes.isNullOrBlank()) {
                     Text(
-                        text = "What's changed",
+                        text = stringResource(R.string.update_whats_new),
                         color = onSurface,
                         fontWeight = FontWeight.Medium,
                         style = MaterialTheme.typography.labelSmall
@@ -185,7 +186,7 @@ internal fun UpdatesSettingsSection(
                     )
                 }
                 OutlinedButton(onClick = onOpenLatestReleaseNotes, modifier = Modifier.fillMaxWidth()) {
-                    Text("Latest GitHub release notes")
+                    Text(stringResource(R.string.update_release_notes))
                 }
             }
         }
@@ -200,7 +201,7 @@ internal fun AdvancedSettingsSection(
     val surfaceColor = MaterialTheme.colorScheme.surface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
-    SectionHeader("Advanced")
+    SectionHeader(stringResource(R.string.settings_advanced))
     Box(
         modifier = Modifier
             .padding(horizontal = 16.dp)
@@ -209,13 +210,13 @@ internal fun AdvancedSettingsSection(
             .fillMaxWidth()
     ) {
         ListItem(
-            headlineContent = { Text("Client certificate", fontWeight = FontWeight.Medium) },
+            headlineContent = { Text(stringResource(R.string.cert_title), fontWeight = FontWeight.Medium) },
             supportingContent = {
                 Text(
                     if (clientCertificateConfigured) {
-                        "Configured for mutual TLS"
+                        stringResource(R.string.cert_configured)
                     } else {
-                        "Not configured"
+                        stringResource(R.string.cert_not_configured)
                     },
                     color = onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
@@ -239,7 +240,7 @@ internal fun AboutSettingsSection(appVersionLabel: String, appUpdateChannelLabel
     val surfaceColor = MaterialTheme.colorScheme.surface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
-    SectionHeader("About")
+    SectionHeader(stringResource(R.string.settings_about))
     Box(
         modifier = Modifier
             .padding(horizontal = 16.dp)
@@ -248,10 +249,10 @@ internal fun AboutSettingsSection(appVersionLabel: String, appUpdateChannelLabel
             .fillMaxWidth()
     ) {
         ListItem(
-            headlineContent = { Text("Hermes WebUI", fontWeight = FontWeight.Medium) },
+            headlineContent = { Text("Hermes Next", fontWeight = FontWeight.Medium) },
             supportingContent = {
                 Text(
-                    "$appVersionLabel - Updates via $appUpdateChannelLabel",
+                    stringResource(R.string.settings_about_version, appVersionLabel, appUpdateChannelLabel),
                     color = onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -276,7 +277,7 @@ internal fun WebappNotificationsSection(
     val outlineVariant = MaterialTheme.colorScheme.outlineVariant
 
     // Not "Notifications": that section, above, is about the messages of the WebUI.
-    SectionHeader("Background alerts")
+    SectionHeader(stringResource(R.string.alerts_section))
     Box(
         modifier = Modifier
             .padding(horizontal = 16.dp)
@@ -286,20 +287,20 @@ internal fun WebappNotificationsSection(
     ) {
         Column {
             WebappSwitchRow(
-                title = "Stay connected in the background",
-                summary = "While the official Hermes Agent Webapp is open, keep its connection alive when you switch apps so progress is there when you return. Android shows a quiet ongoing notification.",
+                title = stringResource(R.string.alerts_stay),
+                summary = stringResource(R.string.alerts_stay_detail),
                 checked = settings.keepAlive,
                 onCheckedChange = { onChange(settings.copy(keepAlive = it)) }
             )
             HorizontalDivider(color = outlineVariant.copy(alpha = 0.5f))
             ListItem(
-                headlineContent = { Text("Unrestricted battery use", fontWeight = FontWeight.Medium) },
+                headlineContent = { Text(stringResource(R.string.alerts_battery), fontWeight = FontWeight.Medium) },
                 supportingContent = {
                     Text(
                         if (batteryUnrestricted) {
-                            "On. Android will not put Hermes to sleep while it stays connected."
+                            stringResource(R.string.alerts_battery_on)
                         } else {
-                            "Off. Samsung and other phones may close Hermes in the background and drop the connection. Tap to allow."
+                            stringResource(R.string.alerts_battery_off)
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
@@ -311,8 +312,8 @@ internal fun WebappNotificationsSection(
             )
             HorizontalDivider(color = outlineVariant.copy(alpha = 0.5f))
             WebappSwitchRow(
-                title = "Show message previews",
-                summary = "Include reply text, commands and questions in alerts. The lock screen always hides them.",
+                title = stringResource(R.string.alerts_preview),
+                summary = stringResource(R.string.alerts_preview_detail),
                 checked = settings.showPreview,
                 onCheckedChange = { onChange(settings.copy(showPreview = it)) }
             )
@@ -330,10 +331,10 @@ internal fun WebappNotificationsSection(
             }
             HorizontalDivider(color = outlineVariant.copy(alpha = 0.5f))
             ListItem(
-                headlineContent = { Text("Android alert settings", fontWeight = FontWeight.Medium) },
+                headlineContent = { Text(stringResource(R.string.alerts_android), fontWeight = FontWeight.Medium) },
                 supportingContent = {
                     Text(
-                        "Allow notifications, or change sound and vibration for each kind of alert.",
+                        stringResource(R.string.alerts_android_detail),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -363,7 +364,7 @@ private fun WebappSwitchRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onOpenChannel != null) {
                     IconButton(onClick = onOpenChannel) {
-                        Icon(Icons.Filled.Notifications, contentDescription = "Sound and vibration for $title")
+                        Icon(Icons.Filled.Notifications, contentDescription = stringResource(R.string.alerts_sound_cd, title))
                     }
                 }
                 Switch(

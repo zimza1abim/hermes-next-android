@@ -287,13 +287,13 @@ class HermesSessionMonitorInstrumentationTest {
     }
 
     @Test
-    fun mountedEncodedSession_isDecodedOnceAndUsesExistingRootApiContract() {
+    fun mountedEncodedSession_isDecodedOnceAndAskedForBelowTheMountPath() {
         state = state.copy(
             settings = state.settings.copy(serverUrl = "${fixture.baseUrl}/mounted/hermes"),
             currentUrl = "${fixture.baseUrl}/mounted/hermes/session/id%2Fpart%252Ftail%2Bplus"
         )
         onMain { coordinator.onActivityStopped(state, activityVisible = false) }
-        assertStream(fixture.awaitStream(0), "id/part%2Ftail+plus")
+        assertStream(fixture.awaitStream(0), "id/part%2Ftail+plus", mount = "/mounted/hermes")
     }
 
     @Test
@@ -537,9 +537,9 @@ class HermesSessionMonitorInstrumentationTest {
         }
     }
 
-    private fun assertStream(stream: Stream, sessionId: String) {
+    private fun assertStream(stream: Stream, sessionId: String, mount: String = "") {
         val encoded = java.net.URLEncoder.encode(sessionId, "UTF-8")
-        assertThat(stream.request.target).isEqualTo("/api/session/stream?session_id=$encoded")
+        assertThat(stream.request.target).isEqualTo("$mount/api/session/stream?session_id=$encoded")
         assertThat(stream.request.headers["cookie"]).contains("$cookieName=synthetic-only")
         assertThat(stream.request.headers["accept"]).isEqualTo("text/event-stream")
     }
@@ -648,7 +648,7 @@ class HermesSessionMonitorInstrumentationTest {
                     val request = Request(first[0], first[1], headers, String(chars))
                     requests += request
                     val output = socket.getOutputStream()
-                    if (request.target.startsWith("/api/session/stream?")) {
+                    if (request.target.substringBefore('?').endsWith("/api/session/stream")) {
                         output.write(
                             ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
                                 "Connection: close\r\n\r\n: fixture ready\n\n").toByteArray()

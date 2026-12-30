@@ -983,6 +983,21 @@ private fun BotPickerSheet(
     }
 }
 
+/** Something was shared from another app: which bot is it for? */
+@Composable
+internal fun ShareSheet(what: String, bots: List<ProfileRow>, avatar: (String) -> ImageBitmap?, onDismiss: () -> Unit, onPick: (ProfileRow) -> Unit) {
+    InkSheet(onDismiss) {
+        Text(stringResource(R.string.share_title), style = InkType.Title, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        Text(what, style = InkType.Meta, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        if (bots.isEmpty()) Text(stringResource(R.string.share_no_bots), style = InkType.Body, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 16.dp))
+        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
+            items(bots, key = { it.name }) { bot ->
+                BotPick(bot.title, null, selected = false, role = Role.Button, onClick = { onPick(bot) }) { BotAvatar(avatar(bot.name), 46.dp, seed = bot.name.takeUnless { bot.own }) }
+            }
+        }
+    }
+}
+
 /** A new group: who is in it, and what it is called. Without a name it takes those of its bots. */
 @Composable
 private fun NewGroupSheet(bots: List<ProfileRow>, avatar: (String) -> ImageBitmap?, onDismiss: () -> Unit, onCreate: (String, List<ProfileRow>) -> Unit) {
@@ -1173,13 +1188,12 @@ private fun ChatPane(
                 menu = { close ->
                     if (page != null) InkMenuRow(Icons.Rounded.Tune, stringResource(R.string.bot_settings)) { close(); page() }
                     if (!fresh) InkMenuRow(Icons.Rounded.EditNote, stringResource(R.string.chat_action_new)) { close(); onNew() }
-                    InkMenuRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.menu_webapp_title)) { close(); actions.onOpenApp() }
                 },
             ) {
                 actions.onVoice?.let { call -> RoundIcon(Icons.Rounded.Call, stringResource(R.string.chat_action_voice_start), filled = true, onClick = call) }
             }
         },
-        footer = { modifier -> Footer(state, draft, mode, photos, preparing, conversation = true, actions = actions, modifier = modifier) },
+        footer = { modifier -> Footer(state, draft, mode, photos, preparing, conversation = true, keepsKeyboard = true, actions = actions, modifier = modifier) },
     ) { padding, backdrop ->
         val spoken = state.history.isNotEmpty() || state.turns.isNotEmpty() || state.requests.isNotEmpty()
         when {

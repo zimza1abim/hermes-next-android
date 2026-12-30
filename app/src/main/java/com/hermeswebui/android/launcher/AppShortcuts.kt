@@ -36,7 +36,7 @@ object AppShortcuts {
 
     /**
      * Bind the shortcut to the enabled launcher alias. Android removes dynamic shortcuts bound to
-     * a disabled alias, so [LauncherIconManager.select] republishes after every switch.
+     * a disabled alias, so it is published for the enabled one.
      */
     fun publish(context: Context, launcherIcon: LauncherIcon) {
         val shortcut = ShortcutInfoCompat.Builder(context, SETTINGS_SHORTCUT_ID)

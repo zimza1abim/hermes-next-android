@@ -90,7 +90,7 @@ class ProxyAuthRedirectInstrumentationTest {
     private val context get() = instrumentation.targetContext
 
     @Test
-    fun officialWebapp_backStaysInWorkspaceAndNeverReturnsToSignIn() {
+    fun officialWebapp_backStaysInWorkspaceAndNeverReturnsToSignIn() = withThePageAsHome {
         withConfiguredServer(officialWebapp = true) { server, repository ->
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 awaitText("Continue to server sign-in?")
@@ -1689,7 +1689,7 @@ class ProxyAuthRedirectInstrumentationTest {
     }
 
     @Test
-    fun officialWebapp_backNavigatesWorkspaceHashHistoryThenExits() {
+    fun officialWebapp_backNavigatesWorkspaceHashHistoryThenExits() = withThePageAsHome {
         withConfiguredServer(officialWebapp = true) { server, _ ->
             instrumentation.runOnMainSync {
                 CookieManager.getInstance().setCookie(server.baseUrl, "proxy_auth=ok; Path=/")
@@ -1752,6 +1752,13 @@ class ProxyAuthRedirectInstrumentationTest {
         }
     }
 
+    /** Where the native chats are the home, Back leaves the page for them (SettingsReturnInstrumentationTest). */
+    private fun withThePageAsHome(block: () -> Unit) {
+        val before = com.hermeswebui.android.assistant.NativeHome.enabled(context)
+        com.hermeswebui.android.assistant.NativeHome.set(context, false)
+        try { block() } finally { com.hermeswebui.android.assistant.NativeHome.set(context, before) }
+    }
+
     private fun assertOfficialBackStaysInWorkspaceThenExits(scenario: ActivityScenario<MainActivity>) {
         evaluateWebView(scenario, "window.__workspaceDraft = 'unsent';")
         val workspaceUrl = evaluateWebView(scenario, "location.href")
@@ -1762,11 +1769,15 @@ class ProxyAuthRedirectInstrumentationTest {
         }
         assertThat(evaluateWebView(scenario, "window.__workspaceDraft")).isEqualTo("\"unsent\"")
         compose.onNodeWithText("Settings").assertDoesNotExist()
-        // Any earlier entry (sign-in page or nothing) is outside the workspace document.
-        assertBackConfirmsThenExits(scenario)
+        // Any earlier entry (sign-in page or nothing) is outside the workspace document. The Webapp steps behind
+        // instead of ending, so its connection goes on.
+        assertBackConfirmsThenExits(scenario, leaves = androidx.lifecycle.Lifecycle.State.CREATED)
     }
 
-    private fun assertBackConfirmsThenExits(scenario: ActivityScenario<MainActivity>) {
+    private fun assertBackConfirmsThenExits(
+        scenario: ActivityScenario<MainActivity>,
+        leaves: androidx.lifecycle.Lifecycle.State = androidx.lifecycle.Lifecycle.State.DESTROYED
+    ) {
         val urlBefore = evaluateWebView(scenario, "location.href")
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         SystemClock.sleep(600)
@@ -1775,7 +1786,7 @@ class ProxyAuthRedirectInstrumentationTest {
         scenario.onActivity { assertThat(it.isFinishing).isFalse() }
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         eventually("Second Back exits the app") {
-            scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED
+            scenario.state == leaves
         }
     }
 
@@ -2215,6 +2226,8 @@ class ProxyAuthRedirectInstrumentationTest {
             .putBoolean("remember_http_auth_enabled", enabled)
             .putString("http_auth_credentials", saved)
             .commit())
+        // The app reads and migrates its settings once per process.
+        SettingsRepository.resetCacheForTest()
         return preferences
     }
 

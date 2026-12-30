@@ -1,5 +1,6 @@
 package com.hermeswebui.android.notification
 
+import com.hermeswebui.android.R
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
@@ -138,7 +139,7 @@ class HermesNotificationBridgeCoordinator(
         }
         if (currentPermission == "denied") {
             postBridgeReply(replyProxy, id, ok = false, permission = "denied")
-            Toast.makeText(context, "Enable app notifications in Android settings", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.perm_notifications_enable), Toast.LENGTH_LONG).show()
             return
         }
 

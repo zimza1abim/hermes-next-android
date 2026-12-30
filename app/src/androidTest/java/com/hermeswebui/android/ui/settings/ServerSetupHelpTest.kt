@@ -24,10 +24,9 @@ class ServerSetupHelpTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun bothButtonsCopyTheirCompleteDistinctPromptsToTheAndroidClipboard() {
+    fun theButtonCopiesTheCompletePromptToTheAndroidClipboard() {
         compose.setContent { MaterialTheme { ServerSetupHelp(initiallyExpanded = true) } }
         for ((label, resource) in listOf(
-            R.string.setup_copy_webui to R.raw.setup_webui_prompt,
             R.string.setup_copy_webapp to R.raw.setup_webapp_prompt
         )) {
             val expected = compose.activity.resources.openRawResource(resource).bufferedReader().use { it.readText().trim() }
@@ -90,9 +89,8 @@ class ServerSetupHelpTest {
         compose.setContent { MaterialTheme { ServerSetupHelp(initiallyExpanded = false) } }
         compose.onNodeWithText("Copy command to set up Hermes WebApp").assertDoesNotExist()
         compose.onNodeWithText("Need help setting up a server?").performClick()
-        compose.onNodeWithText("Copy command to set up WebUI").assertIsDisplayed()
         compose.onNodeWithText("Copy command to set up Hermes WebApp").assertIsDisplayed()
         compose.onNodeWithText("Hide server setup help").performClick()
-        compose.onNodeWithText("Copy command to set up WebUI").assertDoesNotExist()
+        compose.onNodeWithText("Copy command to set up Hermes WebApp").assertDoesNotExist()
     }
 }

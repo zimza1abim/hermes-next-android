@@ -67,7 +67,7 @@ class GitHubReleaseUpdateChecker(
                     ?: fallbackReleaseUrl
                 val name = release.optString("name")
                     .takeIf { value -> value.isNotBlank() }
-                    ?: "Hermes WebUI Android v$version"
+                    ?: "Hermes Next $version"
                 val apkAsset = release.optJSONArray("assets")?.findGitHubApkAsset()
                 val notes = release.optString("body")
                     .takeIf { value -> value.isNotBlank() }
@@ -83,7 +83,7 @@ class GitHubReleaseUpdateChecker(
                     downloadUrl = apkAsset?.downloadUrl,
                     fileName = apkAsset?.name,
                     releaseNotes = notes,
-                    title = "Hermes WebUI update available",
+                    title = "Hermes Next update available",
                     body = buildString {
                         append("$name is available for the GitHub APK channel.")
                         if (!notes.isNullOrBlank()) {

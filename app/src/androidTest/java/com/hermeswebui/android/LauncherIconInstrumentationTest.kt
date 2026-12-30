@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
@@ -19,87 +18,52 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LauncherIconInstrumentationTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val aliases = LauncherIcon.entries.map { ComponentName(context.packageName, it.aliasName) }
+
+    private fun enabled(alias: ComponentName, state: Int) =
+        context.packageManager.setComponentEnabledSetting(alias, state, PackageManager.DONT_KILL_APP)
+
+    /** Runs [check] with exactly [icon]'s entry enabled, as on a phone where it was picked, then puts the entries back. */
+    private fun with(icon: LauncherIcon, check: () -> Unit) {
+        val before = aliases.map { context.packageManager.getComponentEnabledSetting(it) }
+        try {
+            aliases.sortedByDescending { it.className == icon.aliasName }.forEach { alias ->
+                enabled(alias, if (alias.className == icon.aliasName) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+            }
+            check()
+        } finally {
+            aliases.zip(before).sortedByDescending { it.first.className == LauncherIcon.DEFAULT.aliasName }.forEach { (alias, state) -> enabled(alias, state) }
+        }
+    }
+
+    private fun launchers() = context.packageManager.queryIntentActivities(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName), 0,
+    )
 
     @Test
-    fun aNeverChosenIconShowsTheAgentLauncherAndReportsIt() {
-        val manager = LauncherIconManager(context)
-        val original = manager.selectedIcon()
-        try {
-            LauncherIcon.entries.forEach { icon ->
-                context.packageManager.setComponentEnabledSetting(
-                    ComponentName(context.packageName, icon.aliasName),
-                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-                    PackageManager.DONT_KILL_APP
-                )
+    fun whicheverEntryAPhoneHasItShowsTheOneIconAndOpensTheApp() {
+        LauncherIcon.entries.forEach { icon ->
+            with(icon) {
+                assertThat(LauncherIconManager(context).selectedIcon()).isEqualTo(icon)
+                val launcher = launchers().single().activityInfo
+                assertThat(launcher.name).isEqualTo(icon.aliasName)
+                assertThat(launcher.targetActivity).isEqualTo(MainActivity::class.java.name)
+                assertThat(launcher.icon).isEqualTo(R.mipmap.ic_launcher_agent)
             }
-            assertThat(LauncherIconManager(context).selectedIcon()).isEqualTo(LauncherIcon.AGENT)
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                .setPackage(context.packageName)
-            val launchers = context.packageManager.queryIntentActivities(intent, 0)
-            assertThat(launchers).hasSize(1)
-            assertThat(launchers.single().activityInfo.name).isEqualTo(LauncherIcon.AGENT.aliasName)
-        } finally {
-            manager.select(original)
         }
     }
 
     @Test
-    fun settingsShortcutFollowsTheEnabledLauncherAliasAndOpensTheRecoveryRoute() {
-        val manager = LauncherIconManager(context)
-        val original = manager.selectedIcon()
-        try {
-            for (choice in listOf(LauncherIcon.AGENT, LauncherIcon.WEBUI, LauncherIcon.AGENT)) {
-                // The real icon switch must republish: Android removes a dynamic shortcut whose
-                // alias is disabled, which would make the Settings shortcut vanish (Issue #194).
-                manager.select(choice)
-                val shortcut = ShortcutManagerCompat.getDynamicShortcuts(context)
-                    .single { it.id == AppShortcuts.SETTINGS_SHORTCUT_ID }
-                assertThat(shortcut.activity).isEqualTo(ComponentName(context.packageName, choice.aliasName))
-                assertThat(shortcut.intent.action).isEqualTo(Intent.ACTION_VIEW)
+    fun theSettingsShortcutFollowsTheEnabledEntryAndOpensTheRecoveryRoute() {
+        LauncherIcon.entries.forEach { icon ->
+            with(icon) {
+                AppShortcuts.publish(context, LauncherIconManager(context).selectedIcon())
+                val shortcut = ShortcutManagerCompat.getDynamicShortcuts(context).single { it.id == AppShortcuts.SETTINGS_SHORTCUT_ID }
+                assertThat(shortcut.activity).isEqualTo(ComponentName(context.packageName, icon.aliasName))
                 assertThat(shortcut.intent.data).isEqualTo(Uri.parse("hermes://app/settings"))
-                assertThat(context.packageManager.resolveActivity(shortcut.intent, 0)?.activityInfo?.name)
-                    .isEqualTo(MainActivity::class.java.name)
+                assertThat(context.packageManager.resolveActivity(shortcut.intent, 0)?.activityInfo?.name).isEqualTo(MainActivity::class.java.name)
             }
-        } finally {
-            manager.select(original)
         }
-    }
-
-    @Test
-    fun switchesExactlyOneRealLauncherAliasAndPreservesMainActivityAndRecoveryRoutes() {
-        val manager = LauncherIconManager(context)
-        val original = manager.selectedIcon()
-        try {
-            for (choice in listOf(LauncherIcon.AGENT, LauncherIcon.WEBUI, LauncherIcon.AGENT)) {
-                manager.select(choice)
-                assertThat(LauncherIconManager(context).selectedIcon()).isEqualTo(choice)
-                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setPackage(context.packageName)
-                val launchers = context.packageManager.queryIntentActivities(intent, 0)
-                assertThat(launchers).hasSize(1)
-                assertThat(launchers.single().activityInfo.name).isEqualTo(choice.aliasName)
-                assertThat(launchers.single().activityInfo.targetActivity).isEqualTo(MainActivity::class.java.name)
-                assertThat(launchers.single().activityInfo.icon).isEqualTo(
-                    if (choice == LauncherIcon.AGENT) R.mipmap.ic_launcher_agent else R.mipmap.ic_launcher
-                )
-                val main = ComponentName(context, MainActivity::class.java)
-                assertThat(context.packageManager.getActivityInfo(main, 0).enabled).isTrue()
-                val recovery = Intent(Intent.ACTION_VIEW, Uri.parse("hermes://app/settings"))
-                    .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
-                assertThat(context.packageManager.resolveActivity(recovery, 0)?.activityInfo?.name)
-                    .isEqualTo(MainActivity::class.java.name)
-                val share = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(context.packageName)
-                assertThat(context.packageManager.resolveActivity(share, 0)?.activityInfo?.name)
-                    .isEqualTo(MainActivity::class.java.name)
-
-                ActivityScenario.launch<MainActivity>(
-                    intent.setComponent(ComponentName(context.packageName, choice.aliasName))
-                ).use { scenario ->
-                    scenario.onActivity { assertThat(it.isFinishing).isFalse() }
-                }
-            }
-        } finally {
-            manager.select(original)
-        }
+        AppShortcuts.publish(context, LauncherIconManager(context).selectedIcon())
     }
 }

@@ -37,12 +37,19 @@ class SelectedServerSettingsInstrumentationTest {
     @Before
     fun setUp() {
         context = IsolatedPreferencesContext(InstrumentationRegistry.getInstrumentation().targetContext)
-        repository = SettingsRepository(context)
+        repository = reopened()
+    }
+
+    /** As after the process ended: the app opens its settings once per process. */
+    private fun reopened(): SettingsRepository {
+        SettingsRepository.resetCacheForTest()
+        return SettingsRepository(context)
     }
 
     @After
     fun tearDown() {
         context.deleteTestPreferences()
+        SettingsRepository.resetCacheForTest()
     }
 
     @Test
@@ -55,7 +62,7 @@ class SelectedServerSettingsInstrumentationTest {
             disabled = setOf(GatewayAlertKind.CLARIFY, GatewayAlertKind.TURN_FAILED)
         )
         repository.setWebappBackgroundSettings(edited)
-        assertThat(SettingsRepository(context).getWebappBackgroundSettings()).isEqualTo(edited)
+        assertThat(reopened().getWebappBackgroundSettings()).isEqualTo(edited)
         assertThat(encryptedPreferences().getStringSet("webapp_alerts_disabled", null))
             .containsExactly("clarify", "turn_failed")
     }
@@ -69,7 +76,7 @@ class SelectedServerSettingsInstrumentationTest {
 
         repository.saveLastLoadedUrl("$SERVER_A/session/old")
         repository.updateProfile(profile.id, "Moved server", SERVER_B)
-        val reopened = SettingsRepository(context)
+        val reopened = reopened()
         val settings = reopened.getSettings(DEFAULT_SERVER, "")
         assertThat(settings.serverUrl).isEqualTo(SERVER_B)
         assertThat(settings.isConfigured).isTrue()
@@ -100,10 +107,10 @@ class SelectedServerSettingsInstrumentationTest {
         val oldRoute = "$configured/session/old"
         repository.saveAppUrls(configured, DASHBOARD)
         repository.saveLastLoadedUrl(oldRoute)
-        assertThat(SettingsRepository(context).getLastLoadedUrl()).isEqualTo(oldRoute)
+        assertThat(reopened().getLastLoadedUrl()).isEqualTo(oldRoute)
 
         repository.saveAppUrls(SERVER_A, DASHBOARD)
-        assertThat(SettingsRepository(context).getLastLoadedUrl()).isNull()
+        assertThat(reopened().getLastLoadedUrl()).isNull()
     }
 
     @Test
@@ -113,12 +120,12 @@ class SelectedServerSettingsInstrumentationTest {
         repository.saveAppUrls(configured, DASHBOARD)
         repository.saveLastLoadedUrl(remembered)
         repository.saveAppUrls("https://User:Pass@a.example.test/other", DASHBOARD)
-        assertThat(SettingsRepository(context).getLastLoadedUrl()).isEqualTo(remembered)
+        assertThat(reopened().getLastLoadedUrl()).isEqualTo(remembered)
 
         val withoutCredentials = "$SERVER_A/session/current"
         repository.saveLastLoadedUrl(withoutCredentials)
         repository.saveAppUrls(SERVER_A, DASHBOARD)
-        assertThat(SettingsRepository(context).getLastLoadedUrl()).isEqualTo(withoutCredentials)
+        assertThat(reopened().getLastLoadedUrl()).isEqualTo(withoutCredentials)
     }
 
     @Test
@@ -127,16 +134,16 @@ class SelectedServerSettingsInstrumentationTest {
         val oldRoute = "$configured/session/old"
         repository.saveAppUrls(configured, DASHBOARD)
         repository.saveLastLoadedUrl(oldRoute)
-        val lateWriter = SettingsRepository(context)
+        val lateWriter = reopened()
 
         for (updated in listOf(SERVER_A, "https://user:Pass@a.example.test/hermes")) {
             repository.saveAppUrls(updated, DASHBOARD)
             val safeRoute = "$SERVER_A/session/safe"
             repository.saveLastLoadedUrl(safeRoute)
             lateWriter.saveLastLoadedUrl(oldRoute)
-            assertThat(SettingsRepository(context).getLastLoadedUrl()).isEqualTo(safeRoute)
+            assertThat(reopened().getLastLoadedUrl()).isEqualTo(safeRoute)
             lateWriter.saveLastLoadedUrl("https://User:Pass@extra@a.example.test/session/invalid")
-            assertThat(SettingsRepository(context).getLastLoadedUrl()).isEqualTo(safeRoute)
+            assertThat(reopened().getLastLoadedUrl()).isEqualTo(safeRoute)
         }
     }
 
@@ -145,7 +152,7 @@ class SelectedServerSettingsInstrumentationTest {
         val configured = "https://User:Pass@a.example.test/hermes"
         val oldRoute = "$configured/session/old"
         repository.saveAppUrls(configured, DASHBOARD)
-        val lateWriter = SettingsRepository(context)
+        val lateWriter = reopened()
         val readStarted = CountDownLatch(1)
         val resumeRead = CountDownLatch(1)
         val changeStarted = CountDownLatch(1)
@@ -179,7 +186,7 @@ class SelectedServerSettingsInstrumentationTest {
         assertThat(writer.isAlive).isFalse()
         assertThat(changer.isAlive).isFalse()
         assertThat(failure.get()).isNull()
-        assertThat(SettingsRepository(context).getLastLoadedUrl()).isNull()
+        assertThat(reopened().getLastLoadedUrl()).isNull()
     }
 
     @Test
@@ -190,7 +197,7 @@ class SelectedServerSettingsInstrumentationTest {
         repository.addProfile("Original", previous)
         repository.saveAppUrls(changed, DASHBOARD)
 
-        val reopened = SettingsRepository(context)
+        val reopened = reopened()
         assertThat(reopened.getSettings(DEFAULT_SERVER, "").serverUrl).isEqualTo(changed)
         assertThat(reopened.getActiveProfile()).isNull()
     }
@@ -200,13 +207,13 @@ class SelectedServerSettingsInstrumentationTest {
         repository.saveAppUrls(SERVER_A, DASHBOARD)
         val agent = repository.addProfile("Agent", SERVER_A, ServerType.AGENT)
         val webui = repository.addProfile("WebUI", SERVER_B, ServerType.WEBUI)
-        var reopened = SettingsRepository(context)
+        var reopened = reopened()
         assertThat(reopened.getActiveProfile()?.id).isEqualTo(agent.id)
         assertThat(reopened.getProfiles().map { it.serverType })
             .containsExactly(ServerType.AGENT, ServerType.WEBUI)
         reopened.updateProfile(agent.id, "Renamed", SERVER_A)
         reopened.updateProfile(webui.id, "Other", SERVER_B, ServerType.UNSPECIFIED)
-        reopened = SettingsRepository(context)
+        reopened = reopened()
         assertThat(reopened.getActiveProfile()?.serverType).isEqualTo(ServerType.AGENT)
         assertThat(reopened.getProfiles().first { it.id == webui.id }.serverType).isEqualTo(ServerType.UNSPECIFIED)
         assertThat(reopened.getSettings(DEFAULT_SERVER, "").serverUrl).isEqualTo(SERVER_A)
@@ -218,11 +225,11 @@ class SelectedServerSettingsInstrumentationTest {
         val preferences = encryptedPreferences()
         val before = preferences.getString("server_profiles", null)
         check(preferences.edit().putInt("last_migration_version", 13).commit())
-        val reopened = SettingsRepository(context)
+        val reopened = reopened()
         assertThat(reopened.getProfiles().all { it.serverType == ServerType.UNSPECIFIED }).isTrue()
         assertThat(reopened.getActiveProfile()?.id).isEqualTo("profile-b")
         assertThat(preferences.getString("server_profiles", null)).isEqualTo(before)
-        assertThat(preferences.getInt("last_migration_version", 0)).isEqualTo(16)
+        assertThat(preferences.getInt("last_migration_version", 0)).isEqualTo(17)
     }
 
     @Test
@@ -240,13 +247,13 @@ class SelectedServerSettingsInstrumentationTest {
     fun automaticTypePersistsButNeverOverridesManualLabelsOrFollowsAnEditedUrl() {
         repository.saveAppUrls(SERVER_A, DASHBOARD)
         assertThat(repository.recordDetectedServerType(SERVER_A, ServerType.AGENT)).isTrue()
-        var profile = SettingsRepository(context).getActiveProfile()!!
+        var profile = reopened().getActiveProfile()!!
         assertThat(profile.serverType).isEqualTo(ServerType.UNSPECIFIED)
         assertThat(profile.effectiveServerType).isEqualTo(ServerType.AGENT)
         assertThat(repository.recordDetectedServerType(SERVER_A, ServerType.AGENT)).isFalse()
         repository.updateProfile(profile.id, "Manual", SERVER_A, ServerType.WEBUI)
         repository.recordDetectedServerType(SERVER_A, ServerType.AGENT)
-        profile = SettingsRepository(context).getActiveProfile()!!
+        profile = reopened().getActiveProfile()!!
         assertThat(profile.effectiveServerType).isEqualTo(ServerType.WEBUI)
         repository.updateProfile(profile.id, "Automatic", SERVER_A, ServerType.UNSPECIFIED)
         assertThat(repository.getActiveProfile()?.effectiveServerType).isEqualTo(ServerType.AGENT)
@@ -271,12 +278,12 @@ class SelectedServerSettingsInstrumentationTest {
     @Test
     fun validExplicitSelectionWinsOverMismatchedStoredServer() {
         seedLegacyProfiles("profile-b")
-        val reopened = SettingsRepository(context)
+        val reopened = reopened()
         val settings = reopened.getSettings(DEFAULT_SERVER, "")
         assertThat(settings.serverUrl).isEqualTo(SERVER_B)
         assertThat(settings.allowedHosts).containsExactly("b.example.test", "dashboard.example.test")
         assertThat(reopened.getActiveProfile()?.id).isEqualTo("profile-b")
-        val persisted = SettingsRepository(context).getSettings(DEFAULT_SERVER, "")
+        val persisted = reopened().getSettings(DEFAULT_SERVER, "")
         assertThat(persisted).isEqualTo(settings)
         assertThat(encryptedPreferences().getString("server_url", null)).isEqualTo(SERVER_B)
     }
@@ -285,19 +292,19 @@ class SelectedServerSettingsInstrumentationTest {
     fun missingOrStaleSelectionWithoutMatchingUrlDoesNotChooseArbitraryProfile() {
         for (activeId in listOf(null, "deleted-profile")) {
             seedLegacyProfiles(activeId, "https://unlisted.example.test")
-            val reopened = SettingsRepository(context)
+            val reopened = reopened()
             val settings = reopened.getSettings(DEFAULT_SERVER, "")
             assertThat(settings.serverUrl).isEqualTo("https://unlisted.example.test")
             assertThat(reopened.getActiveProfile()).isNull()
             assertThat(reopened.getProfiles().any { it.isActive }).isFalse()
-            assertThat(SettingsRepository(context).getSettings(DEFAULT_SERVER, "").serverUrl)
+            assertThat(reopened().getSettings(DEFAULT_SERVER, "").serverUrl)
                 .isEqualTo(settings.serverUrl)
         }
     }
 
     private fun assertMatchingRowRepaired(activeId: String?) {
         seedLegacyProfiles(activeId)
-        val reopened = SettingsRepository(context)
+        val reopened = reopened()
         val settings = reopened.getSettings(DEFAULT_SERVER, "")
         assertThat(settings.serverUrl).isEqualTo("HTTPS://A.EXAMPLE.TEST/hermes/")
         assertThat(settings.allowedHosts).containsExactly("a.example.test", "dashboard.example.test")
@@ -305,7 +312,7 @@ class SelectedServerSettingsInstrumentationTest {
         assertThat(reopened.getProfiles().filter { it.isActive }.map { it.id })
             .containsExactly("profile-a")
         assertThat(encryptedPreferences().getString("active_profile_id", null)).isEqualTo("profile-a")
-        assertThat(SettingsRepository(context).getActiveProfile()?.id).isEqualTo("profile-a")
+        assertThat(reopened().getActiveProfile()?.id).isEqualTo("profile-a")
     }
 
     private fun seedLegacyProfiles(activeId: String?, storedUrl: String = SERVER_A) {

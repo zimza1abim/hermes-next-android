@@ -6,9 +6,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,6 +15,7 @@ import com.hermeswebui.android.assistant.ChatActivity
 import com.hermeswebui.android.assistant.NativeHome
 import com.hermeswebui.android.data.SettingsRepository
 import com.hermeswebui.android.launcher.AppShortcuts
+import com.hermeswebui.android.update.HermesAppUpdateCoordinator
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -26,7 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Settings opened from the native chats leads back to them; the server's web page shows only when asked for. */
+/** Settings opened from the native chats leads back to them, and opening the app never shows the server's web page. */
 @RunWith(AndroidJUnit4::class)
 class SettingsReturnInstrumentationTest {
     @get:Rule
@@ -69,7 +67,7 @@ class SettingsReturnInstrumentationTest {
 
     private fun openSettings() = ActivityScenario.launch<MainActivity>(AppShortcuts.settingsIntent(context).putExtra(AppShortcuts.EXTRA_FROM_CHATS, true))
 
-    private fun settingsShown() = compose.onAllNodesWithText(context.getString(R.string.settings_web_open)).fetchSemanticsNodes().isNotEmpty()
+    private fun settingsShown() = compose.onAllNodesWithText(context.getString(R.string.settings_theme_title)).fetchSemanticsNodes().isNotEmpty()
 
     @Test
     fun backFromSettingsGoesToTheChatsAndNotToTheWebPage() {
@@ -84,13 +82,33 @@ class SettingsReturnInstrumentationTest {
     }
 
     @Test
-    fun theWebVersionOpensOnlyFromItsButton() {
-        openSettings().use { scenario ->
+    fun openingTheAppShowsTheChatsWhoeverOpensIt() {
+        // An installer's "Open" and other apps often name neither an action nor a category.
+        listOf(Intent(), Intent(Intent.ACTION_MAIN), Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)).forEach { intent ->
+            started.clear()
+            ActivityScenario.launch<MainActivity>(intent.setClass(context, MainActivity::class.java)).use {
+                compose.waitUntil(5_000) { started.isNotEmpty() }
+            }
+        }
+    }
+
+    @Test
+    fun whatAnotherAppSharesGoesToTheChatsWithItsText() {
+        val share = Intent(Intent.ACTION_SEND).setClass(context, MainActivity::class.java).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.com")
+        ActivityScenario.launch<MainActivity>(share).use {
+            compose.waitUntil(5_000) { started.isNotEmpty() }
+            assertThat(started.single().action).isEqualTo(Intent.ACTION_SEND)
+            assertThat(started.single().getStringExtra(Intent.EXTRA_TEXT)).isEqualTo("https://example.com")
+        }
+    }
+
+    @Test
+    fun anUpdatesNotificationGoesOnInSettingsAndThenBackToTheChats() {
+        val intent = Intent(context, MainActivity::class.java).setAction(HermesAppUpdateCoordinator.ACTION_INSTALL_DOWNLOADED_APP_UPDATE)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             compose.waitUntil(5_000) { settingsShown() }
-            compose.onNodeWithText(context.getString(R.string.settings_web_open)).performScrollTo().performClick()
-            compose.waitUntil(5_000) { !settingsShown() }
-            scenario.onActivity { assertThat(it.isFinishing).isFalse() }
-            assertThat(started).isEmpty()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(5_000) { started.isNotEmpty() }
         }
     }
 }

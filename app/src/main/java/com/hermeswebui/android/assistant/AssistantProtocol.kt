@@ -126,6 +126,10 @@ object AssistantProtocol {
     fun attachImage(id: Int, sessionId: String, base64: String, filename: String, profile: String? = null): String =
         call(id, "image.attach_bytes", profile, JSONObject().put("session_id", sessionId).put("content_base64", base64).put("filename", filename))
 
+    /** A file that is no photo; the answer's `ref_text` is how the question names it. */
+    fun attachFile(id: Int, sessionId: String, base64: String, mime: String, filename: String, profile: String? = null): String =
+        call(id, "file.attach", profile, JSONObject().put("session_id", sessionId).put("data_url", "data:$mime;base64,$base64").put("name", filename))
+
     /** Reattaches to [storedId] after a reconnect; the transcript tells how a turn ended while away. */
     fun resume(id: Int, authority: Boolean, storedId: String, profile: String? = null): String =
         call(id, "session.resume", profile, JSONObject().put("session_id", storedId)
@@ -472,7 +476,7 @@ object AssistantProtocol {
             "assistant" -> HistoryRole.ASSISTANT
             else -> return@mapNotNull null
         }
-        (text(row, "text") ?: text(row, "content"))?.let { HistoryRow(role, it, AssistantClock.normalize(row.opt("timestamp"))) }
+        (text(row, "text") ?: text(row, "content"))?.let { HistoryRow(role, if (role == HistoryRole.USER) FileRefs.shown(it) else it, AssistantClock.normalize(row.opt("timestamp"))) }
     }
 
     private const val MAX_PREVIEW = 160

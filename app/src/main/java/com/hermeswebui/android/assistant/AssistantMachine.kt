@@ -151,7 +151,7 @@ data class AssistantTurn(
 }
 
 /** An uploaded photo: the server path `prompt.submit` names, and its type when a canonical server gave one. */
-data class ImageAttachment(val path: String?, val mime: String?)
+data class ImageAttachment(val path: String?, val mime: String?, /** How a question names it, for a file that is no photo. */ val ref: String? = null)
 
 /** A call the panel is waiting on, by request id. */
 sealed interface PendingCall {
@@ -413,7 +413,7 @@ object AssistantMachine {
             else {
                 // A slash command is resolved by the server again, not sent as text.
                 val command = old.mode == AssistantMode.ASK && old.images.isEmpty() && SlashCommand.parse(old.question) != null
-                state.copy(turns = state.turns - old + AssistantTurn(input.newId, old.mode, old.question, if (command) old.question else old.prompt,
+                state.copy(turns = state.turns - old + AssistantTurn(input.newId, old.mode, old.question, if (command) old.question else FileRefs.strip(old.prompt),
                     images = old.images, setup = old.setup, command = command)) to emptyList()
             }
         }
@@ -602,11 +602,13 @@ object AssistantMachine {
     private fun submit(state: AssistantState, turn: AssistantTurn, identity: Boolean): Pair<AssistantState, List<AssistantEffect>> {
         val sessionId = state.runtimeId ?: return state to emptyList()
         val id = state.nextId
+        // Kept with the question: after a reconnect the transcript is searched for exactly this text.
+        val prompt = FileRefs.add(turn.prompt, turn.images.mapNotNull { turn.attached[it]?.ref })
         return state.copy(
             nextId = id + 1,
             calls = state.calls + (id to PendingCall.Submit(turn.id, identity)),
-            turns = state.turns.update(turn.id) { it.copy(status = TurnStatus.SENDING, error = null, prompt = turn.prompt, command = turn.command) },
-        ) to listOf(AssistantEffect.Send(state.gen, AssistantProtocol.submit(id, sessionId, turn.prompt, turn.id.takeIf { identity },
+            turns = state.turns.update(turn.id) { it.copy(status = TurnStatus.SENDING, error = null, prompt = prompt, command = turn.command) },
+        ) to listOf(AssistantEffect.Send(state.gen, AssistantProtocol.submit(id, sessionId, prompt, turn.id.takeIf { identity },
             turn.images.mapNotNull { turn.attached[it] }, state.profile, turn.surface)))
     }
 
@@ -778,7 +780,7 @@ object AssistantMachine {
             }
             is PendingCall.Attach -> base.copy(turns = base.turns.update(call.turnId) { turn ->
                 if (turn.status != TurnStatus.QUEUED) turn
-                else if (frame.ok && frame.attached != false) turn.copy(attached = turn.attached + (call.imageId to ImageAttachment(frame.path, frame.mime)))
+                else if (frame.ok && frame.attached != false) turn.copy(attached = turn.attached + (call.imageId to ImageAttachment(frame.path, frame.mime, (frame.result?.opt("ref_text") as? String)?.takeIf { it.isNotBlank() })))
                 else turn.copy(status = TurnStatus.FAILED, error = frame.errorMessage ?: "사진을 올리지 못했어요")
             }) to emptyList()
             is PendingCall.Submit -> {

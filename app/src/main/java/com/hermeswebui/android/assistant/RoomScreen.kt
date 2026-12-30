@@ -1,7 +1,5 @@
 package com.hermeswebui.android.assistant
 
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.key
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TransformedText
@@ -15,7 +13,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.foundation.verticalScroll
@@ -403,11 +400,7 @@ private class MentionColour(private val roster: RoomRoster, private val tints: M
 @Composable
 private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, working: Boolean, roster: RoomRoster, avatar: (String) -> ImageBitmap?, actions: RoomActions) {
     val ready = enabled && !waiting && draft.isNotBlank()
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    // Each message has a field of its own. A keyboard that was still composing its last word hands that word in
-    // late; into the same field it would bring back what was just sent.
-    var written by remember { mutableIntStateOf(0) }
+    val turn = rememberMessageField()
     // The field keeps its own cursor; a draft set from outside puts it at the end.
     var field by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
     LaunchedEffect(draft) { if (field.text != draft) field = TextFieldValue(draft, TextRange(draft.length)) }
@@ -415,7 +408,6 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
         field = TextFieldValue(text, TextRange(cursor))
         actions.onDraft(text)
     }
-    val focus = remember { FocusRequester() }
     val query = if (enabled && field.selection.collapsed) roster.query(field.text, field.selection.start) else null
     val matches = remember(query?.typed, roster) { query?.let { roster.suggest(it.typed) }.orEmpty() }
     MentionMenu(matches, avatar) { face ->
@@ -430,25 +422,24 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
             val at = field.selection.end
             val gap = if (at == 0 || field.text[at - 1].isWhitespace()) "" else " "
             put(field.text.substring(0, at) + gap + "@" + field.text.substring(at), at + gap.length + 1)
-            runCatching { focus.requestFocus() }
+            runCatching { turn.focus.requestFocus() }
         }) { Icon(Icons.Rounded.AlternateEmail, null, tint = if (enabled) Ink.Text else Ink.Muted, modifier = Modifier.size(23.dp)) }
         Box(Modifier.weight(1f).padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
             if (draft.isEmpty()) Text(stringResource(R.string.room_composer_hint), style = InkType.Body.copy(color = Ink.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             val tints = (roster.faces + null).associateWith { faceTint(it, avatar) }
             val colour = remember(roster, tints) { MentionColour(roster, tints) }
-            key(written) {
-                val message = written
+            turn.Field { mine ->
                 BasicTextField(
                     field,
                     {
-                        if (message == written) {
+                        if (mine()) {
                             field = it
                             if (it.text != draft) actions.onDraft(it.text)
                         }
                     },
                     enabled = enabled, maxLines = 6,
                     textStyle = InkType.Body, cursorBrush = SolidColor(Ink.Accent), visualTransformation = colour,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(turn.focus),
                 )
             }
         }
@@ -456,9 +447,7 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
         if (working && draft.isBlank()) InputAction(stringResource(R.string.room_control_stop), Ink.Primary, onClick = actions.onStop) {
             Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(Ink.OnPrimary))
         } else InputAction(stringResource(R.string.room_send_cd), if (ready) Ink.Primary else Ink.FillStrong, ready, onClick = {
-            keyboard?.hide()
-            focusManager.clearFocus()
-            written++
+            turn.sent(typing = true)
             field = TextFieldValue()
             actions.onSend()
         }) {

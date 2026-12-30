@@ -157,7 +157,7 @@ class AssistantController private constructor(private val context: Context, priv
         val photos = pendingImages.value
         if (text.isEmpty() && photos.isEmpty()) return
         // A slash command goes as typed; the server decides what it becomes.
-        val prompt = if (text.isEmpty()) PHOTO_ONLY_PROMPT else if (mode == AssistantMode.ASK && photos.isEmpty() && SlashCommand.parse(text) != null) text else promptFor(mode, text)
+        val prompt = if (text.isEmpty()) (if (photos.all { images[it]?.mime != null }) FILE_ONLY_PROMPT else PHOTO_ONLY_PROMPT) else if (mode == AssistantMode.ASK && photos.isEmpty() && SlashCommand.parse(text) != null) text else promptFor(mode, text)
         pendingImages.value = emptyList()
         dispatch(AssistantInput.Ask(UUID.randomUUID().toString(), mode, text, prompt, photos, setup.value, now = now && mode == AssistantMode.ASK))
     }
@@ -175,6 +175,31 @@ class AssistantController private constructor(private val context: Context, priv
                 images[id] = prepared
                 pendingImages.value = pendingImages.value + id
                 trimImages()
+            }
+        }
+    }
+
+    /** Adds what another app shared: photos are shrunk, anything else goes as it is. [onSkipped] hears how many did not make it. */
+    fun addShared(uris: List<Uri>, onSkipped: (Int) -> Unit) {
+        val room = (MAX_PHOTOS - pendingImages.value.size - preparing.value).coerceAtLeast(0)
+        val taken = uris.take(room)
+        if (taken.isEmpty()) return onSkipped(uris.size)
+        preparing.value += taken.size
+        worker.execute {
+            val ready = taken.map { uri -> runCatching { if (SharedToBot.isPhoto(context, uri)) AssistantImages.prepare(context, uri) else AssistantImages.file(context, uri) }.getOrNull() }
+            handler.post {
+                preparing.value -= taken.size
+                var skipped = uris.size - taken.size
+                ready.forEach { item ->
+                    if (item == null || !AssistantImages.fits(pendingImages.value.mapNotNull { images[it]?.base64?.length }, item.base64.length)) skipped++
+                    else {
+                        val id = UUID.randomUUID().toString()
+                        images[id] = item
+                        pendingImages.value = pendingImages.value + id
+                    }
+                }
+                trimImages()
+                if (skipped > 0) onSkipped(skipped)
             }
         }
     }
@@ -671,7 +696,9 @@ class AssistantController private constructor(private val context: Context, priv
                 val image = images[effect.imageId]
                 if (image == null) dispatch(AssistantInput.Received(effect.gen,
                     AssistantFrame.Reply(effect.id, errorCode = -1, errorMessage = "사진을 다시 골라 주세요")))
-                else if (!socket.send(effect.gen, AssistantProtocol.attachImage(effect.id, effect.sessionId, image.base64, image.filename, _state.value.profile))) {
+                else if (!socket.send(effect.gen,
+                        if (image.mime == null) AssistantProtocol.attachImage(effect.id, effect.sessionId, image.base64, image.filename, _state.value.profile)
+                        else AssistantProtocol.attachFile(effect.id, effect.sessionId, image.base64, image.mime, image.filename, _state.value.profile))) {
                     dispatch(AssistantInput.Closed(effect.gen))
                 }
             }
@@ -805,6 +832,7 @@ class AssistantController private constructor(private val context: Context, priv
         private const val KEY_EFFORT = "effort"
         private const val KEY_FAVOURITES = "favourites"
         const val PHOTO_ONLY_PROMPT = "이 사진을 보고 무엇인지 설명해 줘."
+        const val FILE_ONLY_PROMPT = "이 파일을 보고 무엇인지 알려 줘"
 
         fun promptFor(mode: AssistantMode, text: String): String = when (mode) {
             AssistantMode.ASK -> text

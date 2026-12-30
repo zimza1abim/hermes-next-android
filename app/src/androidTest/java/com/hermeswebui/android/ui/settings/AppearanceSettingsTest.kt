@@ -12,24 +12,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.google.common.truth.Truth.assertThat
 import com.hermeswebui.android.data.ServerType
-import com.hermeswebui.android.launcher.LauncherIcon
 import org.junit.Rule
 import org.junit.Test
 
 class AppearanceSettingsTest {
     @get:Rule
     val compose = createComposeRule()
-
-    @Test
-    fun launcherChoiceIsIndependentFromServerType() {
-        var choice: LauncherIcon? = null
-        compose.setContent {
-            MaterialTheme { LauncherIconPicker(LauncherIcon.WEBUI) { choice = it } }
-        }
-        compose.onNodeWithText("Hermes WebUI").assertIsSelected()
-        compose.onNodeWithText("Hermes Agent").performClick()
-        assertThat(choice).isEqualTo(LauncherIcon.AGENT)
-    }
 
     @Test
     fun editingTypeCommitsOnlyOnSaveAndCancelDoesNotPersist() {

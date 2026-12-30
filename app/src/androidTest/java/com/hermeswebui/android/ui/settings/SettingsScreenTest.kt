@@ -92,7 +92,6 @@ class SettingsScreenTest {
         }
 
         composeTestRule.onNodeWithText("This Hermes server is still in initial setup.").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Copy command to set up WebUI").assertExists()
         composeTestRule.onNodeWithText("Copy command to set up Hermes WebApp").assertExists()
     }
 
@@ -351,15 +350,14 @@ class SettingsScreenTest {
 
         composeTestRule.onNodeWithText("Reset web session").assertDoesNotExist()
         composeTestRule.onNodeWithText("SECURITY").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Copy command to set up WebUI").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Copy command to set up Hermes WebApp").assertDoesNotExist()
         composeTestRule.onNodeWithText("Need help setting up a server?").performScrollTo().performClick()
-        composeTestRule.onNodeWithText("Copy command to set up WebUI").assertExists()
         composeTestRule.onNodeWithText("Copy command to set up Hermes WebApp").assertExists()
-        val launcherY = composeTestRule.onNodeWithText("Launcher icon").fetchSemanticsNode().positionInRoot.y
-        assertThat(launcherY).isGreaterThan(
+        val themeY = composeTestRule.onNodeWithText("Theme color").fetchSemanticsNode().positionInRoot.y
+        assertThat(themeY).isGreaterThan(
             composeTestRule.onNodeWithText("ADVANCED").fetchSemanticsNode().positionInRoot.y
         )
-        assertThat(launcherY).isLessThan(
+        assertThat(themeY).isLessThan(
             composeTestRule.onNodeWithText("ABOUT").fetchSemanticsNode().positionInRoot.y
         )
     }
@@ -546,7 +544,7 @@ class SettingsScreenTest {
         assertThat(updates).isGreaterThan(about)
         composeTestRule.onNodeWithText("Check for updates").performScrollTo().performClick()
         composeTestRule.onNodeWithText("Fixed notification access.").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Latest GitHub release notes").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Latest release notes").performScrollTo().performClick()
         assertThat(checks).isEqualTo(1)
         assertThat(notesOpened).isEqualTo(1)
     }
@@ -559,7 +557,7 @@ class SettingsScreenTest {
             appUpdateDownloadUrl = "https://github.com/example/hermes-github.apk",
             onDownloadAppUpdate = { downloads++ }
         )
-        composeTestRule.onNodeWithText("Download APK").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Download update").performScrollTo().performClick()
         assertThat(downloads).isEqualTo(1)
     }
 

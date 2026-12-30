@@ -243,8 +243,8 @@
     <string name="menu_refresh_chats_detail">서버에서 목록과 봇 목록을 다시 읽어요</string>
     <string name="menu_font_title">글꼴</string>
     <string name="menu_font_default">휴대폰 기본 글꼴</string>
-    <string name="menu_theme_title">테마 색상</string>
-    <string name="menu_theme_note">밝은 화면과 어두운 화면은 휴대폰 설정을 따라요. Webapp 화면의 색은 바뀌지 않아요.</string>
+    <string name="menu_theme_title">테마</string>
+    <string name="menu_theme_note">모든 화면에 바로 적용돼요. 통화 화면은 항상 어두워요.</string>
     <string name="theme_mono">모노</string>
     <string name="theme_mono_detail">검정과 흰색, 봇만 색이 있어요</string>
     <string name="theme_rose">로즈</string>
@@ -253,11 +253,6 @@
     <string name="menu_voice_detail">목소리·말투, Gemini 키, Hermes에게 넘기기</string>
     <string name="menu_app_settings_title">알림 · 앱 설정</string>
     <string name="menu_app_settings_detail">알림 종류, 미리보기, 배터리, 서버 주소</string>
-    <string name="menu_webapp_title">Webapp 열기</string>
-    <string name="menu_webapp_detail">로그인과 나머지 기능은 Webapp 화면에서</string>
-    <string name="menu_native_home_title">앱을 열면 이 화면으로 시작</string>
-    <string name="menu_native_home_on">켜짐: 앱 아이콘이 네이티브 대화를 열어요</string>
-    <string name="menu_native_home_off">꺼짐: 앱 아이콘이 Webapp을 열어요</string>
     <string name="menu_font_empty_note">휴대폰에 설치된 갤럭시 글꼴이 없어요. 설정 › 디스플레이 › 글꼴에서 내려받으면 여기 나와요.</string>
     <string name="menu_font_default_preview">휴대폰 설정의 글꼴을 따라요</string>
     <string name="menu_font_sample_preview">가나다라 마바사 Hermes 123</string>
@@ -558,4 +553,14 @@
     <string name="voice_settings_subtitles_desc">통화 화면에 마지막 두 줄을 보여 줘요</string>
     <string name="voice_settings_previewing">미리 듣는 중…</string>
     <string name="voice_settings_subtitle">목소리 · 말투 · 속도</string>
+    <!-- Shared from another app (SharedToBot.kt) -->
+    <string name="share_title">어느 봇에게 보낼까요?</string>
+    <string name="share_photos">사진 %1$d장</string>
+    <string name="share_files">파일 %1$d개</string>
+    <string name="share_no_bots">봇 목록을 읽고 있어요…</string>
+    <string name="share_skipped">%1$d개는 넣지 못했어요. 한 번에 4개, 합쳐서 8MB까지 보낼 수 있어요</string>
+    <string name="brightness_title">화면 모드</string>
+    <string name="brightness_phone">휴대폰 설정 따르기</string>
+    <string name="brightness_light">밝게</string>
+    <string name="brightness_dark">어둡게</string>
 </resources>

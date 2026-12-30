@@ -312,6 +312,24 @@ class AssistantMachineTest {
     }
 
     @Test
+    fun `a file is named in the question, and a question asked again names it only once`() {
+        connect()
+        feed(AssistantInput.Ask("turn-1", AssistantMode.ASK, "sum it up", "sum it up", images = listOf("f1")))
+        created()
+        fun attached(ref: String) = wire("""{"jsonrpc":"2.0","id":${attachIds().last().id},"result":{"attached":true,"name":"a.pdf","path":"/w/a.pdf","ref_path":"a.pdf","ref_text":"$ref","uploaded":true}}""")
+        attached("@file:up/a.pdf")
+        val first = lastCall("prompt.submit").getJSONObject("params")
+        assertThat(first.getString("text")).isEqualTo("sum it up\n@file:up/a.pdf")
+        // It is no photo: only its name goes along.
+        assertThat(first.has("attachments")).isFalse()
+        assertThat(state.turns.single().question).isEqualTo("sum it up")
+        feed(reply("prompt.submit") { copy(errorCode = 5000, errorMessage = "boom") })
+        feed(AssistantInput.Again("turn-1", "turn-2"))
+        attached("@file:up/a-2.pdf")
+        assertThat(lastCall("prompt.submit").getJSONObject("params").getString("text")).isEqualTo("sum it up\n@file:up/a-2.pdf")
+    }
+
+    @Test
     fun `a legacy server keeps uploaded photos on the session, so the question names none`() {
         connect(authority = false)
         feed(AssistantInput.Ask("turn-1", AssistantMode.ASK, "", "describe", images = listOf("p1")))

@@ -68,6 +68,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -1152,6 +1156,7 @@ internal fun Footer(
     conversation: Boolean,
     actions: AssistantActions,
     modifier: Modifier = Modifier,
+    keepsKeyboard: Boolean = false,
 ) {
     // The + tray: photo sources, and in a conversation the mode chips that stepped aside for the messages.
     var tray by remember { mutableStateOf(false) }
@@ -1212,7 +1217,7 @@ internal fun Footer(
             Choice(stringResource(R.string.assistant_steer_now), !later) { later = false }
             Choice(stringResource(R.string.assistant_steer_later), later) { later = true }
         }
-        InputPill(state.busy, draft, mode, photos.isNotEmpty(), onAttach = { tray = !tray }, onSent = { tray = false }, onSend = if (choice && !later) actions.onSendNow!! else actions.onSend, actions = actions)
+        InputPill(state.busy, draft, mode, photos.isNotEmpty(), keepsKeyboard, onAttach = { tray = !tray }, onSent = { tray = false }, onSend = if (choice && !later) actions.onSendNow!! else actions.onSend, actions = actions)
     }
 }
 
@@ -1633,6 +1638,8 @@ private fun InputPill(
     draft: String,
     mode: AssistantMode,
     hasPhotos: Boolean,
+    /** Whether the next message is likely typed right away, as in a chat; the quick panel gives its room to the answer. */
+    keepsKeyboard: Boolean,
     onAttach: () -> Unit,
     onSent: () -> Unit,
     onSend: () -> Unit,
@@ -1649,6 +1656,7 @@ private fun InputPill(
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val view = LocalView.current
+    val turn = rememberMessageField()
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).glass(RoundedCornerShape(27.dp)).padding(horizontal = 1.dp), verticalAlignment = Alignment.Bottom) {
             val attachCd = stringResource(R.string.assistant_input_attach_cd)
             Box(
@@ -1656,17 +1664,19 @@ private fun InputPill(
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.Add, null, tint = Ink.Text, modifier = Modifier.size(26.dp)) }
             val inputFieldCd = stringResource(R.string.assistant_input_field_cd)
-            BasicTextField(
+            Box(Modifier.weight(1f)) { turn.Field { mine -> BasicTextField(
                 value = field,
                 onValueChange = {
-                    field = it
-                    if (it.text != draft) actions.onDraft(it.text)
+                    if (mine()) {
+                        field = it
+                        if (it.text != draft) actions.onDraft(it.text)
+                    }
                 },
                 textStyle = InkType.Body,
                 cursorBrush = SolidColor(Ink.Accent),
                 maxLines = 5,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.weight(1f).padding(end = 4.dp, top = 14.dp, bottom = 14.dp).semantics { contentDescription = inputFieldCd },
+                modifier = Modifier.fillMaxWidth().focusRequester(turn.focus).padding(end = 4.dp, top = 14.dp, bottom = 14.dp).semantics { contentDescription = inputFieldCd },
                 decorationBox = { inner ->
                     Box {
                         if (draft.isEmpty()) {
@@ -1679,7 +1689,7 @@ private fun InputPill(
                         inner()
                     }
                 },
-            )
+            ) } }
             when {
                 answering && draft.isBlank() && !hasPhotos -> InputAction(stringResource(R.string.assistant_input_stop_cd), Ink.Primary, onClick = actions.onStop) {
                     Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(Ink.OnPrimary))
@@ -1692,16 +1702,50 @@ private fun InputPill(
                     actions.onVoice.invoke()
                 }) { Icon(Icons.Rounded.Mic, null, tint = Ink.Text, modifier = Modifier.size(24.dp)) }
                 else -> InputAction(stringResource(R.string.room_send_cd), if (enabled) Ink.Primary else Ink.FillStrong, enabled, onClick = {
-                    // Sending is the end of typing: the keyboard goes away and the answer gets the room.
                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    keyboard?.hide()
-                    focus.clearFocus()
+                    if (!keepsKeyboard) {
+                        keyboard?.hide()
+                        focus.clearFocus()
+                    }
+                    turn.sent(typing = keepsKeyboard)
+                    field = TextFieldValue()
                     onSent()
                     onSend()
                 }) { Icon(Icons.Rounded.ArrowUpward, null, tint = if (enabled) Ink.OnPrimary else Ink.Muted, modifier = Modifier.size(21.dp)) }
             }
     }
 }
+
+/**
+ * Each message has a field of its own. A keyboard that was still composing its last word hands that word in late;
+ * into the same field it would bring back what was just sent. While one goes on typing, the next field takes the
+ * keyboard over from the last one, so it stays up.
+ */
+@Stable
+internal class MessageField {
+    val focus = FocusRequester()
+    private var number by mutableIntStateOf(0)
+    private var goesOn = false
+
+    /** The message was sent; with [typing] the keyboard stays for the next one. */
+    fun sent(typing: Boolean) {
+        goesOn = typing
+        number++
+    }
+
+    /** [content] is told whether it is still the field of the message being written. */
+    @Composable
+    fun Field(content: @Composable (mine: () -> Boolean) -> Unit) {
+        key(number) {
+            val own = number
+            content { own == number }
+            LaunchedEffect(Unit) { if (own > 0 && goesOn) runCatching { focus.requestFocus() } }
+        }
+    }
+}
+
+@Composable
+internal fun rememberMessageField(): MessageField = remember { MessageField() }
 
 /** The round button at the end of an input field. */
 @Composable

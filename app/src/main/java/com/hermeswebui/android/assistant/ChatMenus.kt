@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -96,7 +97,8 @@ internal enum class Pane {
 /** Whether the app icon opens the native chats instead of the Webapp page. On by default. */
 object NativeHome {
     private const val PREFS = "hermes_chats_home"
-    private const val KEY = "native_home"
+    /** Not the key of the switch there once was: whoever had turned it off could not turn it on again. */
+    private const val KEY = "chats_are_home"
 
     fun enabled(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
 
@@ -114,7 +116,6 @@ internal data class MenuView(
     val installing: Set<String>,
     val archived: Listing<ChatRow>,
     val notice: String?,
-    val nativeHome: Boolean,
 )
 
 internal class MenuActions(
@@ -135,7 +136,6 @@ internal class MenuActions(
     val onVoiceSettings: () -> Unit,
     /** Re-reads the chat list; the header no longer carries a refresh button of its own. */
     val onRefreshChats: () -> Unit,
-    val onNativeHome: (Boolean) -> Unit,
     val onNoticeShown: () -> Unit,
 )
 
@@ -161,17 +161,10 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
                 item(contentType = "header") { SectionTitle(stringResource(R.string.menu_section_app), null, Modifier.padding(start = 6.dp, end = 6.dp, top = 16.dp)) }
                 item(contentType = "group") {
                     InkGroup {
-                        InkRow(Icons.Rounded.Palette, stringResource(R.string.menu_theme_title), stringResource(HermesThemes.current.label), onClick = { actions.onPane(Pane.THEME) }) { Chevron() }
+                        InkRow(Icons.Rounded.Palette, stringResource(R.string.menu_theme_title), stringResource(HermesThemes.current.label) + " · " + stringResource(HermesThemes.brightness.label), onClick = { actions.onPane(Pane.THEME) }) { Chevron() }
                         InkRow(Icons.Rounded.TextFields, stringResource(R.string.menu_font_title), HermesFonts.pickedLabel(LocalContext.current) ?: stringResource(R.string.menu_font_default), onClick = { actions.onPane(Pane.FONT) }) { Chevron() }
                         InkRow(Icons.Rounded.Mic, stringResource(R.string.menu_voice_title), stringResource(R.string.menu_voice_detail), onClick = actions.onVoiceSettings) { Chevron() }
                         InkRow(Icons.Rounded.Notifications, stringResource(R.string.menu_app_settings_title), stringResource(R.string.menu_app_settings_detail), onClick = actions.onAppSettings) { Chevron() }
-                        InkRow(Icons.Rounded.Language, stringResource(R.string.menu_webapp_title), stringResource(R.string.menu_webapp_detail), onClick = actions.onWebapp) { Chevron() }
-                        InkRow(
-                            Icons.Rounded.Home,
-                            stringResource(R.string.menu_native_home_title),
-                            stringResource(if (view.nativeHome) R.string.menu_native_home_on else R.string.menu_native_home_off),
-                            onClick = { actions.onNativeHome(!view.nativeHome) },
-                        ) { InkToggle(view.nativeHome) }
                     }
                 }
             }
@@ -181,6 +174,10 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
             val context = LocalContext.current
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 InkTheme.entries.forEach { theme -> ThemeCard(theme, HermesThemes.current == theme, Modifier.weight(1f)) { HermesThemes.pick(context, theme) } }
+            }
+            Text(stringResource(R.string.brightness_title), style = InkType.Label, modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 8.dp))
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Brightness.entries.forEach { choice -> Choice(stringResource(choice.label), HermesThemes.brightness == choice) { HermesThemes.pick(context, choice) } }
             }
             Text(stringResource(R.string.menu_theme_note), style = InkType.Label, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
         }

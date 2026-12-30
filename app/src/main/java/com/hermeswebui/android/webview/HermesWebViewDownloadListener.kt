@@ -1,5 +1,6 @@
 package com.hermeswebui.android.webview
 
+import com.hermeswebui.android.R
 import android.app.DownloadManager
 import android.content.Context
 import android.os.Build
@@ -22,14 +23,14 @@ class HermesWebViewDownloadListener(
         contentLength: Long
     ) {
         if (!isAllowed(url)) {
-            Toast.makeText(context, "Blocked download from non-allowlisted domain", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.download_blocked), Toast.LENGTH_LONG).show()
             return
         }
         val fileName = fileNameFor(url, contentDisposition, mimeType)
         val request = DownloadManager.Request(url.toUri()).apply {
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setTitle(fileName)
-            setDescription("Downloading from Hermes")
+            setDescription(context.getString(R.string.download_started))
             setAllowedOverMetered(true)
             CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let {
                 addRequestHeader("Cookie", it)
@@ -40,7 +41,7 @@ class HermesWebViewDownloadListener(
             setHermesDestination(context, fileName)
         }
         context.getSystemService(DownloadManager::class.java).enqueue(request)
-        Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
     }
 
     internal companion object {
