@@ -36,7 +36,12 @@ own colors or controls.
 - `ChatDeck.kt` lays the open conversation as a card over the chat list. Both sides stay composed, so neither is
   built while it moves; what is hidden gets its last visible state (`kept`) and does not follow a streaming answer.
   Messages come in once the card has nearly arrived (`Arriving`). Corners and shadow grow with the way, and a
-  released card keeps the finger's speed: do not bring back a jump in the first frame.
+  released card keeps the finger's speed: do not bring back a jump in the first frame. When Home puts the card
+  away, the list grows into the room it leaves, frame by frame.
+- `Motion.kt` is how everything moves: `glide` for what travels (screens, card, pages, sheets, a list sent to its
+  end), `quick` for what changes in place, `touch` for what is under the finger. The window transitions in
+  `res/anim` draw the same curve, and `MaterialMotion.kt` hands it to Material's sheets and menus. `MotionTest`
+  fails for a screen with a `tween`, `spring` or default timing of its own.
 - `MentionPill.kt` draws an `@` as the bot's picture and name on its colour, in every chat (`LocalMentions`).
 - `Glass.kt` lets controls over a conversation show it through, blurred. A conversation records itself with
   `backdropSource`; anything drawn with `glass` must stay outside that recording. Below Android 12 the controls

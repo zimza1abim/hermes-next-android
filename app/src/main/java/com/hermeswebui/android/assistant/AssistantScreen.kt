@@ -3,26 +3,23 @@ package com.hermeswebui.android.assistant
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,7 +48,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
@@ -61,22 +57,24 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,57 +86,51 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.material.icons.rounded.TextFields
+import com.hermeswebui.android.R
 import com.hermeswebui.android.webapp.GatewayEvent
 import com.hermeswebui.android.webapp.RpcId
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.Shape
-import com.hermeswebui.android.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -218,11 +210,14 @@ private fun Panel(
 ) {
     val calm = LocalCalmMotion.current
     val appear = remember { Animatable(if (calm) 1f else 0f) }
-    LaunchedEffect(Unit) { appear.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, Motion.glide(0.001f)) }
+    val scope = rememberCoroutineScope()
+    // It goes the way it came, and only then is the window closed.
+    val leave: () -> Unit = { scope.launch { if (!calm) appear.animateTo(0f, Motion.glide(0.01f)); actions.onClose() } }
     val conversation = state.turns.isNotEmpty() || state.requests.isNotEmpty()
     var expanded by remember { mutableStateOf(false) }
     // Back steps down one level at a time: a large panel becomes small before the panel closes.
-    BackHandler { if (expanded) expanded = false else actions.onClose() }
+    BackHandler { if (expanded) expanded = false else leave() }
 
     // A quiet tick when an answer lands, for a panel that is often glanced at rather than watched.
     val view = LocalView.current
@@ -239,7 +234,7 @@ private fun Panel(
                 .fillMaxSize()
                 .graphicsLayer { alpha = appear.value }
                 .background(Ink.Scrim)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = actions.onClose)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = leave)
         )
         Box(
             Modifier
@@ -248,17 +243,14 @@ private fun Panel(
                 .padding(top = 12.dp)
                 .widthIn(max = 600.dp)
                 .fillMaxWidth()
-                .graphicsLayer {
-                    translationY = (1f - appear.value) * 22.dp.toPx()
-                    alpha = appear.value
-                }
+                .graphicsLayer { translationY = (1f - appear.value) * size.height }
                 .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
                 .background(Ink.Canvas)
                 // Swallows taps on the panel itself, so only the scrim closes it.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
         ) {
             Column(Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-                Header(state, expanded, onExpand = { expanded = !expanded }, actions)
+                Header(state, expanded, onExpand = { expanded = !expanded }, onClose = leave, actions)
                 // The body takes what the header, the input and the keyboard leave, up to its own height;
                 // expanded, it takes all of it. Sized in layout, so nothing here recomposes with the keyboard.
                 Box(
@@ -276,7 +268,7 @@ private fun Panel(
 }
 
 @Composable
-private fun Header(state: AssistantState, expanded: Boolean, onExpand: () -> Unit, actions: AssistantActions) {
+private fun Header(state: AssistantState, expanded: Boolean, onExpand: () -> Unit, onClose: () -> Unit, actions: AssistantActions) {
     val turn = state.activeTurn
     val connecting = AssistantCommon.isLinkConnecting(state.link)
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +284,7 @@ private fun Header(state: AssistantState, expanded: Boolean, onExpand: () -> Uni
             stringResource(if (expanded) R.string.assistant_collapse_cd else R.string.assistant_expand_cd),
             onClick = onExpand,
         )
-        RoundIcon(Icons.Rounded.Close, stringResource(R.string.media_close_cd), filled = true, onClick = actions.onClose)
+        RoundIcon(Icons.Rounded.Close, stringResource(R.string.media_close_cd), filled = true, onClick = onClose)
     }
 }
 
@@ -392,7 +384,7 @@ internal fun Conversation(
             }
             itemsIndexed(state.turns, key = { _, turn -> turn.id }, contentType = { _, _ -> "turn" }) { index, turn ->
                 // Fades in; no placement animation, which made the growing answer stutter.
-                Column(Modifier.animateItem(placementSpec = null)) {
+                Column(Modifier.animateItem(Motion.quick(), placementSpec = null, Motion.quick())) {
                     val before = if (index > 0) state.turns[index - 1].askedAt else state.history.lastOrNull()?.at
                     DayStamp(turn.askedAt, before, first = index == 0 && state.history.isEmpty())
                     TurnItem(
@@ -405,13 +397,14 @@ internal fun Conversation(
                 }
             }
             items(state.requests, key = { it.rpcId.json }, contentType = { "request" }) { request ->
-                Box(Modifier.animateItem(placementSpec = null)) { RequestCard(request, actions) }
+                Box(Modifier.animateItem(Motion.quick(), placementSpec = null, Motion.quick())) { RequestCard(request, actions) }
             }
         }
-        if (!follow && !atBottom) {
-            CompositionLocalProvider(LocalBackdrop provides backdrop) { JumpToLatest(stringResource(R.string.assistant_jump_latest), Modifier.align(Alignment.BottomCenter).padding(bottom = padding.calculateBottomPadding())) {
+        val calm = LocalCalmMotion.current
+        AnimatedVisibility(!follow && !atBottom, Modifier.align(Alignment.BottomCenter), enter = Motion.rise(calm), exit = Motion.sink(calm)) {
+            CompositionLocalProvider(LocalBackdrop provides backdrop) { JumpToLatest(stringResource(R.string.assistant_jump_latest), Modifier.padding(bottom = padding.calculateBottomPadding())) {
                 follow = true
-                scope.launch { if (count > 0) list.animateScrollToItem(count - 1, Int.MAX_VALUE / 2) }
+                scope.launch { list.glideToEnd(calm) }
             } }
         }
     }
@@ -1195,8 +1188,8 @@ internal fun Footer(
         }
         AnimatedVisibility(
             visible = tray,
-            enter = if (LocalCalmMotion.current) EnterTransition.None else fadeIn(tween(140)) + expandVertically(tween(200, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom),
-            exit = if (LocalCalmMotion.current) ExitTransition.None else fadeOut(tween(100)) + shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
+            enter = Motion.unfold(LocalCalmMotion.current),
+            exit = Motion.fold(LocalCalmMotion.current),
         ) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1255,8 +1248,8 @@ private fun SlashMenu(draft: String, slash: SlashCatalog, actions: AssistantActi
     val calm = LocalCalmMotion.current
     AnimatedVisibility(
         visible = open,
-        enter = if (calm) EnterTransition.None else fadeIn(tween(140)) + expandVertically(tween(200, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom),
-        exit = if (calm) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
+        enter = Motion.unfold(calm),
+        exit = Motion.fold(calm),
     ) {
         // The padding above and beside it leaves the shadow room inside the animated bounds.
         Column(Modifier.padding(start = 2.dp, end = 2.dp, top = 12.dp, bottom = 12.dp).fillMaxWidth().floating(BlockShape)) {

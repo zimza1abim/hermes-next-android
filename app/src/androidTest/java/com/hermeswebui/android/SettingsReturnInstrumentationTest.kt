@@ -81,6 +81,23 @@ class SettingsReturnInstrumentationTest {
         }
     }
 
+    /** Chats that are there already are uncovered, not opened once more over Settings. */
+    @Test
+    fun settingsOpenedFromTheChatsLeavesThemWhereTheyWere() {
+        instrumentation.removeMonitor(monitor)
+        val chats = instrumentation.startActivitySync(Intent(context, ChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ChatActivity
+        instrumentation.addMonitor(monitor)
+        try {
+            instrumentation.runOnMainSync { chats.startActivity(AppShortcuts.settingsIntent(chats).putExtra(AppShortcuts.EXTRA_FROM_CHATS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            compose.waitUntil(10_000) { chats.lifecycle.currentState == Lifecycle.State.CREATED && settingsShown() }
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(5_000) { chats.lifecycle.currentState == Lifecycle.State.RESUMED }
+            assertThat(started).isEmpty()
+        } finally {
+            instrumentation.runOnMainSync { chats.finish() }
+        }
+    }
+
     @Test
     fun openingTheAppShowsTheChatsWhoeverOpensIt() {
         // An installer's "Open" and other apps often name neither an action nor a category.

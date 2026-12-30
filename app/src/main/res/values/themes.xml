@@ -1,5 +1,25 @@
 <resources>
+    <!-- Dialogs, in every window. -->
+    <style name="Motion.HermesDialogs" parent="">
+        <item name="android:windowEnterAnimation">@anim/dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/dialog_out</item>
+    </style>
+    <!-- A sheet comes in by itself; its window only fades when the sheet is closed at once. -->
+    <style name="Motion.HermesSheet" parent="">
+        <item name="android:windowExitAnimation">@anim/fade_out</item>
+    </style>
+    <!-- Between the app's own screens: the way its pages move inside a screen. -->
+    <style name="Motion.Hermes" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/page_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/page_aside</item>
+        <item name="android:activityCloseEnterAnimation">@anim/page_return</item>
+        <item name="android:activityCloseExitAnimation">@anim/page_out</item>
+        <item name="android:windowEnterAnimation">@anim/dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/dialog_out</item>
+    </style>
+
     <style name="Theme.HermesAndroid" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowAnimationStyle">@style/Motion.Hermes</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@color/hermes_canvas</item>
         <item name="android:windowLightStatusBar">@bool/hermes_light_bars</item>
@@ -12,7 +32,7 @@
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
-        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowAnimationStyle">@style/Motion.HermesDialogs</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
@@ -22,12 +42,13 @@
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
-        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowAnimationStyle">@style/Motion.HermesDialogs</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
     <style name="Theme.HermesChats" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowAnimationStyle">@style/Motion.Hermes</item>
         <item name="android:windowBackground">@color/hermes_canvas</item>
         <item name="android:windowLightStatusBar">@bool/hermes_light_bars</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

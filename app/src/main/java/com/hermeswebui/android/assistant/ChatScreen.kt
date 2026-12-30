@@ -1,47 +1,30 @@
 package com.hermeswebui.android.assistant
 
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.AnimatedContent
-import kotlin.math.roundToInt
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.key
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.Spring
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,7 +34,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,11 +46,13 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,67 +61,81 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import com.hermeswebui.android.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -252,15 +254,21 @@ internal fun ChatScreen(
         // What was on the card keeps being drawn while the card slides away, also a group that is closed by then.
         var group by remember { mutableStateOf(under == Pane.ROOM) }
         if (!listed) group = under == Pane.ROOM
+        // Once the card stands aside, the conversation it can bring back takes the place of a group that was left.
+        LaunchedEffect(listed, chatOpen) {
+            if (!listed || !chatOpen || !group) return@LaunchedEffect
+            if (!calm) delay(Motion.GLIDE_MS)
+            group = false
+        }
         var lastRoom by remember { mutableStateOf(room) }
         if (under == Pane.ROOM) lastRoom = room
         // A page over the chats pushes them back a little, so the two do not look like one flat strip.
-        val pushed by animateFloatAsState(if (menuPane != null) 1f else 0f, if (calm) snap() else spring(dampingRatio = 1f, stiffness = 260f), label = "pushed")
+        val pushed by animateFloatAsState(if (menuPane != null) 1f else 0f, if (calm) snap() else Motion.glide(), 0.001f, label = "pushed")
         val dim = Ink.Backdrop
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = -pushed * size.width * 0.16f }.drawWithContent {
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = -pushed * size.width * Motion.ASIDE }.drawWithContent {
             if (pushed >= 1f) return@drawWithContent
             drawContent()
-            if (pushed > 0f) drawRect(dim.copy(alpha = pushed * 0.5f))
+            if (pushed > 0f) drawRect(dim.copy(alpha = pushed * (1f - Motion.DIMMED)))
         }) { ChatDeck(
             open = listed,
             resumable = chatOpen,
@@ -274,7 +282,7 @@ internal fun ChatScreen(
                 }
             },
             card = {
-                if (group && !(listed && chatOpen)) RoomPane(
+                if (group) RoomPane(
                     lastRoom, state.profiles, avatar = { view.avatars[view.avatarKey(it)] },
                     pinned = view.chats.any { it.kind == ChatKind.ROOM && it.pinned && it.id == lastRoom.state.open?.room?.id },
                     onPin = { pinned -> view.chats.firstOrNull { it.kind == ChatKind.ROOM && it.id == lastRoom.state.open?.room?.id }?.let { chats.onPin(it, pinned) } },
@@ -295,7 +303,7 @@ internal fun ChatScreen(
 private fun MenuLayer(pane: Pane?, page: @Composable (Pane) -> Unit) {
     val calm = LocalCalmMotion.current
     val shown = kept(pane ?: Pane.MENU, pane != null)
-    val glide = spring<IntOffset>(dampingRatio = 1f, stiffness = 260f, visibilityThreshold = IntOffset(1, 1))
+    val glide = Motion.glide(IntOffset.VisibilityThreshold)
     AnimatedVisibility(
         visible = pane != null,
         enter = if (calm) EnterTransition.None else slideInHorizontally(glide) { it },
@@ -303,13 +311,7 @@ private fun MenuLayer(pane: Pane?, page: @Composable (Pane) -> Unit) {
     ) {
         AnimatedContent(
             shown,
-            transitionSpec = {
-                when {
-                    calm -> EnterTransition.None togetherWith ExitTransition.None
-                    targetState.depth < initialState.depth -> (slideInHorizontally(glide) { -it / 5 } togetherWith slideOutHorizontally(glide) { it }).apply { targetContentZIndex = -1f }
-                    else -> (slideInHorizontally(glide) { it } togetherWith slideOutHorizontally(glide) { -it / 5 }).apply { targetContentZIndex = 1f }
-                }
-            },
+            transitionSpec = { Motion.page(deeper = targetState.depth >= initialState.depth, calm) },
             label = "menu",
         ) { page(it) }
     }
@@ -330,7 +332,7 @@ private fun ListFooter(link: AssistantLink, loading: Boolean, onMenu: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).clip(BlockShape).clickable(role = Role.Button, onClick = onMenu).clearAndSetSemantics { contentDescription = description }
+            Modifier.weight(1f).leading(cut = true).clip(BlockShape).clickable(role = Role.Button, onClick = onMenu).clearAndSetSemantics { contentDescription = description }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -358,6 +360,7 @@ private fun BadgeDot(color: Color, modifier: Modifier = Modifier, blinking: Bool
 }
 
 /** The drawer: every chat, by bot. [active] is false while the list only shows from under a sliding conversation. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ListPane(
     state: AssistantState, actions: AssistantActions, view: ChatsView, chats: ChatsActions,
@@ -365,6 +368,7 @@ private fun ListPane(
 ) = Box(Modifier.fillMaxSize().background(Ink.Backdrop)) {
     // Counts the ways home; each one brings the whole list to its top.
     var home by remember { mutableIntStateOf(0) }
+    val calm = LocalCalmMotion.current
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -391,7 +395,7 @@ private fun ListPane(
     // null being the main bot. A swipe sideways moves to the next one.
     val order = remember(bots, view.botOrder) { orderedBots(listOf<String?>(null) + bots.map { it.name }, view.botOrder) }
     val tabs = remember(order) { listOf<String?>(ChatsView.ALL) + order }
-    if (searching) {
+    AnimatedContent(searching, transitionSpec = { Motion.swap(calm) }, label = "search") { asks -> if (asks) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             SearchField(query, { query = it }, stringResource(R.string.chat_search_hint), Modifier.weight(1f), focused = true)
             Box(
@@ -401,13 +405,13 @@ private fun ListPane(
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundIcon(Icons.Rounded.Search, stringResource(R.string.chat_action_search), filled = true) { searching = true }
+            Box(Modifier.leading()) { RoundIcon(Icons.Rounded.Search, stringResource(R.string.chat_action_search), filled = true) { searching = true } }
             Spacer(Modifier.weight(1f))
             if (bots.isNotEmpty()) RoundIcon(Icons.Rounded.FilterList, stringResource(R.string.chat_action_pick_bot), filled = true) { showBotSheet = true }
             Spacer(Modifier.width(2.dp))
             RoundIcon(Icons.Rounded.Add, stringResource(R.string.chat_action_new), filled = true, onClick = chats.onNew)
         }
-    }
+    } }
     val pager = rememberPagerState(initialPage = tabs.indexOf(view.tab).coerceAtLeast(0)) { tabs.size }
     val scope = rememberCoroutineScope()
     // A bot's tab can be asked for before the roster names the bot; it is shown once it does.
@@ -416,7 +420,8 @@ private fun ListPane(
         if (wanted >= 0 && wanted != pager.currentPage) pager.scrollToPage(wanted)
     }
     LaunchedEffect(pager, tabs) {
-        snapshotFlow { pager.currentPage }.drop(1).collect { page -> if (page in tabs.indices) chats.onTab(tabs[page]) }
+        // Where it is going, not what it passes: a way across three bots does not light up each of them.
+        snapshotFlow { pager.targetPage }.drop(1).collect { page -> if (page in tabs.indices) chats.onTab(tabs[page]) }
     }
     // A running chat's row is read again while the list is on screen, so it stops blinking when it ends.
     val anyRunning = view.chats.any { it.running }
@@ -426,17 +431,22 @@ private fun ListPane(
             chats.onPoll()
         }
     }
-    val activeTab = tabs.getOrNull(pager.currentPage)
-    val showAll: () -> Unit = { scope.launch { pager.animateScrollToPage(0) } }
+    val activeTab = tabs.getOrNull(pager.targetPage)
+    val showAll: () -> Unit = { scope.launch { pager.glideTo(0, calm) } }
+    val wholeList = rememberLazyListState()
     LaunchedEffect(home) {
         if (home == 0) return@LaunchedEffect
         closeSearch()
-        pager.animateScrollToPage(0)
+        // One movement at a time: from a bot's chats the whole list comes in already at its top.
+        if (pager.targetPage == 0) wholeList.glideToStart(calm) else {
+            wholeList.requestScrollToItem(0)
+            pager.glideTo(0, calm)
+        }
     }
     // Back undoes one step at a time: the search, then the bot whose chats are shown, then the screen.
     BackHandler(enabled = active && (searching || activeTab != ChatsView.ALL)) { if (searching) closeSearch() else showAll() }
     val mainTitle = state.profiles.firstOrNull { it.own }?.title ?: stringResource(R.string.chat_tab_general)
-    AnimatedVisibility(visible = !searching, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+    AnimatedVisibility(visible = !searching, enter = Motion.unfold(calm), exit = Motion.fold(calm)) {
         BotStrip(
             bots = order.mapNotNull { name ->
                 if (name == null) StripBot(null, mainTitle, view.avatars[view.avatarKey(own ?: "default")], botPulse(view.chats.filter { general(it) && it.kind != ChatKind.ROOM }))
@@ -450,7 +460,7 @@ private fun ListPane(
             onNewWith = chats.onNewWith,
             onCall = chats.onCall,
             // A second tap on the picked bot goes back to every chat.
-            onPick = { tab -> if (tab == activeTab) showAll() else tabs.indexOf(tab).takeIf { it >= 0 }?.let { scope.launch { pager.animateScrollToPage(it) } } },
+            onPick = { tab -> if (tab == activeTab) showAll() else tabs.indexOf(tab).takeIf { it >= 0 }?.let { scope.launch { pager.glideTo(it, calm) } } },
         )
     }
     if (showBotSheet) {
@@ -464,7 +474,7 @@ private fun ListPane(
             onSelect = { name ->
                 showBotSheet = false
                 val target = tabs.indexOf(name)
-                if (target >= 0) scope.launch { pager.animateScrollToPage(target) }
+                if (target >= 0) scope.launch { pager.glideTo(target, calm) }
             },
         )
     }
@@ -504,14 +514,17 @@ private fun ListPane(
     }
     val listStateHolder = rememberSaveableStateHolder()
     val needle = query.trim()
-    HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), key = { tabs.getOrNull(it) ?: "" }) { page ->
+    HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), flingBehavior = Motion.paging(pager), key = { tabs.getOrNull(it) ?: "" }) { page ->
         val tab = tabs.getOrNull(page)
         listStateHolder.SaveableStateProvider("tab-${tab ?: "main"}") {
-            ChatList(tab, state.profiles, view, own, needle, openId, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, home = home)
+            ChatList(tab, state.profiles, view, own, needle, openId, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
         }
     }
 }
-    if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) ListFooter(state.link, view.loading, chats.onMenu, onTools, { home++; chats.onHome() }, chats.onVoice, Modifier.align(Alignment.BottomCenter))
+    // The keyboard lies over it, and uncovers it as it goes.
+    AnimatedVisibility(!WindowInsets.isImeVisible, Modifier.align(Alignment.BottomCenter), enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
+        ListFooter(state.link, view.loading, chats.onMenu, onTools, { home++; chats.onHome() }, chats.onVoice)
+    }
 }
 
 /** What a bot's chats are up to: one is being answered, or one has something new. */
@@ -561,13 +574,13 @@ private fun BotStrip(
     if (held >= count) held = -1
     val target = if (held >= 0) stripPlace(held, carried, cell, count) else -1
     LaunchedEffect(target) { if (target >= 0 && target != held) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        val viewport = constraints.maxWidth.toFloat()
+    Box(Modifier.fillMaxWidth().padding(top = 14.dp)) {
         LaunchedEffect(activeTab, count) {
             val index = bots.indexOfFirst { it.tab == activeTab }
             if (index < 0 || held >= 0) return@LaunchedEffect
+            val viewport = snapshotFlow { scroll.viewportSize }.first { it > 0 }.toFloat()
             val start = edge + index * cell
-            if (start < scroll.value || start + cell > scroll.value + viewport) scroll.animateScrollTo((start - (viewport - cell) / 2).roundToInt().coerceAtLeast(0))
+            if (start < scroll.value || start + cell > scroll.value + viewport) (start - (viewport - cell) / 2).roundToInt().coerceAtLeast(0).let { if (calm) scroll.scrollTo(it) else scroll.animateScrollTo(it, Motion.glide()) }
         }
         // Carried to an end of the row, the bot pulls the row along.
         LaunchedEffect(held) {
@@ -576,7 +589,7 @@ private fun BotStrip(
                 val middle = edge + held * cell + carried + cell / 2 - scroll.value
                 val pull = when {
                     middle < cell * 0.6f -> -1f
-                    middle > viewport - cell * 0.6f -> 1f
+                    middle > scroll.viewportSize - cell * 0.6f -> 1f
                     else -> 0f
                 }
                 if (pull != 0f) carried += scroll.dispatchRawDelta(pull * cell * 0.09f)
@@ -586,13 +599,15 @@ private fun BotStrip(
         val later = stringResource(R.string.chat_bot_move_later)
         val settings = stringResource(R.string.bot_settings)
         val latest by rememberUpdatedState(bots)
-        Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 12.dp)) {
+        // Scrolled to its end the row hangs on the right edge, which stays where it is.
+        val hangs by remember { derivedStateOf { scroll.maxValue in 1..scroll.value } }
+        Row(Modifier.fillMaxWidth().then(if (hangs) Modifier else Modifier.leading()).horizontalScroll(scroll).padding(horizontal = 12.dp)) {
             bots.forEachIndexed { index, bot ->
                 key(bot.tab ?: MAIN_BOT) {
                     val place by rememberUpdatedState(index)
                     val selected = bot.tab == activeTab
                     val lifted = index == held
-                    val shade by animateFloatAsState(if (lifted || selected || activeTab == ChatsView.ALL) 1f else 0.34f, label = "shade")
+                    val shade by animateFloatAsState(if (lifted || selected || activeTab == ChatsView.ALL) 1f else 0.34f, Motion.quick(), label = "shade")
                     // The others make room where the held bot would go.
                     val aside = when {
                         held < 0 || lifted -> 0f
@@ -600,10 +615,10 @@ private fun BotStrip(
                         index in target until held -> cell
                         else -> 0f
                     }
-                    val step by animateFloatAsState(aside, if (calm) snap() else spring(stiffness = Spring.StiffnessMediumLow), label = "aside")
+                    val step by animateFloatAsState(aside, if (calm) snap() else Motion.glide(), label = "aside")
                     val press = remember { MutableInteractionSource() }
                     val scale = pressScale(press)
-                    val lift by animateFloatAsState(if (lifted) 1.12f else 1f, label = "lift")
+                    val lift by animateFloatAsState(if (lifted) 1.12f else 1f, Motion.touch(), label = "lift")
                     Column(
                         Modifier.zIndex(if (lifted || index == settling) 1f else 0f).width(cellWidth)
                             .selectable(selected, press, indication = null, role = Role.Tab) { onPick(bot.tab) }
@@ -627,7 +642,7 @@ private fun BotStrip(
                                     carried = 0f
                                     if (to != from) onArrange(moved(latest.map { it.tab }, from, to))
                                     scope.launch {
-                                        if (!calm) animate(rest, 0f) { value, _ -> rest = value }
+                                        if (!calm) animate(rest, 0f, animationSpec = Motion.glide(0.5f)) { value, _ -> rest = value }
                                         rest = 0f
                                         settling = -1
                                     }
@@ -765,7 +780,7 @@ private fun ChatList(
     onNew: () -> Unit,
     onShowAll: () -> Unit,
     onNewGroup: () -> Unit,
-    home: Int,
+    listState: LazyListState,
 ) {
     val rows = remember(view.chats, tab, own, needle, profiles) {
         fun general(row: ChatRow) = if (own != null) row.profile == null || row.profile == own else row.defaultProfile
@@ -804,11 +819,6 @@ private fun ChatList(
         )
         rows.isEmpty() -> EmptyState(stringResource(R.string.chat_search_empty))
         else -> {
-            val listState = rememberLazyListState()
-            val calm = LocalCalmMotion.current
-            // Only a way home taken while this list is here moves it, not one from before.
-            val from = remember { home }
-            LaunchedEffect(home) { if (home != from && tab == ChatsView.ALL) if (calm) listState.scrollToItem(0) else listState.animateScrollToItem(0) }
             LazyColumn(state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 116.dp), modifier = Modifier.fillMaxSize()) {
                 sections.forEachIndexed { index, (title, all) ->
                     val shut = title in folded && needle.isEmpty()
@@ -835,7 +845,8 @@ private fun ChatList(
                         )
                     }
                     if (!shut) items(chatRows, key = { "${it.kind}/${it.profile}/${it.id}" }, contentType = { "chat" }) { row ->
-                        ChatRowItem(
+                        // A chat that is pinned, folded away or written to moves to its place instead of being there at once.
+                        Box(Modifier.animateItem(Motion.quick(), Motion.glide(IntOffset.VisibilityThreshold), Motion.quick())) { ChatRowItem(
                             row, view.avatars[view.avatarKey(row.profile ?: own ?: "default")],
                             open = openId != null && row.id == openId,
                             seed = row.profile?.takeUnless { it == own || (own == null && row.defaultProfile) },
@@ -846,7 +857,7 @@ private fun ChatList(
                             pin = row.pinned && tab != ChatsView.ALL && row.kind != ChatKind.BOT,
                             // A bot's standing chat is the bot itself; it is not renamed or removed from here.
                             onLongClick = { onAct(row) }.takeIf { row.kind != ChatKind.BOT },
-                        ) { onOpen(row) }
+                        ) { onOpen(row) } }
                     }
                 }
             }
@@ -1049,8 +1060,9 @@ private fun BotPick(title: String, count: Int?, selected: Boolean, onClick: () -
 private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, open: Boolean, seed: String?, tag: String?, pin: Boolean, avatar: (String) -> ImageBitmap?, onLongClick: (() -> Unit)?, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val strings = rememberStringResolver()
+    val ground = animateColorAsState(if (open) Ink.FillStrong else Ink.FillStrong.copy(alpha = 0f), Motion.quick(), label = "open")
     Row(
-        Modifier.fillMaxWidth().clip(BlockShape).background(if (open) Ink.FillStrong else Color.Transparent)
+        Modifier.fillMaxWidth().clip(BlockShape).drawBehind { drawRect(ground.value) }
             .combinedClickable(
                 onClick = onClick,
                 onLongClickLabel = if (onLongClick != null) stringResource(R.string.chat_row_long_click_label) else null,
@@ -1060,10 +1072,12 @@ private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, open: Boolean, seed: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The owning bot's picture, or the face its name gives it. A group is nobody's own chat: it shows its bots.
-        if (row.kind == ChatKind.ROOM) GroupAvatar(row.faces, avatar, 46.dp, ground = if (open) Ink.FillStrong else Ink.Backdrop) else BotAvatar(image, 46.dp, seed = seed, working = row.running)
+        Box(Modifier.leading()) {
+            if (row.kind == ChatKind.ROOM) GroupAvatar(row.faces, avatar, 46.dp, ground = if (open) Ink.FillStrong else Ink.Backdrop) else BotAvatar(image, 46.dp, seed = seed, working = row.running)
+        }
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).leading(cut = true), verticalAlignment = Alignment.CenterVertically) {
                     Text(row.title ?: stringResource(R.string.chat_untitled), style = InkType.Row.copy(fontWeight = if (row.unread) FontWeight.Bold else FontWeight.Medium),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (tag != null) Text(tag, style = InkType.Meta.copy(fontSize = 11.5.sp, lineHeight = 14.sp), maxLines = 1,
@@ -1073,7 +1087,7 @@ private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, open: Boolean, seed: 
                 row.lastActiveAt?.let { Text(ago(it, strings), style = InkType.Label.copy(fontSize = 13.sp), maxLines = 1, modifier = Modifier.padding(start = if (pin) 5.dp else 8.dp)) }
             }
             Row(Modifier.padding(top = 2.dp).heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(row.preview.orEmpty(), style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(row.preview.orEmpty(), style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).leading(cut = true))
                 // Dots while an answer is being written; a coloured dot until an answer that came is read.
                 if (row.running) TypingDots(Modifier.padding(start = 12.dp), color = Ink.Green, dot = 5.dp)
                 else if (row.unread) Box(Modifier.padding(start = 12.dp)) { StatusDot(Ink.Accent, blinking = false, size = 9.dp) }

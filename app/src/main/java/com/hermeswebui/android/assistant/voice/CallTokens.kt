@@ -134,7 +134,6 @@ object CallTokens {
     const val ChipShimmerMs = 1_600
     const val SpinnerMs = 900
     const val InterruptHoldMs = 2_500L
-    const val CollapseMs = 380
 }
 
 /** 글자 크기. [picked]면 시안 값, 아니면 시스템 폰트용으로 줄인 값. */

@@ -2,11 +2,6 @@ package com.hermeswebui.android.assistant
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,8 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -126,13 +121,7 @@ internal fun ColumnScope.KanbanPage(view: KanbanView, people: KanbanPeople, only
     BackHandler(enabled = view.opened != null) { actions.onCloseCard() }
     AnimatedContent(
         view.opened != null,
-        transitionSpec = {
-            when {
-                calm -> EnterTransition.None togetherWith ExitTransition.None
-                targetState -> (slideInHorizontally { it } togetherWith slideOutHorizontally { -it / 5 }).apply { targetContentZIndex = 1f }
-                else -> (slideInHorizontally { -it / 5 } togetherWith slideOutHorizontally { it }).apply { targetContentZIndex = -1f }
-            }
-        },
+        transitionSpec = { Motion.page(deeper = targetState, calm) },
         label = "card", modifier = Modifier.weight(1f),
     ) { card ->
         Column(Modifier.fillMaxSize().background(Ink.Canvas)) { if (card) CardPage(kept(view, view.opened != null), people, actions) else BoardPage(view, people, only, onBack, actions) }
@@ -173,19 +162,20 @@ private fun ColumnScope.BoardPage(view: KanbanView, people: KanbanPeople, only: 
             val columns = KanbanColumn.entries
             val pager = rememberPagerState(initialPage = columns.indexOf(remember { kanbanFirstColumn(cards) })) { columns.size }
             val scope = rememberCoroutineScope()
+            val calm = LocalCalmMotion.current
             val chips = rememberScrollState()
             val counts = remember(cards) { cards.groupingBy { it.column }.eachCount() }
             val inSight = remember { columns.map { androidx.compose.foundation.relocation.BringIntoViewRequester() } }
-            LaunchedEffect(pager.currentPage) { inSight[pager.currentPage].bringIntoView() }
+            LaunchedEffect(pager.targetPage) { inSight[pager.targetPage].bringIntoView() }
             Row(Modifier.fillMaxWidth().horizontalScroll(chips).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 columns.forEachIndexed { index, column ->
                     val count = counts[column] ?: 0
                     Box(Modifier.bringIntoViewRequester(inSight[index])) {
-                        Choice(stringResource(kanbanColumnName(column)) + if (count > 0) "  $count" else "", index == pager.currentPage) { scope.launch { pager.animateScrollToPage(index) } }
+                        Choice(stringResource(kanbanColumnName(column)) + if (count > 0) "  $count" else "", index == pager.targetPage) { scope.launch { pager.glideTo(index, calm) } }
                     }
                 }
             }
-            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { columns[it].key }) { page ->
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), flingBehavior = Motion.paging(pager), key = { columns[it].key }) { page ->
                 val rows = remember(cards, page) { cards.filter { it.column == columns[page] } }
                 if (rows.isEmpty()) Box(Modifier.fillMaxSize().padding(top = 64.dp), contentAlignment = Alignment.TopCenter) { Text(stringResource(R.string.kanban_column_empty), style = InkType.Label) }
                 else LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {

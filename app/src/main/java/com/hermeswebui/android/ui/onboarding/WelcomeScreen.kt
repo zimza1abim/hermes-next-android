@@ -6,6 +6,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -59,10 +62,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.draw.rotate
 import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.HermesMark
+import com.hermeswebui.android.assistant.Motion
+import com.hermeswebui.android.assistant.glideTo
+import com.hermeswebui.android.assistant.rememberCalmMotion
 import com.hermeswebui.android.ui.settings.copySetupPrompt
 import kotlinx.coroutines.launch
 
@@ -90,11 +94,12 @@ internal object WelcomeTags {
 internal fun WelcomeScreen(onFinish: () -> Unit, modifier: Modifier = Modifier) {
     val pagerState = rememberPagerState(pageCount = { WELCOME_PAGE_COUNT })
     val scope = rememberCoroutineScope()
+    val calm = rememberCalmMotion()
     val isLastPage = pagerState.currentPage == WELCOME_PAGE_COUNT - 1
 
     BackHandler {
         if (pagerState.currentPage > 0) {
-            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+            scope.launch { pagerState.glideTo(pagerState.currentPage - 1, calm) }
         } else {
             onFinish()
         }
@@ -118,6 +123,7 @@ internal fun WelcomeScreen(onFinish: () -> Unit, modifier: Modifier = Modifier) 
 
             HorizontalPager(
                 state = pagerState,
+                flingBehavior = Motion.paging(pagerState),
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag(WelcomeTags.PAGER)
             ) { page ->
                 WelcomePage(page)
@@ -136,7 +142,7 @@ internal fun WelcomeScreen(onFinish: () -> Unit, modifier: Modifier = Modifier) 
             ) {
                 if (pagerState.currentPage > 0) {
                     FilledTonalButton(
-                        onClick = { scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) } },
+                        onClick = { scope.launch { pagerState.glideTo(pagerState.currentPage - 1, calm) } },
                         modifier = Modifier.height(56.dp).testTag(WelcomeTags.BACK)
                     ) { Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.titleMedium) }
                 }
@@ -146,7 +152,7 @@ internal fun WelcomeScreen(onFinish: () -> Unit, modifier: Modifier = Modifier) 
                     }
                 } else {
                     Button(
-                        onClick = { scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) } },
+                        onClick = { scope.launch { pagerState.glideTo(pagerState.currentPage + 1, calm) } },
                         modifier = Modifier.weight(1f).height(56.dp).testTag(WelcomeTags.NEXT)
                     ) { Text(stringResource(R.string.welcome_next), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
                 }
@@ -399,11 +405,13 @@ private fun PageIndicator(current: Int, count: Int, modifier: Modifier = Modifie
         repeat(count) { index ->
             val color = animateColorAsState(
                 if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                Motion.quick(),
                 label = "welcomeDot"
             ).value
+            val width = animateDpAsState(if (index == current) 20.dp else 7.dp, Motion.quick(), label = "welcomeDotWidth").value
             Box(
                 modifier = Modifier
-                    .size(width = if (index == current) 20.dp else 7.dp, height = 7.dp)
+                    .size(width = width, height = 7.dp)
                     .background(color, CircleShape)
             )
         }

@@ -2,12 +2,9 @@ package com.hermeswebui.android.assistant
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,17 +32,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -61,11 +62,25 @@ private val CARD_LIFT = 72.dp
 /** The share of the way that is left when the card counts as arrived. */
 private const val NEARLY = 0.06f
 
-/** Sets off at once, never swings past its place, and comes to rest slowly. */
-private val Settle = spring(dampingRatio = 1f, stiffness = 250f, visibilityThreshold = 0.5f)
+private val Settle = Motion.glide(0.5f)
 
 /** True while the conversation is on its way over the list; its messages wait until it is nearly there. */
 internal val LocalDeckMoving = compositionLocalOf<State<Boolean>> { mutableStateOf(false) }
+
+/** How far, in pixels, what stands at the list's left still is from its place while the list takes the card's room. */
+private val LocalListLead = staticCompositionLocalOf { { 0f } }
+
+/**
+ * For what stands at the left of the list: while the list takes the room of a card that goes, this slides over.
+ * What stands at the right has its place already, so a text that ends before it is [cut] there and comes into
+ * sight as it moves. Nothing is measured on the way.
+ */
+@Composable
+internal fun Modifier.leading(cut: Boolean = false): Modifier {
+    val lead = LocalListLead.current
+    val slid = graphicsLayer { translationX = lead() }
+    return if (!cut) slid else slid.drawWithContent { if (lead() <= 0f) drawContent() else clipRect(right = size.width - lead()) { this@drawWithContent.drawContent() } }
+}
 
 /** Where a released card goes: a clear fling decides, else the half it was let go in. True is open: the list shows. [velocity] is away from the conversation's place. */
 internal fun deckOpens(offset: Float, range: Float, velocity: Float, flingAt: Float): Boolean = when {
@@ -80,9 +95,9 @@ internal fun deckOpens(offset: Float, range: Float, velocity: Float, flingAt: Fl
  * conversation open ([resumable] false) the list has the whole width.
  *
  * The card takes on its corners and shadow as it leaves its place, the list comes in from a little behind it,
- * and a released card goes on at the speed of the finger. Both sides stay composed once they were seen, so
- * neither has to be built while it moves; the caller keeps what is hidden from following along. [covered] says
- * another screen lies over both.
+ * and a released card goes on at the speed of the finger. When a card that stood aside goes for good, the list
+ * takes its room as it leaves it. Both sides stay composed once they were seen, so neither has to be built while
+ * it moves; the caller keeps what is hidden from following along. [covered] says another screen lies over both.
  */
 @Composable
 internal fun ChatDeck(
@@ -102,9 +117,6 @@ internal fun ChatDeck(
         val peek = with(density) { PEEK.toPx() }
         val lift = with(density) { CARD_LIFT.toPx() }
         val range = width - peek
-        // The list keeps its width while a card slides over it; it only changes while it is what is shown.
-        var beside by remember { mutableStateOf(resumable) }
-        if (open) beside = resumable
         val rest = if (!open) 0f else if (resumable) range else width
         val offset = remember { Animatable(rest) }
         val scope = rememberCoroutineScope()
@@ -114,6 +126,19 @@ internal fun ChatDeck(
             val speed = fling[0]
             fling[0] = 0f
             if (calm) offset.snapTo(rest) else offset.animateTo(rest, Settle, initialVelocity = speed)
+        }
+        // How much of the list's width the card's edge has, 1 for all of [PEEK]. The two move as one: in sight the
+        // list gives and takes the room with the card, and only out of sight is it simply set. A card on its way
+        // over the list leaves the width alone.
+        val edge = remember { Animatable(if (resumable) 1f else 0f) }
+        LaunchedEffect(open, resumable) {
+            val share = if (resumable) 1f else 0f
+            if (!open) {
+                // Made ready for the way back while nobody sees it and nothing moves.
+                snapshotFlow { offset.value }.first { it <= 0f }
+                delay(Motion.GLIDE_MS)
+            }
+            if (calm || offset.value <= 0f) edge.snapTo(share) else edge.animateTo(share, Motion.glide(0.5f / peek))
         }
 
         // The other side is built while nothing moves, not in the first frame of its entrance.
@@ -131,7 +156,7 @@ internal fun ChatDeck(
         var back by remember { mutableFloatStateOf(0f) }
         val latestOnOpen by rememberUpdatedState(onOpen)
         PredictiveBackHandler(enabled = !open && !covered) { events ->
-            fun letGo() = scope.launch { if (calm) back = 0f else animate(back, 0f, animationSpec = tween(320, easing = LinearOutSlowInEasing)) { value, _ -> back = value } }
+            fun letGo() = scope.launch { if (calm) back = 0f else animate(back, 0f, animationSpec = Motion.glide()) { value, _ -> back = value } }
             try {
                 events.collect { if (!calm) back = it.progress }
                 latestOnOpen()
@@ -143,8 +168,16 @@ internal fun ChatDeck(
         }
 
         val backdrop = Ink.Backdrop
+        val beside by remember { derivedStateOf { edge.value >= 1f } }
+        val lead = remember(peek) { { if (edge.value >= 1f) 0f else peek * edge.value } }
         if (listMade) Box(
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(if (beside) maxWidth - PEEK else maxWidth)
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                .layout { measurable, limits ->
+                    // Laid out once for the whole way: from there on what stands at the left only slides, see [leading].
+                    val room = limits.maxWidth - if (beside) peek.roundToInt() else 0
+                    val placed = measurable.measure(limits.copy(minWidth = room, maxWidth = room))
+                    layout(room, placed.height) { placed.place(0, 0) }
+                }
                 .graphicsLayer {
                     val behind = 1f - (offset.value / range).coerceIn(0f, 1f)
                     translationX = behind * size.width * 0.14f
@@ -159,7 +192,7 @@ internal fun ChatDeck(
                     if (behind > 0f) drawRect(backdrop.copy(alpha = behind * 0.7f))
                 }
                 .then(if (open && !covered) Modifier else Modifier.clearAndSetSemantics { }),
-        ) { list() }
+        ) { CompositionLocalProvider(LocalListLead provides lead) { list() } }
         if (cardMade) {
             val latestOpen by rememberUpdatedState(open)
             val canvas = Ink.Canvas
@@ -209,10 +242,13 @@ internal fun ChatDeck(
                     .then(if (covered || (open && !resumable)) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
                 CompositionLocalProvider(LocalDeckMoving provides moving) { card() }
-                if (open && resumable) Box(
-                    Modifier.fillMaxSize().then(if (Ink.dark) Modifier.border(1.dp, hairline, RoundedCornerShape(CARD_CORNER)) else Modifier)
-                        .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onResume)
-                        .semantics { contentDescription = resumeLabel },
+                val press = remember { MutableInteractionSource() }
+                // The edge's line stays while the card leaves; only what can be brought back answers a tap.
+                if (open) Box(
+                    Modifier.fillMaxSize().then(if (Ink.dark) Modifier.border(1.dp, hairline, RoundedCornerShape(CARD_CORNER)) else Modifier).then(
+                        if (resumable) Modifier.clickable(press, indication = null, role = Role.Button, onClick = onResume).semantics { contentDescription = resumeLabel }
+                        else Modifier
+                    ),
                 )
             }
         }
@@ -241,7 +277,7 @@ internal fun Arriving(of: Any?, here: Boolean, waiting: @Composable () -> Unit, 
         snapshotFlow { moving.value }.first { !it }
         ready = true
     }
-    val shown by animateFloatAsState(if (ready) 1f else 0f, if (calm) snap() else tween(300, easing = LinearOutSlowInEasing), label = "arriving")
+    val shown by animateFloatAsState(if (ready) 1f else 0f, if (calm) snap() else Motion.glide(), label = "arriving")
     if (ready) Box(
         Modifier.fillMaxSize().graphicsLayer {
             alpha = shown

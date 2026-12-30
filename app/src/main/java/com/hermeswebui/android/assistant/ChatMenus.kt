@@ -656,7 +656,7 @@ internal fun SectionTitle(
         val button = androidx.compose.ui.semantics.Role.Button
         val foldLabel = stringResource(if (folded) R.string.chat_section_unfold else R.string.chat_section_fold)
         Row(
-            Modifier.heightIn(min = 44.dp).then(if (onFold != null) Modifier.clip(CircleShape).clickable(onClickLabel = foldLabel, role = button, onClick = onFold) else Modifier),
+            Modifier.leading().heightIn(min = 44.dp).then(if (onFold != null) Modifier.clip(CircleShape).clickable(onClickLabel = foldLabel, role = button, onClick = onFold) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, style = InkType.Label.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)

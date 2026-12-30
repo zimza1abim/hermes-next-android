@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Motion.quick, which is the same curve in two thirds of the time. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="330" android:interpolator="@anim/glide">
+    <scale android:fromXScale="0.92" android:fromYScale="0.92" android:pivotX="50%" android:pivotY="50%" android:toXScale="1" android:toYScale="1" />
+    <alpha android:fromAlpha="0" android:toAlpha="1" />
+</set>

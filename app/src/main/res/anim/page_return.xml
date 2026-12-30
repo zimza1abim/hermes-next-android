@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The screen before, coming back from under the one that leaves. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:duration="500" android:interpolator="@anim/glide">
+    <translate android:fromXDelta="-16%p" android:toXDelta="0" />
+    <alpha android:fromAlpha="0.5" android:toAlpha="1" />
+</set>

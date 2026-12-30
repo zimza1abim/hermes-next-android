@@ -43,3 +43,6 @@ Nothing open.
 | QA-002 | 2026-12-30 | Tests | Device tests that expected how the app was before (one settings store per test, no call service, the page as home) follow how it is now. |
 | UX-012 | 2026-12-30 | Appearance | Light or dark can be picked for the app, in the theme page and in Settings, or left to the phone. |
 | UX-013 | 2026-12-30 | Native chats | The rows that opened the web page are gone from the chats' menu and from a chat, and so is the switch that made it the home. |
+| UX-014 | 2026-12-30 | Native chats | Everything moves in one of three ways (`Motion.kt`): screens, cards, pages, sheets and lists, small parts, and what is under the finger. Before, each screen had timings of its own. |
+| BUG-075 | 2026-12-30 | Native chats | Home made the list jump under the conversation's edge in one frame. The list now takes the room as the edge leaves it, and no bot lights up on the way past it. |
+| BUG-076 | 2026-12-30 | Performance | A page that took long to build turned up in the middle of its way. A late frame now holds the movement up instead of skipping it. |

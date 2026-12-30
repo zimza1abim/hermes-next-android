@@ -1,0 +1,91 @@
+package com.hermeswebui.android.assistant
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import com.google.common.collect.Range
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.hermeswebui.android.R
+import org.junit.Rule
+import org.junit.Test
+
+/** Home puts the conversation's edge away and brings the whole list to its top. The bots and chats here are made up; there is no server. */
+class HomeMotionTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val chats = MadeUpChats()
+
+    private fun show() {
+        compose.setContent { chats.Screen() }
+        compose.waitForIdle()
+    }
+
+    /** Whether [text] is on the page that shows; the one beside it may be built already and have the same chats. */
+    private fun shows(text: String): Boolean {
+        val width = compose.onRoot().fetchSemanticsNode().size.width
+        return compose.onAllNodesWithText(text).fetchSemanticsNodes().any { it.boundsInRoot.run { left >= 0 && right in 1f..width.toFloat() && height > 0 } }
+    }
+
+    private fun button(label: Int) = compose.onNodeWithContentDescription(compose.activity.getString(label))
+    private fun left(label: Int) = button(label).fetchSemanticsNode().boundsInRoot.left
+
+    /** Where [of] is in each frame after [act]. */
+    private fun frames(act: () -> Unit, of: () -> Float): List<Float> {
+        compose.mainClock.autoAdvance = false
+        val places = mutableListOf(of())
+        act()
+        repeat(60) {
+            compose.mainClock.advanceTimeByFrame()
+            places += of()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        return places
+    }
+
+    @Test
+    fun theListGrowsIntoTheRoomTheConversationLeaves() {
+        show()
+        val peeks = with(compose.density) { 60.dp.toPx() }
+        val add = left(R.string.chat_action_new)
+        val places = frames({ button(R.string.chat_action_home).performClick() }) { left(R.string.chat_action_search) }
+        assertThat(places.first() - places.last()).isWithin(2f).of(peeks)
+        // Never a jump: at its fastest a glide makes a tenth of the way in a frame, and it never turns back.
+        places.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("frame $i of $places").that(a - b).isIn(Range.closed(-1f, peeks * 0.15f)) }
+        assertThat(left(R.string.chat_action_new)).isWithin(1f).of(add)
+    }
+
+    @Test
+    fun fromFarDownTheWholeListComesBackToItsTop() {
+        show()
+        repeat(4) { compose.onRoot().performTouchInput { swipeUp(durationMillis = 120) } }
+        compose.waitForIdle()
+        assertThat(shows("가짜 대화 0")).isFalse()
+        button(R.string.chat_action_home).performClick()
+        compose.waitForIdle()
+        assertThat(shows("가짜 대화 0") && shows("가짜 대화 1")).isTrue()
+    }
+
+    @Test
+    fun fromABotTheWholeListComesInAtItsTopAndNoOtherBotLightsUpOnTheWay() {
+        show()
+        compose.onRoot().performTouchInput { swipeUp(durationMillis = 120) }
+        compose.waitForIdle()
+        compose.onNodeWithText("솔").performClick()
+        compose.waitForIdle()
+        assertThat(chats.tabs).containsExactly("sol")
+        button(R.string.chat_action_home).performClick()
+        compose.waitForIdle()
+        assertThat(chats.tabs).containsExactly("sol", ChatsView.ALL).inOrder()
+        assertThat(shows("가짜 대화 0") && shows("가짜 대화 1")).isTrue()
+    }
+}

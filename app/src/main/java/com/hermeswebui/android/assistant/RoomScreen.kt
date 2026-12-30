@@ -1,33 +1,8 @@
 package com.hermeswebui.android.assistant
 
-import androidx.compose.runtime.key
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.clickable
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,42 +11,60 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.CompositionLocalProvider
 import com.hermeswebui.android.R
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material3.Icon
+import kotlinx.coroutines.launch
 
 internal class RoomActions(
     val onBack: () -> Unit,
@@ -125,6 +118,7 @@ internal fun RoomPane(
     val pending = state.pending
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val calm = LocalCalmMotion.current
     var follow by remember(view?.room?.id) { mutableStateOf(true) }
     var unseen by remember(view?.room?.id) { mutableStateOf(false) }
     var previousCount by remember(view?.room?.id) { mutableIntStateOf(0) }
@@ -144,7 +138,8 @@ internal fun RoomPane(
         val last = total + work.size - 1
         if (last >= 0) {
             if (follow || previousCount == 0) {
-                list.animateScrollToItem(last)
+                // A group just opened is at its end already; what is written then comes in from there.
+                if (previousCount == 0) list.scrollToItem(last) else list.glideToEnd(calm, reading = true)
                 unseen = false
             } else if (total > previousCount) {
                 unseen = true
@@ -202,16 +197,16 @@ internal fun RoomPane(
                 items(work, key = { "w${it.memberId}" }, contentType = { "work" }) { WorkItem(it, roster, avatar) }
             } }
         }
-        if (!follow && total > 0) Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding()), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding()), contentAlignment = Alignment.BottomCenter) { AnimatedVisibility(!follow && total > 0, enter = Motion.rise(calm), exit = Motion.sink(calm)) {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 JumpToLatest(stringResource(if (unseen) R.string.room_jump_latest else R.string.room_jump_bottom), unseen = unseen) {
                     follow = true
                     unseen = false
                     val last = total + work.size - 1
-                    if (last >= 0) scope.launch { list.animateScrollToItem(last) }
+                    if (last >= 0) scope.launch { list.glideToEnd(calm, reading = true) }
                 }
             }
-        }
+        } }
     } }
 }
 
@@ -364,8 +359,8 @@ private fun MentionMenu(faces: List<RoomFace?>, avatar: (String) -> ImageBitmap?
     val calm = LocalCalmMotion.current
     AnimatedVisibility(
         visible = faces.isNotEmpty(),
-        enter = if (calm) EnterTransition.None else fadeIn(tween(120)) + expandVertically(tween(180), expandFrom = Alignment.Bottom),
-        exit = if (calm) ExitTransition.None else fadeOut(tween(100)) + shrinkVertically(tween(140), shrinkTowards = Alignment.Bottom),
+        enter = Motion.unfold(calm),
+        exit = Motion.fold(calm),
     ) {
         Column(
             Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 6.dp).fillMaxWidth().floating(BlockShape)

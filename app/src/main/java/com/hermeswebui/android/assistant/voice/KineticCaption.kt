@@ -5,11 +5,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,12 +51,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hermeswebui.android.assistant.HermesFonts
 import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.HermesFonts
 import com.hermeswebui.android.assistant.InkType
+import com.hermeswebui.android.assistant.Motion
 import com.hermeswebui.android.assistant.StringResolver
 
 enum class CaptionRole { PAST, USER, USER_LIVE, BOT, BOT_LIVE, BOT_CUT, NOTICE, CHIP, HINT }
@@ -195,9 +197,9 @@ private fun CaptionStack(items: List<CaptionItem>, revealedChars: () -> Int, cal
             Box(
                 Modifier
                     .animateItem(
-                        fadeInSpec = tween(220),
-                        placementSpec = spring(dampingRatio = 1f, stiffness = 300f),
-                        fadeOutSpec = tween(160),
+                        fadeInSpec = Motion.quick(),
+                        placementSpec = Motion.glide(IntOffset.VisibilityThreshold),
+                        fadeOutSpec = Motion.quick(),
                     )
                     .padding(
                         top = when (item.role) {
@@ -233,8 +235,8 @@ private fun CaptionLine(item: CaptionItem, revealedChars: () -> Int, calm: Boole
         CaptionRole.HINT -> type.hint.value to CallTokens.CaptionHint
         CaptionRole.CHIP -> 0f to Color.Transparent
     }
-    val animSize by animateFloatAsState(sizeSp, spring(dampingRatio = 1f, stiffness = 300f), label = "capSize")
-    val animColor by animateColorAsState(color, tween(260), label = "capColor")
+    val animSize by animateFloatAsState(sizeSp, Motion.glide(), label = "capSize")
+    val animColor by animateColorAsState(color, Motion.quick(), label = "capColor")
     val style = base.copy(
         fontSize = animSize.sp,
         lineHeight = (animSize * 1.26f).sp,

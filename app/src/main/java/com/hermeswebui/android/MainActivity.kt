@@ -3,6 +3,7 @@ package com.hermeswebui.android
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.DownloadManager
 import android.app.AlertDialog
 import android.app.NotificationChannel
@@ -397,10 +398,24 @@ class MainActivity : ComponentActivity() {
     /** Settings was closed: back to where it was opened from. */
     private fun leaveSettings() {
         if (!settingsOnly) return viewModel.closeSettings()
+        // Opened from the chats, they are still there: this screen leaves over them the way it came.
+        if (chatsUnderneath()) {
+            handedOff = true
+            return finish()
+        }
         goNative()
         @Suppress("DEPRECATION")
-        overridePendingTransition(R.anim.chats_return, R.anim.settings_leave)
+        overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
     }
+
+    /** Whether the task this screen is in began with the chats. */
+    private fun chatsUnderneath(): Boolean = runCatching {
+        val here = taskId
+        getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo }.any { task ->
+            @Suppress("DEPRECATION")
+            task?.id == here && task.baseActivity?.className == ChatActivity::class.java.name
+        }
+    }.getOrDefault(false)
 
     /** Another server was picked in Settings: its page is needed to sign in, and hands over once it connects. */
     private fun showPageForServer() {

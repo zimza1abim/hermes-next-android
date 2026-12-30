@@ -1,11 +1,6 @@
 package com.hermeswebui.android.assistant.voice
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,14 +32,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.stringResource
 import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.InkType
+import com.hermeswebui.android.assistant.Motion
+import com.hermeswebui.android.assistant.rememberCalmMotion
 import com.hermeswebui.android.assistant.rememberStringResolver
 import kotlinx.coroutines.delay
 
@@ -61,10 +58,11 @@ fun CallBarHost(modifier: Modifier = Modifier) {
         // 종료된 통화도 1.4초는 보여 준다(통화 화면과 같은 시간).
         if (phase is VoicePhase.Ended) { delay(1_400); visible = false }
     }
+    val calm = rememberCalmMotion()
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + expandVertically(spring(dampingRatio = 0.86f, stiffness = 380f)),
-        exit = fadeOut() + shrinkVertically(),
+        enter = Motion.unfold(calm),
+        exit = Motion.fold(calm),
         modifier = modifier,
     ) {
         CallBar(c, state)

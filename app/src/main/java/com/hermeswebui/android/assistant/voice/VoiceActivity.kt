@@ -15,8 +15,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,9 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
 import com.hermeswebui.android.assistant.AssistantController
 import com.hermeswebui.android.assistant.ChatActivity
+import com.hermeswebui.android.assistant.Motion
 import kotlinx.coroutines.launch
 
 /**
@@ -99,8 +102,11 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
             val palette = remember(accent) { AuraPalette.fromAccent(accent).also { controller.palette = it } }
             val calm = remember { VoiceTokens.calmMotion(context) }
             val scope = rememberCoroutineScope()
-            val collapse = remember { CallCollapse(startCollapsed = fromBar) }
-            LaunchedEffect(Unit) { if (fromBar) collapse.progress.snapTo(0f) }
+            // Out of the strip it grows back to the screen it was folded from; a screen Android rebuilt is just there.
+            val unfolds = fromBar && !calm && savedInstanceState == null
+            val collapse = remember { CallCollapse(startCollapsed = unfolds) }
+            LaunchedEffect(Unit) { if (unfolds) collapse.expand() }
+            var entered by remember { mutableStateOf(fromBar) }
             val view = androidx.compose.ui.platform.LocalView.current
 
             // 상태 전환의 진동: 연결되면 한 번, 오류면 두 번, Hermes가 확인하면 짧게. 봇이 말을 마칠 때마다 듣기로
@@ -122,6 +128,9 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
             LaunchedEffect(hungUp) {
                 if (hungUp) {
                     kotlinx.coroutines.delay(1_400)
+                    // Down the way it came up.
+                    entered = false
+                    if (!calm) kotlinx.coroutines.delay(Motion.GLIDE_MS)
                     finish()
                 }
             }
@@ -167,7 +176,6 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
 
             // The call rises from the bottom, the way a call screen takes over a phone. Returning from the
             // strip, it is already the right place, so it does not rise again.
-            var entered by remember { mutableStateOf(fromBar) }
             LaunchedEffect(Unit) { entered = true }
 
             CollapseHost(
@@ -177,7 +185,8 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
                 AnimatedVisibility(
                     visible = entered,
                     enter = if (fromBar) androidx.compose.animation.EnterTransition.None
-                    else slideInVertically(spring(dampingRatio = 0.82f, stiffness = 260f)) { it },
+                    else slideInVertically(Motion.glide(IntOffset.VisibilityThreshold)) { it },
+                    exit = if (calm) androidx.compose.animation.ExitTransition.None else slideOutVertically(Motion.glide(IntOffset.VisibilityThreshold)) { it },
                 ) {
                     VoiceCallScreen(
                         state = state,

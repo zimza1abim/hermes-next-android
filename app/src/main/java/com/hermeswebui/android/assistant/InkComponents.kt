@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -37,6 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
+import com.hermeswebui.android.R
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -84,7 +87,7 @@ internal fun Modifier.floating(shape: Shape, elevation: Dp = 10.dp): Modifier =
 @Composable
 internal fun pressScale(source: MutableInteractionSource): Float {
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, spring(dampingRatio = 0.6f, stiffness = 900f), label = "press")
+    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, Motion.touch(0.001f), label = "press")
     return scale
 }
 
@@ -170,8 +173,8 @@ internal fun RowPill(label: String, icon: ImageVector? = null, good: Boolean = f
 /** An on/off switch; the row around it is what is tapped. */
 @Composable
 internal fun InkToggle(on: Boolean) {
-    val track by animateColorAsState(if (on) Ink.Primary else Ink.FillStrong, label = "track")
-    val x = animateDpAsState(if (on) 20.dp else 0.dp, spring(dampingRatio = 0.75f, stiffness = 700f), label = "thumb")
+    val track by animateColorAsState(if (on) Ink.Primary else Ink.FillStrong, Motion.quick(), label = "track")
+    val x = animateDpAsState(if (on) 20.dp else 0.dp, Motion.touch(), label = "thumb")
     Box(Modifier.size(width = 50.dp, height = 30.dp).clip(CircleShape).background(track).padding(3.dp)) {
         Box(Modifier.offset { IntOffset(x.value.roundToPx(), 0) }.size(24.dp).clip(CircleShape).background(if (on) Ink.OnPrimary else Color.White))
     }
@@ -237,6 +240,9 @@ internal fun InkSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.()
         tonalElevation = 0.dp,
         dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 14.dp).size(width = 36.dp, height = 5.dp).clip(CircleShape).background(Ink.FillStrong)) },
     ) {
+        // Dragged or tapped away it slides out by itself. Closed by what was picked in it, its window fades instead of vanishing.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setWindowAnimations(R.style.Motion_HermesSheet) }
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), content = content)
     }
 }

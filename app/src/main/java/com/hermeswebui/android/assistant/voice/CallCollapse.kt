@@ -1,7 +1,6 @@
 package com.hermeswebui.android.assistant.voice
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
@@ -19,14 +18,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.lerp
+import com.hermeswebui.android.assistant.Motion
 
 /** 0 = 전체 화면, 1 = 띠. */
 @Stable
 class CallCollapse(startCollapsed: Boolean) {
     val progress = Animatable(if (startCollapsed) 1f else 0f)
 
-    suspend fun collapse() = progress.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 420f))   // 약 380ms
-    suspend fun expand() = progress.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 380f))
+    suspend fun collapse() = progress.animateTo(1f, Motion.glide(0.001f))
+    suspend fun expand() = progress.animateTo(0f, Motion.glide(0.001f))
 }
 
 /** 전체 화면 사각형 → 띠 사각형(상태바+10, 좌우 16, 높이 56, 반경 28)으로 보간한 둥근 모양. */
