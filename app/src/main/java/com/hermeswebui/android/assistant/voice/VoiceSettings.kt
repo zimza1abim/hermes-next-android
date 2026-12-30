@@ -1,5 +1,10 @@
 package com.hermeswebui.android.assistant.voice
 
+enum class VoiceGender(val label: String) { FEMALE("여성"), MALE("남성"), NEUTRAL("중성") }
+
+/** Who a Korean voice sounds like, as Google describes it. */
+data class KoreanVoice(val gender: VoiceGender, val age: Int, val busan: Boolean = false)
+
 /**
  * The voices the app offers — the ones `tools/spike_04_voices.py` measured changing the audio on the
  * free key. An unknown name still returns audio, so a free-text field would lie about which voice the
@@ -8,8 +13,11 @@ package com.hermeswebui.android.assistant.voice
  * Numbers are the final sweep's median F0 (`tools/spike_04_report.txt`), ordered high to low. `Iapetus`
  * is absent on purpose: its timbre fingerprint matched Fenrir's, so it is a fallback, not a voice. The
  * settings screen shows a coarse band rather than the Hz, because F0 moves 10-20 Hz between runs.
+ *
+ * Those with [korean] are from Google's own list (`GET /v1beta/voices?type=prebuilt`, 2026-12-30): every
+ * Korean female and neutral voice, and five male ones. Only some models have them ([LiveModel.koreanVoices]).
  */
-enum class Voice(val id: String, val label: String, val pitchHz: Int) {
+enum class Voice(val id: String, val label: String, val pitchHz: Int = 0, val korean: KoreanVoice? = null) {
     ACHERNAR("Achernar", "아케르나르", 274),
     LAOMEDEIA("Laomedeia", "라오메데이아", 233),
     DESPINA("Despina", "데스피나", 220),
@@ -38,22 +46,98 @@ enum class Voice(val id: String, val label: String, val pitchHz: Int) {
     ALGIEBA("Algieba", "알기에바", 116),
     ALNILAM("Alnilam", "알닐람", 108),
     SADALTAGER("Sadaltager", "사달타거", 97),
-    ALGENIB("Algenib", "알게니브", 75);
+    ALGENIB("Algenib", "알게니브", 75),
 
-    /** Three coarse bands, which is as much as a measurement supports on a phone speaker. */
-    val range: String get() = when {
+    KO_ASSISTANT_2("ko-kr-assistant-2", "비서 1", korean = KoreanVoice(VoiceGender.FEMALE, 34, busan = true)),
+    KO_ASSISTANT_3("ko-kr-assistant-3", "비서 2", korean = KoreanVoice(VoiceGender.FEMALE, 26)),
+    KO_ASSISTANT_6("ko-kr-assistant-6", "비서 3", korean = KoreanVoice(VoiceGender.FEMALE, 51, busan = true)),
+    KO_ASSISTANT_7("ko-kr-assistant-7", "비서 4", korean = KoreanVoice(VoiceGender.FEMALE, 44)),
+    KO_ASSISTANT_9("ko-kr-assistant-9", "비서 5", korean = KoreanVoice(VoiceGender.FEMALE, 44)),
+    KO_ASSISTANT_11("ko-kr-assistant-11", "비서 6", korean = KoreanVoice(VoiceGender.FEMALE, 44)),
+    KO_CSAGENT_1("ko-kr-csagent-1", "상담원 1", korean = KoreanVoice(VoiceGender.FEMALE, 29)),
+    KO_CSAGENT_3("ko-kr-csagent-3", "상담원 2", korean = KoreanVoice(VoiceGender.FEMALE, 57)),
+    KO_CSAGENT_5("ko-kr-csagent-5", "상담원 3", korean = KoreanVoice(VoiceGender.FEMALE, 43)),
+    KO_CSAGENT_7("ko-kr-csagent-7", "상담원 4", korean = KoreanVoice(VoiceGender.FEMALE, 53)),
+    KO_CSAGENT_9("ko-kr-csagent-9", "상담원 5", korean = KoreanVoice(VoiceGender.FEMALE, 33)),
+    KO_CSAGENT_10("ko-kr-csagent-10", "상담원 6", korean = KoreanVoice(VoiceGender.FEMALE, 26)),
+    KO_CONCIERGE_1("ko-kr-concierge-1", "안내원 1", korean = KoreanVoice(VoiceGender.FEMALE, 36)),
+    KO_CONCIERGE_4("ko-kr-concierge-4", "안내원 2", korean = KoreanVoice(VoiceGender.FEMALE, 25)),
+    KO_CONCIERGE_5("ko-kr-concierge-5", "안내원 3", korean = KoreanVoice(VoiceGender.FEMALE, 55)),
+    KO_CONCIERGE_8("ko-kr-concierge-8", "안내원 4", korean = KoreanVoice(VoiceGender.FEMALE, 59)),
+    KO_CONCIERGE_11("ko-kr-concierge-11", "안내원 5", korean = KoreanVoice(VoiceGender.FEMALE, 50)),
+    KO_CONCIERGE_12("ko-kr-concierge-12", "안내원 6", korean = KoreanVoice(VoiceGender.FEMALE, 49)),
+    KO_PODCASTER_1("ko-kr-podcaster-1", "진행자 1", korean = KoreanVoice(VoiceGender.FEMALE, 36)),
+    KO_PODCASTER_4("ko-kr-podcaster-4", "진행자 2", korean = KoreanVoice(VoiceGender.FEMALE, 41)),
+    KO_PODCASTER_5("ko-kr-podcaster-5", "진행자 3", korean = KoreanVoice(VoiceGender.FEMALE, 41)),
+    KO_PODCASTER_6("ko-kr-podcaster-6", "진행자 4", korean = KoreanVoice(VoiceGender.FEMALE, 31)),
+    KO_PODCASTER_7("ko-kr-podcaster-7", "진행자 5", korean = KoreanVoice(VoiceGender.FEMALE, 36)),
+    KO_PODCASTER_12("ko-kr-podcaster-12", "진행자 6", korean = KoreanVoice(VoiceGender.FEMALE, 43)),
+    KO_STORYTELLER_2("ko-kr-storyteller-2", "이야기꾼 1", korean = KoreanVoice(VoiceGender.FEMALE, 60)),
+    KO_STORYTELLER_4("ko-kr-storyteller-4", "이야기꾼 2", korean = KoreanVoice(VoiceGender.FEMALE, 27)),
+    KO_STORYTELLER_6("ko-kr-storyteller-6", "이야기꾼 3", korean = KoreanVoice(VoiceGender.FEMALE, 25)),
+    KO_STORYTELLER_7("ko-kr-storyteller-7", "이야기꾼 4", korean = KoreanVoice(VoiceGender.FEMALE, 30)),
+    KO_STORYTELLER_9("ko-kr-storyteller-9", "이야기꾼 5", korean = KoreanVoice(VoiceGender.FEMALE, 45)),
+    KO_STORYTELLER_11("ko-kr-storyteller-11", "이야기꾼 6", korean = KoreanVoice(VoiceGender.FEMALE, 26)),
+    KO_TRAINING_1("ko-kr-training-1", "강사 1", korean = KoreanVoice(VoiceGender.FEMALE, 51)),
+    KO_TRAINING_3("ko-kr-training-3", "강사 2", korean = KoreanVoice(VoiceGender.FEMALE, 26)),
+    KO_TRAINING_6("ko-kr-training-6", "강사 3", korean = KoreanVoice(VoiceGender.FEMALE, 37)),
+    KO_TRAINING_7("ko-kr-training-7", "강사 4", korean = KoreanVoice(VoiceGender.FEMALE, 37)),
+    KO_TRAINING_8("ko-kr-training-8", "강사 5", korean = KoreanVoice(VoiceGender.FEMALE, 42)),
+    KO_TRAINING_9("ko-kr-training-9", "강사 6", korean = KoreanVoice(VoiceGender.FEMALE, 37)),
+    KO_TRAINING_10("ko-kr-training-10", "강사 7", korean = KoreanVoice(VoiceGender.NEUTRAL, 31)),
+    KO_TUTOR_2("ko-kr-tutor-2", "선생님 1", korean = KoreanVoice(VoiceGender.FEMALE, 49, busan = true)),
+    KO_TUTOR_3("ko-kr-tutor-3", "선생님 2", korean = KoreanVoice(VoiceGender.FEMALE, 33)),
+    KO_TUTOR_5("ko-kr-tutor-5", "선생님 3", korean = KoreanVoice(VoiceGender.FEMALE, 43)),
+    KO_TUTOR_7("ko-kr-tutor-7", "선생님 4", korean = KoreanVoice(VoiceGender.FEMALE, 26)),
+    KO_TUTOR_8("ko-kr-tutor-8", "선생님 5", korean = KoreanVoice(VoiceGender.FEMALE, 33)),
+    KO_TUTOR_10("ko-kr-tutor-10", "선생님 6", korean = KoreanVoice(VoiceGender.FEMALE, 34)),
+    KO_TECHAGENT_1("ko-kr-techagent-1", "기술 상담 1", korean = KoreanVoice(VoiceGender.FEMALE, 43)),
+    KO_TECHAGENT_4("ko-kr-techagent-4", "기술 상담 2", korean = KoreanVoice(VoiceGender.FEMALE, 25, busan = true)),
+    KO_TECHAGENT_7("ko-kr-techagent-7", "기술 상담 3", korean = KoreanVoice(VoiceGender.FEMALE, 43)),
+    KO_TECHAGENT_8("ko-kr-techagent-8", "기술 상담 4", korean = KoreanVoice(VoiceGender.FEMALE, 49)),
+    KO_TECHAGENT_10("ko-kr-techagent-10", "기술 상담 5", korean = KoreanVoice(VoiceGender.FEMALE, 52, busan = true)),
+    KO_TECHAGENT_12("ko-kr-techagent-12", "기술 상담 6", korean = KoreanVoice(VoiceGender.FEMALE, 42)),
+    KO_ADVISOR_2("ko-kr-advisor-2", "전문가 1", korean = KoreanVoice(VoiceGender.FEMALE, 35)),
+    KO_ADVISOR_4("ko-kr-advisor-4", "전문가 2", korean = KoreanVoice(VoiceGender.FEMALE, 42)),
+    KO_ADVISOR_6("ko-kr-advisor-6", "전문가 3", korean = KoreanVoice(VoiceGender.FEMALE, 39)),
+    KO_ADVISOR_7("ko-kr-advisor-7", "전문가 4", korean = KoreanVoice(VoiceGender.FEMALE, 44)),
+    KO_ADVISOR_9("ko-kr-advisor-9", "전문가 5", korean = KoreanVoice(VoiceGender.FEMALE, 32)),
+    KO_COMMERCIAL_1("ko-kr-commercial-1", "광고 1", korean = KoreanVoice(VoiceGender.FEMALE, 36)),
+    KO_COMMERCIAL_3("ko-kr-commercial-3", "광고 2", korean = KoreanVoice(VoiceGender.FEMALE, 60)),
+    KO_COMMERCIAL_6("ko-kr-commercial-6", "광고 3", korean = KoreanVoice(VoiceGender.FEMALE, 29)),
+    KO_COMMERCIAL_9("ko-kr-commercial-9", "광고 4", korean = KoreanVoice(VoiceGender.FEMALE, 21, busan = true)),
+    KO_COMMERCIAL_11("ko-kr-commercial-11", "광고 5", korean = KoreanVoice(VoiceGender.FEMALE, 37)),
+    KO_COMMERCIAL_12("ko-kr-commercial-12", "광고 6", korean = KoreanVoice(VoiceGender.FEMALE, 23)),
+    KO_STORYTELLER_3("ko-kr-storyteller-3", "이야기꾼 7", korean = KoreanVoice(VoiceGender.MALE, 23)),
+    KO_STORYTELLER_8("ko-kr-storyteller-8", "이야기꾼 8", korean = KoreanVoice(VoiceGender.MALE, 33)),
+    KO_STORYTELLER_12("ko-kr-storyteller-12", "이야기꾼 9", korean = KoreanVoice(VoiceGender.MALE, 49)),
+    KO_TUTOR_9("ko-kr-tutor-9", "선생님 7", korean = KoreanVoice(VoiceGender.MALE, 38)),
+    KO_ADVISOR_1("ko-kr-advisor-1", "전문가 6", korean = KoreanVoice(VoiceGender.MALE, 38));
+
+    /** Who it sounds like, or three coarse bands, which is as much as a measurement supports on a phone speaker. */
+    val detail: String get() = when {
+        korean != null -> "${korean.gender.label} · ${korean.age / 10 * 10}대" + if (korean.busan) " · 부산말" else ""
         pitchHz >= 185 -> "높은 편"
         pitchHz >= 140 -> "중간"
         else -> "낮은 편"
     }
 
-    val female: Boolean get() = pitchHz >= 185
+    /** This voice, or for a model without it the nearest one every model has: an unknown name is spoken in just any voice, or not at all. */
+    fun on(model: LiveModel): Voice = when {
+        korean == null || model.koreanVoices -> this
+        korean.gender == VoiceGender.MALE -> CHARON
+        else -> DEFAULT
+    }
 
     companion object {
         /** Null for a name the server does not offer; the settings screen never lets one be typed. */
         fun fromId(id: String?): Voice? = entries.firstOrNull { it.id == id }
 
         val DEFAULT: Voice = KORE
+
+        /** The voices every model has, and the Korean ones. */
+        val COMMON: List<Voice> = entries.filter { it.korean == null }
+        val KOREAN: List<Voice> = entries.filter { it.korean != null }
 
         /** The six the plan verified first, kept for the settings screen's short list. */
         val VERIFIED: List<Voice> = listOf(KORE, ZEPHYR, LEDA, AOEDE, CHARON, PUCK)
@@ -111,9 +195,11 @@ enum class LiveModel(
     val takesHistory: Boolean = true,
     /** `thinkingConfig.thinkingLevel`, for a model that will not start without one. */
     val thinking: String? = null,
+    /** Speaks with [Voice.KOREAN]. 3.8 Live took their names and used another voice. */
+    val koreanVoices: Boolean = false,
 ) {
     GEMINI_LIVE_1("gemini-live-1", "Live 1", takesHistory = false),
-    GEMINI_4_LIVE("gemini-4-live", "4 Live"),
+    GEMINI_4_LIVE("gemini-4-live", "4 Live", koreanVoices = true),
     GEMINI_3_8_LIVE("gemini-3.8-live", "3.8 Live"),
     GEMINI_3_8_THINKING("gemini-3.8-live-extended-thinking", "3.8 Live 추론", thinking = "low"),
     GEMINI_3_1_FLASH("gemini-3.1-flash-live-preview", "3.1 Flash Live");
@@ -191,8 +277,11 @@ data class VoiceSettings(
     fun nameFor(bot: String?): String? =
         bot?.trim()?.takeIf { it.isNotBlank() } ?: assistantName.trim().takeIf { it.isNotBlank() }
 
-    /** The voice this bot is called with; the override wins, otherwise the app-wide setting. */
-    fun voiceFor(bot: String?): Voice = bot?.let { perBot[it]?.voice } ?: voice
+    /** The voice picked for this bot; the override wins, otherwise the app-wide setting. */
+    fun pickedFor(bot: String?): Voice = bot?.let { perBot[it]?.voice } ?: voice
+
+    /** The voice this bot is called with: the picked one, as far as [model] has it. */
+    fun voiceFor(bot: String?): Voice = pickedFor(bot).on(model)
 
     /** The tone this bot is called with. */
     fun personaFor(bot: String?): Persona = bot?.let { perBot[it]?.persona } ?: persona

@@ -128,10 +128,39 @@ class PersonaTest {
         // that produced no distinct voice is not in the list.
         // The final sweep (spike_04_report.txt): 29 names changed the audio; Iapetus matched Fenrir and
         // the invalid name produced no voice of its own.
-        assertThat(Voice.entries).hasSize(29)
+        assertThat(Voice.COMMON).hasSize(29)
         assertThat(Voice.entries.map { it.id }).containsAtLeast("Kore", "Zephyr", "Leda", "Aoede", "Charon", "Puck")
         assertThat(Voice.entries.map { it.id }).doesNotContain("NoSuchVoiceXYZ")
         assertThat(Voice.entries.map { it.id }).doesNotContain("Iapetus")
+    }
+
+    @Test
+    fun `the Korean voices are every female and neutral one and five male ones, each told apart by its name`() {
+        assertThat(Voice.KOREAN.groupingBy { it.korean!!.gender }.eachCount())
+            .containsExactly(VoiceGender.FEMALE, 59, VoiceGender.NEUTRAL, 1, VoiceGender.MALE, 5)
+        Voice.KOREAN.forEach { assertThat(it.id).matches("ko-kr-[a-z]+-\\d+") }
+        assertThat(Voice.entries.map { it.id }).containsNoDuplicates()
+        assertThat(Voice.entries.map { it.label }).containsNoDuplicates()
+        assertThat(Voice.fromId("ko-kr-assistant-2")!!.detail).isEqualTo("여성 · 30대 · 부산말")
+        assertThat(Voice.KORE.detail).isEqualTo("높은 편")
+    }
+
+    @Test
+    fun `a model without Korean voices is called with one it has, and the picked one is not forgotten`() {
+        val picked = VoiceSettings(
+            voice = Voice.KO_ASSISTANT_3, model = LiveModel.GEMINI_4_LIVE,
+            perBot = mapOf("atlas" to BotVoice(Voice.KO_TUTOR_9, Persona.DEFAULT), "nova" to BotVoice(Voice.PUCK, Persona.DEFAULT)),
+        )
+        assertThat(picked.voiceFor(null)).isEqualTo(Voice.KO_ASSISTANT_3)
+        assertThat(picked.voiceFor("atlas")).isEqualTo(Voice.KO_TUTOR_9)
+
+        LiveModel.entries.filterNot { it.koreanVoices }.also { assertThat(it).hasSize(4) }.forEach { model ->
+            val other = picked.copy(model = model)
+            assertThat(other.voiceFor(null)).isEqualTo(Voice.KORE)
+            assertThat(other.voiceFor("atlas")).isEqualTo(Voice.CHARON)
+            assertThat(other.voiceFor("nova")).isEqualTo(Voice.PUCK)
+            assertThat(other.pickedFor("atlas")).isEqualTo(Voice.KO_TUTOR_9)
+        }
     }
 
     @Test

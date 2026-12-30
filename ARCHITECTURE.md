@@ -174,6 +174,7 @@ act. Rules that were bugs once:
   ask for anything to be done again. `parse` reads it back, and records of earlier versions, for the card and for
   the next call. Its first line titles a new chat, so that is something the person said.
 - `LiveModel` holds what differs between models. A field a model does not know closes the connection (1007).
+- `Voice.on` swaps a Korean voice for a common one on a model without them; the picked one stays in the settings.
 
 ## Coordinator map
 

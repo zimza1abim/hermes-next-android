@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -122,7 +123,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
             fun pickPreset(preset: PersonaPreset) {
                 val bot = editingBot
                 val next = if (bot == null) settings.copy(persona = settings.persona.copy(preset = preset)) else {
-                    val voice = settings.perBot[bot]?.voice ?: settings.voice
+                    val voice = settings.pickedFor(bot)
                     settings.copy(perBot = settings.perBot + (bot to
                         BotVoice(voice, Persona(preset, settings.persona.warmth, settings.persona.custom))))
                 }
@@ -198,26 +199,6 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    item {
-                        Card {
-                            SectionTitle(stringResource(R.string.voice_settings_voice_title), stringResource(R.string.voice_settings_voice_subtitle))
-                            Text(stringResource(R.string.voice_settings_voice_count, Voice.entries.size, settings.voiceFor(editingBot).label),
-                                style = InkType.Meta)
-                        }
-                    }
-                    items(Voice.entries.chunked(2)) { pair ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            pair.forEach { voice ->
-                                VoiceCard(
-                                    voice = voice,
-                                    selected = settings.voiceFor(editingBot) == voice,
-                                    modifier = Modifier.weight(1f),
-                                ) { pickVoice(voice) }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
 
@@ -307,7 +288,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                                     if (bot == null) {
                                         save(settings.copy(persona = settings.persona.copy(warmth = warmth)))
                                     } else {
-                                        val voice = settings.perBot[bot]?.voice ?: settings.voice
+                                        val voice = settings.pickedFor(bot)
                                         val persona = (settings.perBot[bot]?.persona ?: settings.persona).copy(warmth = warmth)
                                         save(settings.copy(perBot = settings.perBot + (bot to BotVoice(voice, persona))))
                                     }
@@ -370,6 +351,23 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                         }
                     }
 
+                    // Last, since it is long: everything else stays within reach.
+                    item {
+                        Card {
+                            SectionTitle(stringResource(R.string.voice_settings_voice_title), stringResource(R.string.voice_settings_voice_subtitle))
+                            Text(stringResource(R.string.voice_settings_voice_count, if (settings.model.koreanVoices) Voice.entries.size else Voice.COMMON.size, settings.voiceFor(editingBot).label),
+                                style = InkType.Meta)
+                            if (!settings.model.koreanVoices) Text(stringResource(R.string.voice_settings_korean_hint, Voice.KOREAN.size), style = InkType.Meta)
+                        }
+                    }
+                    val chosen = settings.voiceFor(editingBot)
+                    if (settings.model.koreanVoices) {
+                        item(key = "korean") { VoiceGroup(R.string.voice_settings_korean_voices, Voice.KOREAN.size) }
+                        voices(Voice.KOREAN, chosen, ::pickVoice)
+                        item(key = "common") { VoiceGroup(R.string.voice_settings_common_voices, Voice.COMMON.size) }
+                    }
+                    voices(Voice.COMMON, chosen, ::pickVoice)
+
                     notice?.let { message ->
                         item { Text(message, style = InkType.Label, color = Ink.Text) }
                     }
@@ -423,6 +421,18 @@ private fun SectionTitle(title: String, detail: String? = null) {
 }
 
 @Composable
+private fun VoiceGroup(title: Int, count: Int) =
+    Text(stringResource(title, count), style = InkType.Label, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
+
+/** [voices] two to a row. */
+private fun LazyListScope.voices(voices: List<Voice>, chosen: Voice, onPick: (Voice) -> Unit) = items(voices.chunked(2), key = { it.first().id }) { pair ->
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        pair.forEach { voice -> VoiceCard(voice, selected = chosen == voice, modifier = Modifier.weight(1f)) { onPick(voice) } }
+        if (pair.size == 1) Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
 private fun VoiceCard(voice: Voice, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Press(onClick, voice.label, modifier = modifier) {
         Row(
@@ -442,7 +452,7 @@ private fun VoiceCard(voice: Voice, selected: Boolean, modifier: Modifier = Modi
                     maxLines = 1,
                 )
                 Text(
-                    voice.range,
+                    voice.detail,
                     style = InkType.Meta.copy(color = if (selected) Ink.OnPrimary.copy(alpha = 0.75f) else Ink.Muted),
                 )
             }

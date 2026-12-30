@@ -530,6 +530,9 @@
     <string name="voice_settings_model_subtitle">기본은 3.8 Live예요. 4 Live와 Live 1은 대답이 더 빨라요</string>
     <string name="voice_settings_voice_title">목소리</string>
     <string name="voice_settings_voice_subtitle">누르면 바로 들려드려요</string>
+    <string name="voice_settings_korean_hint">한국어 목소리 %1$d개는 모델을 4 Live로 고르면 나와요</string>
+    <string name="voice_settings_korean_voices">한국어 목소리 %1$d개</string>
+    <string name="voice_settings_common_voices">다른 목소리 %1$d개</string>
     <string name="voice_settings_voice_count">%1$d개 · 지금 %2$s</string>
     <string name="voice_settings_speed_title">말 속도</string>
     <string name="voice_settings_speed_subtitle">1.0이 기본 · 지금 %1$s</string>
