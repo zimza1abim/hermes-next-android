@@ -66,11 +66,20 @@ sealed interface AssistantFrame {
      * A reply chunk. [segment] and [offset] (UTF-16 units of the segment already sent) let a chunk the
      * server sends again be dropped.
      */
-    data class Delta(val sessionId: String, val text: String, val segment: Int?, val offset: Int?, val at: ReplayCursor? = null,
-        val generation: Int? = null) : AssistantFrame
+    data class Delta(override val sessionId: String, val text: String, val segment: Int?, val offset: Int?, override val at: ReplayCursor? = null,
+        val generation: Int? = null) : Streamed
 
+    /** A part of the running answer's stream, at its place in it. */
+    sealed interface Streamed : AssistantFrame {
+        val sessionId: String
+        val at: ReplayCursor?
+    }
     /** A tool call began or ended. An empty [id] is one the model is still writing down. */
-    data class Tool(val sessionId: String, val id: String, val name: String, val detail: String?, val running: Boolean) : AssistantFrame
+    data class Tool(override val sessionId: String, val id: String, val name: String, val detail: String?, val running: Boolean, val took: Double? = null, override val at: ReplayCursor? = null) : Streamed
+    /** A piece of what the model thinks, or the [whole] of it; empty when it only began to. */
+    data class Thinking(override val sessionId: String, val text: String, val whole: Boolean = false, override val at: ReplayCursor? = null) : Streamed
+    /** The server makes room in a long chat, or is done with it. */
+    data class Tidying(override val sessionId: String, val on: Boolean, override val at: ReplayCursor? = null) : Streamed
     data class Completed(val sessionId: String, val outcome: TurnOutcome, val text: String?, val error: String?) : AssistantFrame
 
     data class Request(val request: GatewayEvent.PromptRequest) : AssistantFrame
@@ -93,7 +102,7 @@ sealed interface AssistantFrame {
 data class ReplayCursor(val epoch: String, val seq: Long)
 
 /** The answer being written as `session.events.since` repeats it; [fromStart] when its beginning is in it. */
-data class Replay(val deltas: List<AssistantFrame.Delta>, val fromStart: Boolean, val tools: List<AssistantFrame.Tool> = emptyList())
+data class Replay(val frames: List<AssistantFrame.Streamed>, val fromStart: Boolean)
 
 /** One signed-in provider and the models it serves. */
 data class CatalogProvider(val slug: String, val name: String, val models: List<AssistantModel>)
@@ -147,34 +156,43 @@ object AssistantProtocol {
     fun replay(result: JSONObject?): Replay? {
         if (result == null || result.opt("snapshot_required") == true) return null
         val events = result.optJSONArray("events") ?: return null
-        val deltas = mutableListOf<AssistantFrame.Delta>()
-        val tools = mutableListOf<AssistantFrame.Tool>()
+        val frames = mutableListOf<AssistantFrame.Streamed>()
         var fromStart = false
         for (index in 0 until events.length()) {
             val event = events.optJSONObject(index) ?: continue
-            when (text(event, "type")) {
-                // The stream also holds the chat's earlier answers; only the last one is running.
-                "message.start" -> {
-                    deltas.clear()
-                    tools.clear()
-                    fromStart = true
-                }
-                "message.delta" -> delta(event)?.let(deltas::add)
-                else -> tool(event)?.let(tools::add)
-            }
+            // The stream also holds the chat's earlier answers; only the last one is running.
+            if (text(event, "type") == "message.start") {
+                frames.clear()
+                fromStart = true
+            } else streamed(event)?.let(frames::add)
         }
-        return Replay(deltas, fromStart, tools)
+        return Replay(frames, fromStart)
     }
 
-    /** A `tool.*` event that says a tool began or ended; null for any other event. */
-    private fun tool(params: JSONObject): AssistantFrame.Tool? {
+    /** What an event adds to the running answer: text of it, or what the bot does beside writing. Null for any other event. */
+    private fun streamed(params: JSONObject): AssistantFrame.Streamed? {
         val type = text(params, "type")
-        if (type != "tool.start" && type != "tool.generating" && type != "tool.complete") return null
-        val payload = params.optJSONObject("payload") ?: return null
+        if (type == "message.delta") return delta(params)
+        val payload = params.optJSONObject("payload") ?: JSONObject()
         val sessionId = text(params, "session_id") ?: text(payload, "session_id") ?: return null
-        val name = text(payload, "name") ?: return null
-        val detail = (text(payload, "context") ?: text(payload, "preview"))?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_PREVIEW)
-        return AssistantFrame.Tool(sessionId, if (type == "tool.generating") "" else text(payload, "tool_id") ?: name, name, detail, running = type != "tool.complete")
+        return when (type) {
+            "tool.start", "tool.generating", "tool.complete" -> {
+                val name = text(payload, "name") ?: return null
+                val detail = (text(payload, "context") ?: text(payload, "preview"))?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_DETAIL)
+                AssistantFrame.Tool(sessionId, if (type == "tool.generating") "" else text(payload, "tool_id") ?: name, name, detail, running = type != "tool.complete",
+                    took = (payload.opt("duration_s") as? Number)?.toDouble(), at = cursor(params))
+            }
+            // `thinking.delta` is not thinking but the words of a spinner.
+            "reasoning.started" -> AssistantFrame.Thinking(sessionId, "", at = cursor(params))
+            "reasoning.delta", "reasoning.available" ->
+                (payload.opt("text") as? String)?.takeIf { it.isNotEmpty() }?.let { AssistantFrame.Thinking(sessionId, it, whole = type == "reasoning.available", at = cursor(params)) }
+            "status.update" -> when (text(payload, "kind")) {
+                "compacting", "compressing" -> AssistantFrame.Tidying(sessionId, true, cursor(params))
+                "compacted", "ready" -> AssistantFrame.Tidying(sessionId, false, cursor(params))
+                else -> null
+            }
+            else -> null
+        }
     }
 
     private fun delta(params: JSONObject): AssistantFrame.Delta? {
@@ -316,8 +334,7 @@ object AssistantProtocol {
             when (text(params, "type")) {
                 "gateway.ready" -> return AssistantFrame.Ready(payload.opt("session_authority") == true)
                 "message.start" -> return sessionId?.let { AssistantFrame.Started(it, cursor(params), int(params, "execution_generation")) }
-                "message.delta" -> return delta(params)
-                "tool.start", "tool.generating", "tool.complete" -> return tool(params)
+                "message.delta", "tool.start", "tool.generating", "tool.complete", "reasoning.started", "reasoning.delta", "reasoning.available", "status.update" -> return streamed(params)
                 "session.replay_gap" -> return sessionId?.let(AssistantFrame::Gap)
                 "groups.changed" -> {
                     val arr = payload.optJSONArray("room_ids")
@@ -500,6 +517,7 @@ object AssistantProtocol {
     }
 
     private const val MAX_PREVIEW = 160
+    private const val MAX_DETAIL = 400
 
     private fun strings(array: JSONArray?): List<String> =
         if (array == null) emptyList() else (0 until array.length()).mapNotNull { (array.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }

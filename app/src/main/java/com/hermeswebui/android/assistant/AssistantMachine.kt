@@ -113,8 +113,8 @@ data class AssistantTurn(
     val prompt: String,
     val status: TurnStatus = TurnStatus.QUEUED,
     val segments: Map<Int, String> = emptyMap(),
-    /** The tools in use, in the order they began; nothing is written meanwhile. */
-    val tools: List<ToolUse> = emptyList(),
+    /** What the bot does for this answer beside writing it. */
+    val work: BotWork = BotWork(),
     /** Out-of-order delta chunks waiting for an earlier offset in the same segment. */
     val pendingChunks: Map<Int, Map<Int, String>> = emptyMap(),
     /** The last event of the chat's stream that is in [segments]; what came later can be asked for again. */
@@ -209,7 +209,7 @@ data class AssistantState(
     /** Approvals and questions the server is waiting on in this chat. */
     val requests: List<GatewayEvent.PromptRequest> = emptyList(),
     /** Chunks of the running answer that wait for the part before them ([PendingCall.Replay]). */
-    val held: List<AssistantFrame> = emptyList(),
+    val held: List<AssistantFrame.Streamed> = emptyList(),
     /** The panel is on screen. */
     val shown: Boolean = false,
     /** Bumped each time the panel goes idle off screen; only the latest linger timer may close the socket. */
@@ -709,10 +709,8 @@ object AssistantMachine {
             is AssistantFrame.WindowRequest -> state to listOf(AssistantEffect.Send(state.gen, AssistantProtocol.notShown(frame.rpcId)))
             is AssistantFrame.Started -> ours(watching(state, frame.sessionId), frame.sessionId) { turn -> turn.copy(status = TurnStatus.STREAMING, cursor = frame.at ?: turn.cursor) }
             // While the missed part is on its way, what comes after it waits: put in now, it would leave a hole.
-            is AssistantFrame.Delta -> if (frame.sessionId == state.runtimeId && state.calls.values.any { it is PendingCall.Replay && it.turnId == state.activeTurn?.id }) state.copy(held = state.held + frame) to emptyList()
-                else ours(state, frame.sessionId) { it.plus(frame) }
-            is AssistantFrame.Tool -> if (frame.sessionId == state.runtimeId && state.calls.values.any { it is PendingCall.Replay && it.turnId == state.activeTurn?.id }) state.copy(held = state.held + frame) to emptyList()
-                else ours(state, frame.sessionId) { it.using(frame) }
+            is AssistantFrame.Streamed -> if (frame.sessionId == state.runtimeId && state.calls.values.any { it is PendingCall.Replay && it.turnId == state.activeTurn?.id }) state.copy(held = state.held + frame) to emptyList()
+                else ours(state, frame.sessionId) { it.taking(frame) }
             is AssistantFrame.Gap -> resume(state, frame.sessionId)
             is AssistantFrame.Completed -> ours(if (frame.sessionId == state.runtimeId) state.caughtUp(null) else state, frame.sessionId) { turn ->
                 val status = when (frame.outcome) {
@@ -725,7 +723,7 @@ object AssistantMachine {
                     // The stream is over: chunks still waiting for a lost one are its tail, not text to
                     // keep holding. Without this a completed answer can stay frozen on a prefix.
                     segments = releasePendingChunks(turn.segments, turn.pendingChunks),
-                    pendingChunks = emptyMap(), tools = emptyList())
+                    pendingChunks = emptyMap(), work = turn.work.ended())
             }.let { (next, effects) -> (if (frame.sessionId == state.runtimeId) next.copy(requests = emptyList()) else next) to effects }
             is AssistantFrame.Request -> if (frame.request.sessionId != state.runtimeId || state.requests.any { it.rpcId == frame.request.rpcId }) state to emptyList()
                 else state.copy(requests = state.requests + frame.request) to emptyList()
@@ -892,15 +890,16 @@ object AssistantMachine {
         if (replay == null && held.isEmpty() && calls.values.none { it is PendingCall.Replay }) return this
         val seen = turn.cursor
         val usable = replay?.takeIf { it.fromStart || seen != null }
-        val begun = if (usable?.fromStart == true) turn.copy(segments = emptyMap(), pendingChunks = emptyMap()) else turn
-        val filled = usable?.deltas.orEmpty().fold(begun) { answer, delta -> answer.plus(delta) }
-        val last = filled.cursor
-        val rest = held.filterIsInstance<AssistantFrame.Delta>().filter { it.sessionId == runtimeId && (it.at == null || last == null || it.at.epoch != last.epoch || it.at.seq > last.seq) }
+        val begun = when {
+            usable == null -> turn
+            usable.fromStart -> turn.copy(segments = emptyMap(), pendingChunks = emptyMap(), work = BotWork())
+            else -> turn.copy(work = turn.work.upTo(seen?.seq ?: 0L))
+        }
+        val filled = usable?.frames.orEmpty().fold(begun) { answer, frame -> answer.taking(frame) }
+        val last = usable?.frames?.lastOrNull { it.at != null }?.at ?: filled.cursor
+        val rest = held.filter { frame -> frame.sessionId == runtimeId && frame.at.let { it == null || last == null || it.epoch != last.epoch || it.seq > last.seq } }
         return copy(held = emptyList(), calls = calls.filterValues { it !is PendingCall.Replay },
-            turns = turns.update(turn.id) {
-                val told = usable?.tools.orEmpty() + held.filterIsInstance<AssistantFrame.Tool>().filter { it.sessionId == runtimeId }
-                told.fold(rest.fold(filled) { answer, delta -> answer.plus(delta) }.copy(tools = emptyList())) { answer, tool -> answer.using(tool) }
-            })
+            turns = turns.update(turn.id) { rest.fold(filled) { answer, frame -> answer.taking(frame) } })
     }
 
     /**
@@ -911,7 +910,7 @@ object AssistantMachine {
         // The answer ended in the same moment: the server goes on with the instruction as the next one.
         val running = state.activeTurn ?: return state.copy(turns = state.turns.update(turn.id) { it.copy(status = TurnStatus.ACCEPTED) })
         val written = releasePendingChunks(running.segments, running.pendingChunks)
-        val sealed = running.copy(status = TurnStatus.DONE, continued = true, segments = written, pendingChunks = emptyMap())
+        val sealed = running.copy(status = TurnStatus.DONE, continued = true, segments = written, pendingChunks = emptyMap(), work = running.work.ended())
         val next = turn.copy(status = TurnStatus.ACCEPTED, cursor = running.cursor,
             skip = (written.keys + running.skip.keys).associateWith { (written[it]?.length ?: 0) + (running.skip[it] ?: 0) })
         return state.copy(turns = state.turns.flatMap { if (it.id == running.id) listOf(sealed, next) else if (it.id == turn.id) emptyList() else listOf(it) })
@@ -934,10 +933,11 @@ object AssistantMachine {
         return copy(status = TurnStatus.STREAMING, segments = grown, pendingChunks = waiting, cursor = delta.at ?: cursor)
     }
 
-    private fun AssistantTurn.using(tool: AssistantFrame.Tool): AssistantTurn {
-        // A call that is being written down has no id yet; the one that begins next is that call.
-        val others = tools.filterNot { it.id == tool.id || it.id.isEmpty() }
-        return copy(tools = if (tool.running) others + ToolUse(tool.id, tool.name, tool.detail) else others)
+    private fun AssistantTurn.taking(frame: AssistantFrame.Streamed): AssistantTurn = when (frame) {
+        is AssistantFrame.Delta -> plus(frame).let { if (it.work.thought == null) it else it.copy(work = it.work.settled()) }
+        is AssistantFrame.Tool -> copy(work = work.after(frame))
+        is AssistantFrame.Thinking -> copy(work = work.after(frame))
+        is AssistantFrame.Tidying -> copy(work = work.copy(tidying = frame.on))
     }
 
     /** Attaches to the open chat again on a socket that is still up. */
@@ -1047,8 +1047,8 @@ object AssistantMachine {
             // A photo staged on the old socket's session is uploaded again with the question.
             turns = state.turns.map { turn ->
                 // Chunks held for a gap belong to the stream that just ended; nothing will fill it now.
-                // What tool is in use now is told again with what was missed.
-                val kept = turn.copy(pendingChunks = emptyMap(), tools = emptyList())
+                // What the bot does now is told again with what was missed.
+                val kept = turn.copy(pendingChunks = emptyMap(), work = turn.work.ended())
                 when (kept.status) {
                     // A command the server may not have resolved is not resent as plain text.
                     TurnStatus.SENDING -> if (kept.command) kept.copy(status = TurnStatus.FAILED, command = false, error = "연결이 끊겨 명령을 실행하지 못했어요")

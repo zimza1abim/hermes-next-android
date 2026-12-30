@@ -157,8 +157,12 @@ whose reply was lost is never sent again on its own.
 
 ## What a bot does and hands over
 
-- `tool.start`, `tool.generating` and `tool.complete` keep `AssistantTurn.tools`. They come on the same stream as the
-  text, so after a break they are read again with it (`Replay.tools`) and never carried over from before.
+- `BotWork` is one timeline of what the model thinks (`reasoning.*`) and the tools it uses (`tool.*`) for an answer.
+  It comes on the same stream as the text, so after a break it is read again with it, in order (`Replay.frames`), and
+  each part once: a tool is known by its id, a thought by its place in the stream. `thinking.delta` is not a thought
+  but the words of a spinner.
+- The chat shows the thought itself or the tool and what it is used on. "생각하는 중" alone is only for a server or a
+  model that tells nothing (`display.show_reasoning` off, for one).
 - `AssistantMedia` reads `MEDIA:` tags the way the official app does. An image is drawn; any other file is a card
   (`FileCards`) that `HermesAdmin.download` hands to Android's download manager. Nothing is decided by a file's
   ending, and a tag whose path is still being written is not shown.

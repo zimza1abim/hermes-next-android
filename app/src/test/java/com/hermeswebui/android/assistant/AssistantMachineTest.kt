@@ -843,6 +843,7 @@ class AssistantMachineTest {
     private fun wire(json: String) = feed(frame(AssistantProtocol.parse(json)!!))
     private fun event(type: String, seq: Int, payload: String = "{}", session: String = "live-1", epoch: String = "E", run: Int = 7) =
         """{"type":"$type","session_id":"$session","seq":$seq,"replay_epoch":"$epoch","execution_generation":$run,"payload":$payload}"""
+    private fun live(vararg events: String) = events.forEach { live(it) }
     private fun live(event: String) = wire("""{"jsonrpc":"2.0","method":"event","params":$event}""")
     private fun chunk(text: String, offset: Int) = """{"text":"$text","segment":0,"offset":$offset}"""
     private fun answered(method: String, result: String) = wire("""{"jsonrpc":"2.0","id":${lastCall(method).getInt("id")},"result":$result}""")
@@ -888,7 +889,7 @@ class AssistantMachineTest {
         cutOff()
         resumed()
         answered("session.events.since", """{"events":[],"snapshot_required":false}""")
-        fun now() = state.turns.single().tools.map { it.name to it.detail }
+        fun now() = state.turns.single().work.tools.filter { it.running }.map { it.name to it.detail }
         live(tool("generating", 12, null, "terminal"))
         assertThat(now()).containsExactly("terminal" to null)
         live(tool("start", 13, "t1", "terminal", "grep -r blush ."))
@@ -908,14 +909,54 @@ class AssistantMachineTest {
         live(tool("start", 16, "t3", "web_search", "blush pink"))
         answered("session.events.since", """{"events":[${tool("start", 12, "t1", "terminal")},${tool("complete", 13, "t1", "terminal")},
             ${tool("start", 14, "t2", "read_file")},${tool("complete", 15, "t2", "read_file")}],"snapshot_required":false}""")
-        assertThat(state.turns.single().tools.map { it.name }).containsExactly("web_search")
+        assertThat(state.turns.single().work.tool?.name).isEqualTo("web_search")
+        assertThat(state.turns.single().work.tools.map { it.name }).containsExactly("terminal", "read_file", "web_search").inOrder()
         feed(AssistantInput.Closed(gen()))
-        assertThat(state.turns.single().tools).isEmpty()
+        assertThat(state.turns.single().work.tool).isNull()
         // It is still at it when the line is back, and only the stream says so.
         reconnect(true)
         resumed()
         answered("session.events.since", """{"events":[${tool("start", 17, "t4", "terminal", "make")}],"snapshot_required":false}""")
-        assertThat(state.turns.single().tools).containsExactly(ToolUse("t4", "terminal", "make"))
+        assertThat(state.turns.single().work.tool).isEqualTo(ToolUse("t4", "terminal", "make"))
+    }
+
+    private fun thinks(seq: Int, text: String, type: String = "delta") = event("reasoning.$type", seq, """{"text":"$text"}""")
+
+    @Test
+    fun `what the bot thinks is told as it thinks it, and is over once it does something`() {
+        cutOff()
+        resumed()
+        answered("session.events.since", """{"events":[],"snapshot_required":false}""")
+        fun work() = state.turns.single().work
+        live(event("reasoning.started", 12))
+        assertThat(work().thought!!.text).isEmpty()
+        live(thinks(13, "CSS를 "), thinks(14, "넣는 곳은?"))
+        assertThat(work().thought!!.text).isEqualTo("CSS를 넣는 곳은?")
+        live(tool("start", 15, "t1", "read_file", "a.ts"))
+        assertThat(work().thought).isNull()
+        live(tool("complete", 16, "t1", "read_file"), thinks(17, "찾았다."), event("message.delta", 18, chunk("다라", 2)))
+        assertThat(work().thought).isNull()
+        assertThat(work().steps).containsExactly(Thought("CSS를 넣는 곳은?", open = false, from = 12), ToolUse("t1", "read_file", "a.ts", running = false), Thought("찾았다.", open = false, from = 17)).inOrder()
+        // The words of a spinner are nobody's thought.
+        assertThat(AssistantProtocol.parse("""{"jsonrpc":"2.0","method":"event","params":${event("thinking.delta", 19, """{"text":"(◕‿◕) pondering"}""")}}""")).isNull()
+        live(event("status.update", 20, """{"kind":"compacting","text":"…"}"""))
+        assertThat(work().tidying).isTrue()
+        live(event("status.update", 21, """{"kind":"compacted","text":"…"}"""))
+        assertThat(work().tidying).isFalse()
+    }
+
+    @Test
+    fun `a thought the line cut in two is told once`() {
+        cutOff()
+        resumed()
+        answered("session.events.since", """{"events":[],"snapshot_required":false}""")
+        live(tool("start", 12, "t1", "terminal", "ls"), tool("complete", 13, "t1", "terminal"), thinks(14, "하나 "))
+        feed(AssistantInput.Closed(gen()))
+        reconnect(true)
+        resumed()
+        live(thinks(16, "셋"))
+        answered("session.events.since", """{"events":[${tool("start", 12, "t1", "terminal", "ls")},${tool("complete", 13, "t1", "terminal")},${thinks(14, "하나 ")},${thinks(15, "둘 ")},${thinks(16, "셋")}],"snapshot_required":false}""")
+        assertThat(state.turns.single().work.steps).containsExactly(ToolUse("t1", "terminal", "ls", running = false), Thought("하나 둘 셋", open = true, from = 14)).inOrder()
     }
 
     @Test

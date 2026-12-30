@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,20 +104,13 @@ internal fun LoadingIndicator(modifier: Modifier = Modifier, label: String = str
     }
 }
 
-/** The bot is thinking, or using [tool] before it has said anything: its own face beats its wings beside a bubble with three dots. */
+/** The bot has not said anything yet: its own face beats its wings beside a bubble with what it does so far. */
 @Composable
-internal fun ThinkingIndicator(face: Boolean = true, tool: ToolUse? = null) {
+internal fun ThinkingIndicator(face: Boolean = true, work: BotWork = BotWork()) {
     val bot = LocalBot.current
-    val label = stringResource(tool?.let { ToolWork.label(it.name) } ?: R.string.assistant_thinking)
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (face) BotAvatar(bot?.image, 34.dp, seed = bot?.seed, working = true)
-        Row(
-            Modifier.padding(start = if (face) 8.dp else 0.dp).clip(BlockShape).background(Ink.Fill).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, style = InkType.Label, maxLines = 1)
-            TypingDots(Modifier.padding(start = 8.dp), dot = 5.dp)
-        }
+        WorkNow(work, Modifier.padding(start = if (face) 8.dp else 0.dp, end = 28.dp).clip(BlockShape).background(Ink.Fill), PaddingValues(horizontal = 16.dp, vertical = 11.dp))
     }
 }
 

@@ -280,7 +280,7 @@ private fun Header(state: AssistantState, expanded: Boolean, onExpand: () -> Uni
         AssistantAvatar(working = turn != null || connecting, size = 40.dp)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text("Hermes", style = InkType.Title.copy(fontSize = 17.sp, lineHeight = 22.sp), maxLines = 1)
-            LinkStatus(state.link, turn?.id, turn?.tools?.lastOrNull())
+            LinkStatus(state.link, turn?.id, turn?.work)
         }
         if (state.turns.isNotEmpty() && !state.busy) RoundIcon(Icons.Rounded.EditNote, stringResource(R.string.chat_action_new), onClick = actions.onNewChat)
         if (state.storedId != null) RoundIcon(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.assistant_open_in_app_cd), onClick = actions.onOpenApp)
@@ -303,10 +303,10 @@ internal fun linkLabel(link: AssistantLink): Pair<Int, Color> = when (link) {
     AssistantLink.Idle -> R.string.assistant_link_idle to Ink.Faint
 }
 
-/** The dot and the word under a name: the answer being written ([turnId]) or the [tool] in use for it, else the link. */
+/** The dot and the word under a name: the answer being written ([turnId]) or the [work] for it, else the link. */
 @Composable
-internal fun LinkStatus(link: AssistantLink, turnId: String? = null, tool: ToolUse? = null) {
-    val (label, color) = if (turnId != null) (tool?.let { ToolWork.label(it.name) } ?: R.string.assistant_link_writing) to Ink.Accent else linkLabel(link)
+internal fun LinkStatus(link: AssistantLink, turnId: String? = null, work: BotWork? = null) {
+    val (label, color) = if (turnId != null) (workLabel(work) ?: R.string.assistant_link_writing) to Ink.Accent else linkLabel(link)
     Row(verticalAlignment = Alignment.CenterVertically) {
         StatusDot(color, blinking = turnId != null || AssistantCommon.isLinkConnecting(link))
         Text(stringResource(label), style = InkType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
@@ -459,12 +459,12 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
         Spoken(Modifier.padding(top = 14.dp), named = shown.isNotEmpty() || thinking || silent, working = thinking || writing) {
             when {
                 shown.isNotEmpty() -> {
-                    val tool = turn.tools.lastOrNull().takeIf { shown.length == answer.length }
-                    // What was said before a tool is said: it does not trail off under a cursor meanwhile.
-                    Answer(shown, writing && tool == null)
-                    if (turn.status == TurnStatus.STREAMING) WorkLine(tool, answer)
+                    val working = shown.length == answer.length && workLabel(turn.work) != null
+                    // What was said before the bot went on to work is said: it does not trail off under a cursor meanwhile.
+                    Answer(shown, writing && !working)
+                    if (turn.status == TurnStatus.STREAMING && shown.length == answer.length) WorkLine(turn.work, answer)
                 }
-                thinking -> ThinkingIndicator(face = LocalBot.current == null, tool = turn.tools.lastOrNull())
+                thinking -> ThinkingIndicator(face = LocalBot.current == null, work = turn.work)
                 silent -> Text(stringResource(R.string.assistant_empty_answer), style = InkType.Label, modifier = Modifier.padding(start = 8.dp))
             }
             val strings = rememberStringResolver()
@@ -491,6 +491,7 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
                 Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     turn.answeredAt?.let { ClockLabel(it) }
                     if (turn.status == TurnStatus.DONE && answer.isNotEmpty()) CopyIcon(answer)
+                    WorkDone(turn.work)
                 }
             }
         }
