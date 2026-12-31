@@ -66,8 +66,8 @@ Nothing open.
 | BUG-086 | 2026-12-31 | Native chats | A long answer was drawn anew with every word that arrived, and diagrams stayed in memory with the app out of sight. |
 | UX-023 | 2026-12-31 | Approvals | All of a command can be read before it is allowed, in chats, groups and calls. |
 | UX-024 | 2026-12-31 | Native chats, settings | Old answers can be copied, all photos taken out again, unread and running chats are said aloud by a screen reader, the picked font is used everywhere, and each bot keeps its own tone for calls. |
-| UX-025 | next | Voice call | Speaker, captions and voice settings are in a menu by name, no longer only under long presses; captions keep clear of the buttons in a low window. |
-| UX-026 | next | Native chats | The chat list is read again by pulling it down; pages follow the back gesture; the quick panel, the welcome guide and a picture's zoom move instead of jumping. |
-| UX-027 | next | Native chats | Every list that could not be read offers another try and says when it is being read again; hundreds of models open without a pause. |
-| UX-028 | next | Appearance | Labels, theme dots and the page's refresh sign follow the dark theme; the system bars are right from the first frame; fields say what they are for. |
-| BUG-087 | next | Groups | With more than a hundred groups, those after the first hundred raised no alerts (`RoomWatch.page`). |
+| UX-025 | 2026-12-31 | Voice call | Speaker, captions and voice settings are in a menu by name, no longer only under long presses; captions keep clear of the buttons in a low window. |
+| UX-026 | 2026-12-31 | Native chats | The chat list is read again by pulling it down; pages follow the back gesture; the quick panel, the welcome guide and a picture's zoom move instead of jumping. |
+| UX-027 | 2026-12-31 | Native chats | Every list that could not be read offers another try and says when it is being read again; hundreds of models open without a pause. |
+| UX-028 | 2026-12-31 | Appearance | Labels, theme dots and the page's refresh sign follow the dark theme; the system bars are right from the first frame; fields say what they are for. |
+| BUG-087 | 2026-12-31 | Groups | With more than a hundred groups, those after the first hundred raised no alerts (`RoomWatch.page`). |
