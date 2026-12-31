@@ -60,6 +60,17 @@ own colors or controls.
 - Pins, read marks and the order of the bots exist on the phone only (`ListPrefs`), as in Desktop: the server has no
   field for them.
 
+## When the server or the network changes
+
+- `ServerMark` tells one server from another without keeping its address. When it changes, `AssistantController` and
+  `RoomController` drop the open chat, lists, pictures and drafts' places at once (`noticeServers`), a call is hung
+  up, and what was found on a server (`Artifacts`) is kept in a file of its own.
+- A new connection forgets what the old one was still asked for (`RoomController.forgetCalls`); otherwise a list or
+  a log that was on its way when the network changed would be waited for without end.
+- A chat the server could not open is tried once more by the next question or by "다시 시도"; if that fails too the
+  question says so instead of waiting.
+- `SameServerRedirects` follows a redirect only to the same server, so the sign-in never goes along to another one.
+
 ## A bot's own pages
 
 `BotPages.kt` shows one bot's settings (name, picture, model, skills, channels, plugins, MCP, jobs, personality,
@@ -327,7 +338,8 @@ never chose an icon follow the default. Both preserve the channel-specific app
 label, and the launcher choice is independent of server profiles. Launcher
 cache/pinned-shortcut refresh timing is outside the app's control.
 
-Voice capture, wake detection, STT, TTS, and re-arm behavior remain WebUI-owned.
+In the web page, voice capture, wake detection, STT, TTS, and re-arm behavior remain WebUI-owned; the native call
+above is separate and has its own service.
 `VoiceCaptureLifecycleGate` denies new requests while not resumed; pending
 trusted RECORD_AUDIO results can be granted while started before resume.
 Android dispatches the proposed `hermes-app-foreground` host signal, suppressing
@@ -339,7 +351,7 @@ Gesture-free playback applies only to the configured WebUI route. Permitted
 non-WebUI main-frame navigation tightens the setting before commit; commit and
 finish callbacks re-check the actual document URL. Externalized or blocked
 links and subframes do not change the loaded WebUI's permission. Popups retain
-the gesture requirement, and Android adds no microphone service or native TTS.
+the gesture requirement, and for the page Android adds no microphone service or native TTS.
 
 Background session monitoring derives the session ID from the final
 `/session/{id}` path segments of a trusted WebUI URL, including deployments

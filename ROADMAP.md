@@ -60,3 +60,9 @@ Nothing open.
 | UX-021 | 2026-12-31 | Groups | Files put into a group from the Desktop can be downloaded. |
 | UX-022 | 2026-12-31 | Native chats | Diagrams bots write as text (Mermaid, SVG) are drawn, by the program the official app uses (`Diagrams`); what cannot be drawn stays code. |
 | BUG-082 | 2026-12-31 | Native chats | Two quick taps on a button inside an answer selected its label instead; buttons there are no longer part of the text that can be selected. |
+| BUG-083 | 2026-12-31 | Native chats, groups | A question could wait without end after a chat failed to open, and a group stood still after the network changed while its list was on the way. Both are asked again (`forgetCalls`, `opening`). |
+| BUG-084 | 2026-12-31 | Servers | After another server was picked, the chats screen could go on with the one before until it was left; it now changes at once (`ServerMark`). |
+| BUG-085 | 2026-12-31 | Safety | The sign-in is not sent along when a server redirects elsewhere, an update is only fetched from this app's own releases, and text picked in another app is put in the field instead of being sent. |
+| BUG-086 | 2026-12-31 | Native chats | A long answer was drawn anew with every word that arrived, and diagrams stayed in memory with the app out of sight. |
+| UX-023 | 2026-12-31 | Approvals | All of a command can be read before it is allowed, in chats, groups and calls. |
+| UX-024 | 2026-12-31 | Native chats, settings | Old answers can be copied, all photos taken out again, unread and running chats are said aloud by a screen reader, the picked font is used everywhere, and each bot keeps its own tone for calls. |

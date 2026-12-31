@@ -102,8 +102,9 @@ Webapp and other devices.
 | **Voice calls** | Live calls with a bot, folded into a strip while you read the chat, with approvals and hand-off to Hermes |
 | **Appearance** | Two color themes, Mono (default) and Rose (the original pink), each in light and dark; a phone font applied before the first native frame |
 
-Select **Open Webapp** from the menu for a feature the native screens do not
-cover. **Start on this screen** switches the launcher back to the Webapp.
+Where a bot's page says that something is done in the web version, such as
+signing in to a model provider, its **웹 버전 열기** (open the web version)
+button leads there.
 
 > [!NOTE]
 > The Hermes gateway protocol is not a public stable API. A Hermes Agent

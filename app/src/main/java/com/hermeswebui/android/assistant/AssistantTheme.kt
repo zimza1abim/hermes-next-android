@@ -80,7 +80,7 @@ internal object Ink {
 @Composable
 internal fun isInkDark(): Boolean {
     val context = LocalContext.current
-    remember { HermesThemes.preload(context); HermesFonts.preload(context) }
+    remember { HermesFonts.preload(context); HermesThemes.preload(context) }
     return HermesThemes.brightness.isDark(isSystemInDarkTheme())
 }
 
@@ -181,7 +181,7 @@ private fun Typography.inFont(family: androidx.compose.ui.text.font.FontFamily) 
 internal fun HermesTheme(dark: Boolean = isInkDark(), content: @Composable () -> Unit) {
     val context = LocalContext.current
     // Before anything is drawn, so a screen never shows in the other theme first.
-    remember { HermesThemes.preload(context); HermesFonts.preload(context) }
+    remember { HermesFonts.preload(context); HermesThemes.preload(context) }
     SyncInkTheme(dark)
     val family = HermesFonts.family
     val typography = remember(family) { inkTypography(family) }

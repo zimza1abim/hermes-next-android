@@ -219,7 +219,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                     item {
                         Card {
                             SectionTitle(stringResource(R.string.voice_settings_speed_title), stringResource(R.string.voice_settings_speed_subtitle, formatSpeed(settings.speed)))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 VoiceSettings.SPEEDS.forEach { speed ->
                                     Chip(formatSpeed(speed), primary = settings.speed == speed) { pickSpeed(speed) }
                                 }

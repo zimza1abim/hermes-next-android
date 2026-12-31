@@ -7,7 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** The chats screen with bots and chats that exist nowhere: no server is asked for anything. */
-internal class MadeUpChats(private val state: AssistantState = OPEN, private val group: RoomView? = null) {
+internal class MadeUpChats(private val state: AssistantState = OPEN, private val group: RoomView? = null, private val photos: List<String> = emptyList(), private val news: Boolean = false) {
     var pane by mutableStateOf(Pane.LIST)
     var peek by mutableStateOf(true)
     var tab by mutableStateOf<String?>(ChatsView.ALL)
@@ -22,14 +22,14 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
     val asked = mutableStateListOf<String>()
 
     private val rows = List(60) { i ->
-        ChatRow("c$i", "가짜 대화 $i", "마지막으로 나눈 이야기의 첫 줄이 여기에 길게 보입니다 $i", lastActiveAt = 1_700_000_000.0 - i * 600, profile = if (i % 6 == 0) "main" else bots[i % 6 - 1].name, defaultProfile = i % 6 == 0)
+        ChatRow("c$i", "가짜 대화 $i", "마지막으로 나눈 이야기의 첫 줄이 여기에 길게 보입니다 $i", lastActiveAt = 1_700_000_000.0 - i * 600, profile = if (i % 6 == 0) "main" else bots[i % 6 - 1].name, defaultProfile = i % 6 == 0, running = news && i == 0, unread = news && i == 1)
     }
 
     @Composable
     fun Screen() {
         val actions = AssistantActions(
             onDraft = {}, onMode = {}, onModel = {}, onEffort = {}, onBrowseModels = {}, onSend = {}, onStop = {}, onAgain = {}, onClose = {},
-            onNewChat = {}, onRetry = {}, onApprove = { _, _ -> }, onOpenApp = {}, onReplace = {}, onPickPhotos = {}, onTakePhoto = {}, onRemovePhoto = {}, thumbnail = { null },
+            onNewChat = {}, onRetry = {}, onApprove = { _, _ -> }, onOpenApp = {}, onReplace = {}, onPickPhotos = {}, onTakePhoto = {}, onRemovePhoto = { saved += "without $it" }, thumbnail = { null },
             saveFile = { path, said -> saved += path; said(SAVING) },
             botFiles = BotFiles({ profile, path, said -> saved += "$profile:$path"; said(SAVING) }, { profile, source, done -> asked += "$profile:$source"; done(null); {} }, { _, _, done -> done(false) }),
         )
@@ -41,7 +41,7 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
         val room = RoomScreenModel(RoomState(link = AssistantLink.Ready, driver = true, open = group), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}, onFile = { message, file, said -> saved += "${message.eventId}:${file.name}"; said(SAVING) }))
         HermesTheme {
             ChatScreen(
-                state, "", AssistantMode.ASK, emptyList(), 0, ModelChoice(emptyList(), ChatSetup(), Catalog()), actions,
+                state, "", AssistantMode.ASK, photos, 0, ModelChoice(emptyList(), ChatSetup(), Catalog()), actions,
                 ChatsView(rows, false, emptyMap(), { it }, tab, pane, peek = peek), chats,
                 MenuView(Listing(), Listing(), plugins = Listing(), mcpCatalog = Listing(), installing = emptySet(), archived = Listing(), notice = null), menu, room,
             )
