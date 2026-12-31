@@ -37,7 +37,7 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
             onOpen = { pane = Pane.CHAT; peek = true }, onNew = {}, onTab = { tab = it; tabs += it }, onDelete = {}, onRename = { _, _ -> }, onPin = { _, _ -> }, onArchive = {}, onPoll = {},
             onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onMenu = { pane = Pane.MENU }, onVoice = {}, onExit = {}, onHome = { peek = false },
         )
-        val menu = MenuActions({ pane = it }, {}, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {})
+        val menu = MenuActions({ pane = it }, {}, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, onRefreshChats = { saved += "read again" }, onNoticeShown = {})
         val room = RoomScreenModel(RoomState(link = AssistantLink.Ready, driver = true, open = group), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}, onFile = { message, file, said -> saved += "${message.eventId}:${file.name}"; said(SAVING) }))
         HermesTheme {
             ChatScreen(

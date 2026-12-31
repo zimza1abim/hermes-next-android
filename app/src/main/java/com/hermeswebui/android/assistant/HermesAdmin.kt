@@ -153,7 +153,7 @@ object HermesAdminProtocol {
     }
 
     fun deletePath(id: String, profile: String?, requestId: String, at: ChatRevision): String =
-        "/api/sessions/${encPath(id)}?request_id=${enc(requestId)}&expected_revision=${at.revision}" +
+        "/api/sessions/${encPath(id)}?request_id=${urlEncoded(requestId)}&expected_revision=${at.revision}" +
             (at.generation?.let { "&expected_generation=$it" } ?: "") + scope(profile, '&')
 
     fun changePath(id: String): String = "/api/sessions/${encPath(id)}"
@@ -170,9 +170,8 @@ object HermesAdminProtocol {
 
     internal fun encPath(value: String): String = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
-    private fun scope(profile: String?, lead: Char) = profile?.let { "${lead}profile=" + enc(it) }.orEmpty()
+    private fun scope(profile: String?, lead: Char) = profile?.let { "${lead}profile=" + urlEncoded(it) }.orEmpty()
 
     private fun text(obj: JSONObject, name: String): String? = (obj.opt(name) as? String)?.takeIf { it.isNotBlank() }
 }

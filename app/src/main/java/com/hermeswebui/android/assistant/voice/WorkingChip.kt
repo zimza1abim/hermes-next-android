@@ -57,9 +57,10 @@ fun toolMeta(request: String): String? = request.trim().take(18).takeIf { it.isN
 fun WorkingChip(label: String, meta: String?, calm: Boolean) {
     val type = CallTypeScale.current
     val shape = RoundedCornerShape(CallTokens.ChipRadius)
-    val infinite = rememberInfiniteTransition(label = "chip")
-    val spin by infinite.animateFloat(0f, 360f, infiniteRepeatable(tween(CallTokens.SpinnerMs, easing = LinearEasing)), label = "spin")
-    val shimmer by infinite.animateFloat(-1f, 1.6f, infiniteRepeatable(tween(CallTokens.ChipShimmerMs, easing = LinearEasing), RepeatMode.Restart), label = "shim")
+    // Nothing runs for ever where nothing is to move.
+    val infinite = if (calm) null else rememberInfiniteTransition(label = "chip")
+    val spin = infinite?.animateFloat(0f, 360f, infiniteRepeatable(tween(CallTokens.SpinnerMs, easing = LinearEasing)), label = "spin")
+    val shimmer = infinite?.animateFloat(-1f, 1.6f, infiniteRepeatable(tween(CallTokens.ChipShimmerMs, easing = LinearEasing), RepeatMode.Restart), label = "shim")
     Row(
         Modifier
             .clip(shape)
@@ -67,9 +68,9 @@ fun WorkingChip(label: String, meta: String?, calm: Boolean) {
             .border(1.dp, CallTokens.ChipBorder, shape)
             .drawWithContent {
                 drawContent()
-                if (!calm) {
+                if (shimmer != null) {
                     // 100° 방향 빛 띠: 1.6초마다 왼쪽에서 오른쪽으로
-                    val x = size.width * shimmer
+                    val x = size.width * shimmer.value
                     drawRect(
                         Brush.linearGradient(
                             0f to Color.Transparent, 0.5f to CallTokens.ChipShimmer, 1f to Color.Transparent,
@@ -92,7 +93,7 @@ fun WorkingChip(label: String, meta: String?, calm: Boolean) {
             val inset = stroke / 2
             val arcSize = Size(size.width - stroke, size.height - stroke)
             drawCircle(CallTokens.ChipSpinnerTrack, radius = size.minDimension / 2 - inset, style = Stroke(stroke))
-            if (calm) {
+            if (spin == null) {
                 repeat(3) { i ->
                     val a = Math.toRadians((i * 120.0) - 90.0)
                     drawCircle(
@@ -105,7 +106,7 @@ fun WorkingChip(label: String, meta: String?, calm: Boolean) {
                 }
             } else {
                 drawArc(
-                    CallTokens.AccentHighlight, startAngle = spin - 90f, sweepAngle = 90f, useCenter = false,
+                    CallTokens.AccentHighlight, startAngle = spin.value - 90f, sweepAngle = 90f, useCenter = false,
                     topLeft = Offset(inset, inset), size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round),
                 )
             }

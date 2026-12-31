@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.toSize
 import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.CommandBox
 import com.hermeswebui.android.assistant.InkType
+import com.hermeswebui.android.assistant.LocalCalmMotion
 import com.hermeswebui.android.assistant.StringResolver
 import com.hermeswebui.android.assistant.pressScale
 import com.hermeswebui.android.assistant.rememberStringResolver
@@ -136,7 +138,7 @@ internal fun VoiceCallScreen(
             },
         )
         Column(Modifier.fillMaxSize().graphicsLayer { alpha = contentAlpha() }.statusBarsPadding()) {
-            CallTopBar(state, botName, avatar, startedAt, accent, onSettings = actions.onSettings)
+            CallTopBar(state, botName, avatar, startedAt, accent, actions.onSettings, actions.onSpeaker, actions.onSubtitles)
         }
 
         val strings = rememberStringResolver()
@@ -149,20 +151,22 @@ internal fun VoiceCallScreen(
             clock = formatClock(if (startedAt == 0L) 0 else SystemClock.elapsedRealtime() - startedAt),
             strings = strings,
         )
-        Box(
-            Modifier.fillMaxWidth().graphicsLayer { alpha = contentAlpha() }
-                .statusBarsPadding().padding(top = CallTokens.CaptionTop),
+        // Between the name above and the buttons below, however low the window is.
+        BoxWithConstraints(
+            Modifier.fillMaxSize().graphicsLayer { alpha = contentAlpha() }.statusBarsPadding().navigationBarsPadding()
+                .padding(top = CallTokens.CaptionTop, bottom = CallTokens.PillBottom + CallTokens.PillHeight),
         ) {
+            val lead = minOf(120.dp, maxHeight * 0.25f)
             if (state.subtitlesOn || model is CaptionModel.Centered) {
                 CaptionArea(
                     model, { frame.revealedChars }, calm,
-                    if (model is CaptionModel.Centered) Modifier.padding(top = 120.dp) else Modifier,
+                    if (model is CaptionModel.Centered) Modifier.padding(top = lead) else Modifier,
                 )
             } else {
                 Text(
                     stringResource(R.string.voice_screen_subtitles_off_hint),
                     style = InkType.Label.copy(color = CallTokens.CaptionHint),
-                    modifier = Modifier.padding(horizontal = CallTokens.CaptionHPadding, vertical = 150.dp),
+                    modifier = Modifier.padding(horizontal = CallTokens.CaptionHPadding).padding(top = lead),
                 )
             }
         }
@@ -251,7 +255,7 @@ internal fun Bouncy(onClick: () -> Unit, label: String, enabled: Boolean = true,
 @Composable
 internal fun StatusDot(state: VoiceState, accent: Color, size: Dp = 7.dp) {
     val phase = state.phase
-    val pulse by rememberInfiniteTransition(label = "dot").animateFloat(
+    val pulse = if (LocalCalmMotion.current) null else rememberInfiniteTransition(label = "dot").animateFloat(
         initialValue = 0.4f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -266,7 +270,7 @@ internal fun StatusDot(state: VoiceState, accent: Color, size: Dp = 7.dp) {
         state.muted -> VoiceTokens.TextMuted
         else -> accent
     }
-    Box(Modifier.size(size).graphicsLayer { alpha = pulse }.clip(CircleShape).background(colour))
+    Box(Modifier.size(size).graphicsLayer { alpha = pulse?.value ?: 1f }.clip(CircleShape).background(colour))
 }
 
 internal fun statusLine(state: VoiceState, strings: StringResolver): String = when (val phase = state.phase) {

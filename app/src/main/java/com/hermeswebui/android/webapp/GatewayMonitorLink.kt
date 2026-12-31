@@ -239,8 +239,7 @@ internal class GatewayMonitorLink(
                         for (i in 0 until events.length()) {
                             val params = events.optJSONObject(i) ?: continue
                             if (params.optString("session_id") != expected) continue
-                            val raw = JSONObject().put("method", "event").put("params", params).toString()
-                            GatewayProtocol.parseInbound(raw)?.let {
+                            GatewayProtocol.parseInbound(JSONObject().put("method", "event").put("params", params))?.let {
                                 deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
                             }
                             recordWatermark(params)

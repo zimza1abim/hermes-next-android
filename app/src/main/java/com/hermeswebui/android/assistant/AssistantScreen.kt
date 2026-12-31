@@ -5,6 +5,9 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,10 +73,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ReportGmailerrorred
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -109,6 +110,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -143,6 +145,7 @@ import com.hermeswebui.android.assistant.voice.CallRecord
 import com.hermeswebui.android.assistant.voice.Speaker
 import com.hermeswebui.android.webapp.GatewayEvent
 import com.hermeswebui.android.webapp.RpcId
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -269,10 +272,17 @@ private fun Panel(
                 Header(state, expanded, onExpand = { expanded = !expanded }, onClose = leave, actions)
                 // The body takes what the header, the input and the keyboard leave, up to its own height;
                 // expanded, it takes all of it. Sized in layout, so nothing here recomposes with the keyboard.
+                val own = animateDpAsState(if (conversation) CHAT_BODY else IDLE_BODY, if (calm) snap() else Motion.glide(), label = "body")
+                val whole = animateFloatAsState(if (expanded) 1f else 0f, if (calm) snap() else Motion.glide(), label = "expanded")
                 Box(
                     Modifier
-                        .weight(1f, fill = expanded)
-                        .then(if (expanded) Modifier else Modifier.height(if (conversation) CHAT_BODY else IDLE_BODY))
+                        .weight(1f, fill = false)
+                        .layout { measurable, limits ->
+                            val small = own.value.roundToPx().coerceAtMost(limits.maxHeight)
+                            val height = (small + (limits.maxHeight - small) * whole.value).roundToInt().coerceIn(0, limits.maxHeight)
+                            val placed = measurable.measure(limits.copy(minWidth = limits.maxWidth, minHeight = height, maxHeight = height))
+                            layout(placed.width, height) { placed.place(0, 0) }
+                        }
                         .padding(horizontal = 20.dp)
                 ) {
                     if (conversation) Conversation(state, replaceable, actions) else Greeting(models, actions)
@@ -833,30 +843,17 @@ internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
     }
     pendingLink?.let { (label, url) ->
         val actualHost = AssistantMarkdown.linkHost(url) ?: url
-        AlertDialog(
-            onDismissRequest = { pendingLink = null },
-            title = { Text(stringResource(R.string.assistant_link_mismatch_title), style = InkType.Body.copy(fontWeight = FontWeight.SemiBold, color = Ink.Strong)) },
-            text = { Text(stringResource(R.string.assistant_link_mismatch_body, label, actualHost), style = InkType.Body) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingLink = null
-                    openUrl(url)
-                }) { Text(stringResource(R.string.assistant_action_open)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingLink = null }) { Text(stringResource(R.string.chat_action_cancel)) }
-            },
-        )
+        ConfirmDialog(
+            stringResource(R.string.assistant_link_mismatch_title), stringResource(R.string.assistant_link_mismatch_body, label, actualHost),
+            stringResource(R.string.assistant_action_open), onDismiss = { pendingLink = null },
+        ) { pendingLink = null; openUrl(url) }
     }
     linkError?.let { message ->
-        AlertDialog(
-            onDismissRequest = { linkError = null },
-            title = { Text(stringResource(R.string.assistant_link_error_title), style = InkType.Body.copy(fontWeight = FontWeight.SemiBold, color = Ink.Strong)) },
-            text = { Text(message, style = InkType.Body) },
-            confirmButton = {
-                TextButton(onClick = { linkError = null }) { Text(stringResource(R.string.assistant_action_confirm)) }
-            },
-        )
+        InkDialog({ linkError = null }) {
+            Text(stringResource(R.string.assistant_link_error_title), style = InkType.Title)
+            Text(message, style = InkType.Body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = Ink.Muted))
+            PillButton(stringResource(R.string.assistant_action_confirm), filled = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { linkError = null }
+        }
     }
 }
 
@@ -1279,8 +1276,9 @@ internal fun RequestCard(request: GatewayEvent.PromptRequest, actions: Assistant
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
+                                    val hint = stringResource(if (q.choices.isNotEmpty()) R.string.assistant_clarify_custom_optional else R.string.assistant_clarify_input_hint)
                                     if (current.isEmpty()) Text(
-                                        stringResource(if (q.choices.isNotEmpty()) R.string.assistant_clarify_custom_optional else R.string.assistant_clarify_input_hint),
+                                        hint,
                                         style = InkType.Label.copy(fontSize = 14.sp),
                                     )
                                     BasicTextField(
@@ -1293,7 +1291,7 @@ internal fun RequestCard(request: GatewayEvent.PromptRequest, actions: Assistant
                                         },
                                         textStyle = InkType.Body.copy(fontSize = 14.5.sp),
                                         cursorBrush = SolidColor(Ink.Accent),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint },
                                     )
                                 }
                             }
@@ -1500,7 +1498,7 @@ internal fun ModelChip(models: ModelChoice, actions: AssistantActions) {
             )
             Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Ink.Muted, modifier = Modifier.size(18.dp))
         }
-        InkMenu(expanded = open, onDismiss = { open = false }, modifier = Modifier.heightIn(max = 440.dp).width(288.dp)) {
+        InkMenu(expanded = open, onDismiss = { open = false }, modifier = Modifier.heightIn(max = 440.dp).width(MODELS_WIDTH)) {
             val pick: (AssistantModel?) -> Unit = { open = false; actions.onModel(it) }
             if (browsing) AllModels(models, onBack = { browsing = false }, onRetry = actions.onBrowseModels, onPick = pick)
             else {
@@ -1574,6 +1572,7 @@ private fun MenuLabel(text: String) {
 @Composable
 private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Unit, onPick: (AssistantModel) -> Unit) {
     var query by remember { mutableStateOf("") }
+    val hint = stringResource(R.string.assistant_model_search_hint)
     val catalog = models.catalog
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp))
@@ -1590,12 +1589,12 @@ private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Un
         singleLine = true,
         textStyle = InkType.Body.copy(fontSize = 14.sp),
         cursorBrush = SolidColor(Ink.Accent),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint }.padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(CircleShape).background(if (Ink.dark) Ink.FillStrong else Ink.Fill)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         decorationBox = { field ->
             Box {
-                if (query.isEmpty()) Text(stringResource(R.string.assistant_model_search_hint), fontSize = 14.sp, color = Ink.Muted)
+                if (query.isEmpty()) Text(hint, fontSize = 14.sp, color = Ink.Muted)
                 field()
             }
         },
@@ -1622,13 +1621,16 @@ private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Un
             fontSize = 13.sp, color = Ink.Muted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
         )
     }
-    shown.forEach { (provider, hits) ->
-        MenuLabel(provider.name)
-        hits.forEach { (entry, label) ->
-            ModelRow(label, entry.model, entry == models.setup.model) { onPick(entry) }
+    // Hundreds of them: only those in sight are made. The menu asks its content for a size of its own, so the list has one.
+    if (shown.isNotEmpty()) LazyColumn(Modifier.width(MODELS_WIDTH).height((shown.sumOf { it.second.size } * 50 + shown.size * 34).coerceAtMost(320).dp)) {
+        shown.forEach { (provider, hits) ->
+            item(contentType = "provider") { MenuLabel(provider.name) }
+            items(hits, contentType = { "model" }) { (entry, label) -> ModelRow(label, entry.model, entry == models.setup.model) { onPick(entry) } }
         }
     }
 }
+
+private val MODELS_WIDTH = 288.dp
 
 @Composable
 internal fun ModelRow(name: String, provider: String, selected: Boolean, onClick: () -> Unit) {

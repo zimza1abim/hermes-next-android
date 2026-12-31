@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.text.BasicTextField
@@ -172,6 +174,7 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
         Pane.THEME -> {
             PaneHeader(stringResource(R.string.menu_theme_title), onBack = { actions.onPane(Pane.MENU) })
             val context = LocalContext.current
+            Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 InkTheme.entries.forEach { theme -> ThemeCard(theme, HermesThemes.current == theme, Modifier.weight(1f)) { HermesThemes.pick(context, theme) } }
             }
@@ -180,6 +183,7 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
                 Brightness.entries.forEach { choice -> Choice(stringResource(choice.label), HermesThemes.brightness == choice) { HermesThemes.pick(context, choice) } }
             }
             Text(stringResource(R.string.menu_theme_note), style = InkType.Label, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+            }
         }
         Pane.FONT -> {
             PaneHeader(stringResource(R.string.menu_font_title), onBack = { actions.onPane(Pane.MENU) })
@@ -243,7 +247,7 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
             Notice(view.notice, actions.onNoticeShown)
             when {
                 view.archived.loading && view.archived.rows.isEmpty() -> Loading()
-                view.archived.failed && view.archived.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_archive_load_failed))
+                view.archived.failed && view.archived.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_archive_load_failed), actionLabel = stringResource(R.string.assistant_action_retry_short), onAction = { actions.onRefresh(Pane.ARCHIVE) })
                 view.archived.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_archive_empty))
                 else -> {
                     RefreshStatusBanner(view.archived.loading, view.archived.failed, stringResource(R.string.menu_archive_refresh_failed))
@@ -278,7 +282,7 @@ internal fun ColumnScope.CronPane(cron: Listing<CronJob>, view: MenuView, action
     var deletingJob by remember { mutableStateOf<CronJob?>(null) }
     when {
         cron.loading && cron.rows.isEmpty() -> Loading()
-        cron.failed && cron.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_cron_load_failed))
+        cron.failed && cron.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_cron_load_failed), actionLabel = stringResource(R.string.assistant_action_retry_short), onAction = { actions.onRefresh(Pane.CRON) })
         cron.rows.isEmpty() -> EmptyState(
             text = stringResource(R.string.menu_cron_empty_title),
             description = stringResource(R.string.menu_cron_empty_description),
@@ -392,7 +396,7 @@ private fun CatalogRow(item: Installable, installing: Set<String>, onInstall: (I
     val color = remember(item.name) { markLook(item.name).color ?: MarkColors.first() }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = if (Ink.dark) 0.28f else 0.14f)), contentAlignment = Alignment.Center) {
-            Text(item.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "·", style = InkType.Title.copy(color = if (Ink.dark) androidx.compose.ui.graphics.lerp(color, androidx.compose.ui.graphics.Color.White, 0.35f) else color))
+            Text(item.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "·", style = InkType.Title.copy(color = if (Ink.dark) androidx.compose.ui.graphics.lerp(color, androidx.compose.ui.graphics.Color.White, 0.35f) else androidx.compose.ui.graphics.lerp(color, androidx.compose.ui.graphics.Color.Black, 0.5f)))
         }
         Column(Modifier.padding(start = 14.dp, end = 12.dp).weight(1f)) {
             Text(item.title, style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -572,8 +576,9 @@ private fun CronScheduleDialog(
             Text(job.name, style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (Ink.dark) Ink.Raised else Ink.Fill).padding(horizontal = 16.dp, vertical = 14.dp)) {
-            if (value.isEmpty()) Text(stringResource(R.string.menu_cron_edit_schedule_hint), style = InkType.Body.copy(color = Ink.Muted))
-            BasicTextField(value, { value = it }, singleLine = true, textStyle = InkType.Body, cursorBrush = SolidColor(Ink.Accent), modifier = Modifier.fillMaxWidth())
+            val hint = stringResource(R.string.menu_cron_edit_schedule_hint)
+            if (value.isEmpty()) Text(hint, style = InkType.Body.copy(color = Ink.Muted))
+            BasicTextField(value, { value = it }, singleLine = true, textStyle = InkType.Body, cursorBrush = SolidColor(Ink.Accent), modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint })
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(stringResource(R.string.chat_action_cancel), filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
@@ -635,7 +640,7 @@ internal fun SearchField(query: String, onQuery: (String) -> Unit, hint: String,
         Box(Modifier.padding(start = 10.dp).weight(1f)) {
             if (query.isEmpty()) Text(hint, style = InkType.Body.copy(color = Ink.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(query, onQuery, singleLine = true, textStyle = InkType.Body,
-                cursorBrush = SolidColor(Ink.Accent), modifier = Modifier.fillMaxWidth().focusRequester(focus))
+                cursorBrush = SolidColor(Ink.Accent), modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint })
         }
         if (query.isNotEmpty()) Box(
             Modifier.size(48.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { onQuery("") },

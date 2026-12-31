@@ -117,6 +117,9 @@ jobs:
       - name: Run release tooling unit tests
         run: python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
 
+      - name: Run the server hook's unit tests
+        run: python3 -m unittest discover -s gateway-patches/hermes-android-ack -p 'test_*.py' -v
+
   # The WebUI shims live inside Kotlin raw strings, so kotlinc and Android Lint
   # never parse them. A syntax error or a runtime-only mistake there ships a
   # green build that bricks WebUI rendering on device. These two jobs extract the

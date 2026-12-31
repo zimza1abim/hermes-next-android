@@ -2,6 +2,7 @@ package com.hermeswebui.android.assistant
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.coroutines.resume
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** Loads one image a message names and hands it back on the main thread; returns a cancel function. */
@@ -196,7 +199,7 @@ internal object AssistantMedia {
 
     /** The file of the Hermes machine a link leads to, or null when it leads anywhere else. */
     fun linkedFile(url: String): String? {
-        fun decoded(value: String) = runCatching { java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)
+        fun decoded(value: String) = percentDecoded(value) ?: value
         return when {
             url.startsWith("#media:") -> decoded(url.removePrefix("#media:"))
             url.startsWith("file://") -> decoded(url.removePrefix("file://"))
@@ -216,7 +219,7 @@ internal object AssistantMedia {
     /** The name to save [path] under. */
     fun fileName(path: String): String {
         val last = path.substringBefore('?').trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
-        return (if ('%' in last) runCatching { java.net.URLDecoder.decode(last.replace("+", "%2B"), "UTF-8") }.getOrDefault(last) else last).ifBlank { "file" }
+        return (percentDecoded(last) ?: last).ifBlank { "file" }
     }
 
     private fun cleanText(text: CharSequence): String = BLANK_RUN.replace(PLACEHOLDER.replace(text, ""), "\n\n").trim()
@@ -390,7 +393,11 @@ internal fun MediaViewer(source: String, image: ImageBitmap, onClose: () -> Unit
         var scale by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
         var viewport by remember { mutableStateOf(IntSize.Zero) }
+        val calm = rememberCalmMotion()
+        val scope = rememberCoroutineScope()
+        var growing by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         val zoom = rememberTransformableState { change, pan, _ ->
+            growing?.cancel()
             val nextScale = (scale * change).coerceIn(1f, 6f)
             scale = nextScale
             offset = if (nextScale <= 1f) Offset.Zero
@@ -401,9 +408,16 @@ internal fun MediaViewer(source: String, image: ImageBitmap, onClose: () -> Unit
                 image, stringResource(R.string.media_image_cd), contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
                     .pointerInput(Unit) {
-                        detectTapGestures(onDoubleTap = {
-                            scale = if (scale > 1f) 1f else 2.5f
-                            offset = Offset.Zero
+                        // Towards the place that was tapped, and back to the whole.
+                        detectTapGestures(onDoubleTap = { tap ->
+                            val from = scale; val was = offset
+                            val to = if (from > 1f) 1f else 2.5f
+                            val at = if (to == 1f) Offset.Zero else clampPanOffset((Offset(size.width / 2f, size.height / 2f) - tap) * (to - 1f), to, size.width.toFloat(), size.height.toFloat())
+                            growing?.cancel()
+                            growing = scope.launch {
+                                fun put(way: Float) { scale = from + (to - from) * way; offset = was + (at - was) * way }
+                                if (calm) put(1f) else animate(0f, 1f, animationSpec = Motion.glide()) { way, _ -> put(way) }
+                            }
                         })
                     }
                     .transformable(zoom)

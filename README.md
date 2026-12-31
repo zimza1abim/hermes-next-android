@@ -198,8 +198,10 @@ The `release` build has no Google Play dependencies:
 ./gradlew verifyFossDependencies assembleRelease
 ```
 
-To stage a signed GitHub-release APK, create an untracked
-`keystore.properties` in the repository root:
+The published APKs are built and signed on GitHub with a key of their own; see
+[RELEASE.md](RELEASE.md). An APK you build yourself carries your key, so it
+cannot be installed over a published one. The staging tasks also ask for a
+release key, in an untracked `keystore.properties` in the repository root:
 
 ```properties
 storeFile=/path/to/release.jks

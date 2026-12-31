@@ -43,6 +43,7 @@ object CallTokens {
     // ── 상단 바 ────────────────────────────────────────────────
     val TopBarTop = 10.dp
     val TopBarHeight = 40.dp
+    val MenuBg = Color(0xFF1E1E26)
     val ScreenHPadding = 22.dp
     val AvatarDot = 28.dp
     val AvatarRing = 1.5.dp

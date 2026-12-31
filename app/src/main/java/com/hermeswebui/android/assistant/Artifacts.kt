@@ -82,7 +82,7 @@ internal object ArtifactFinder {
         MARKDOWN.findAll(text).filter { free(it.range) }.forEach { match ->
             val target = match.groupValues[3]
             val handed = target.startsWith("#media:")
-            val value = if (handed) runCatching { java.net.URLDecoder.decode(target.removePrefix("#media:").replace("+", "%2B"), "UTF-8") }.getOrDefault("") else target
+            val value = if (handed) percentDecoded(target.removePrefix("#media:")).orEmpty() else target
             if (handed || match.groupValues[1].isNotEmpty() || isWeb(value) || made || saidMade(text, match.range.first)) {
                 taken += match.range
                 values += value
@@ -237,7 +237,7 @@ internal class ArtifactsController(
     /** One chat, newest page first, a few pages at most. */
     private fun read(mine: Int, chat: ChatRow, found: List<Artifact>, before: String?, page: Int, done: (Found?) -> Unit) {
         val path = "/api/sessions/${HermesAdminProtocol.encPath(chat.id)}/messages?limit=$PAGE&order=latest&include_compacted=true&inline_images=false&tool_preview_chars=6000" +
-            chat.profile?.let { "&profile=" + enc(it) }.orEmpty() + before?.let { "&before_cursor=" + enc(it) }.orEmpty()
+            chat.profile?.let { "&profile=" + urlEncoded(it) }.orEmpty() + before?.let { "&before_cursor=" + urlEncoded(it) }.orEmpty()
         http("GET", path, null) { answer ->
             if (mine != run) return@http
             val reply = answer.body as? JSONObject
@@ -312,7 +312,6 @@ internal class ArtifactsController(
 
     private fun key(chat: ChatRow) = "${chat.profile.orEmpty()}/${chat.id}"
 
-    private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
     private companion object {
         const val FORMAT = 1

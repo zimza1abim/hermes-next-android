@@ -1,6 +1,7 @@
 package com.hermeswebui.android.update
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -29,12 +30,20 @@ internal object AppUpdateNotice {
     /** The chats come up many times a day: one look every few hours is enough. */
     fun isDue(lookedAt: Long?, now: Long): Boolean = lookedAt == null || now - lookedAt >= AGAIN_AFTER_MS
 
+    /** Takes away the file of an update that was handed to Android's installer, whichever screen the app opens on. */
+    fun clearInstalled(context: Context, settings: SettingsRepository) {
+        val downloadId = settings.pendingGitHubUpdateCleanupDownloadId()
+        if (downloadId <= 0L) return
+        runCatching { context.getSystemService(DownloadManager::class.java).remove(downloadId) }
+        settings.clearPendingGitHubUpdateCleanupDownload()
+    }
+
     /** Looks for a new version when it is time to, and says so once per version. */
     suspend fun look(context: Context) {
         if (BuildConfig.UPDATE_CHANNEL != "github") return
         val now = SystemClock.elapsedRealtime()
         if (!isDue(lookedAt, now)) return
-        val settings = withContext(Dispatchers.IO) { SettingsRepository(context.applicationContext) }
+        val settings = withContext(Dispatchers.IO) { SettingsRepository(context.applicationContext).also { clearInstalled(context, it) } }
         if (!settings.shouldCheckForAppUpdates()) return
         lookedAt = now
         when (val found = GitHubReleaseUpdateChecker(BuildConfig.GITHUB_RELEASES_API_URL, BuildConfig.GITHUB_RELEASES_PAGE_URL).check(BuildConfig.VERSION_NAME)) {

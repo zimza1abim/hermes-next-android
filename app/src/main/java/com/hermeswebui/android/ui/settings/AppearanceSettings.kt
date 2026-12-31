@@ -21,6 +21,7 @@ import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.Brightness
 import com.hermeswebui.android.assistant.HermesThemes
 import com.hermeswebui.android.assistant.InkTheme
+import com.hermeswebui.android.assistant.isInkDark
 import com.hermeswebui.android.data.ServerType
 
 @Composable
@@ -33,8 +34,9 @@ internal fun serverTypeLabel(type: ServerType): String = stringResource(when (ty
 @Composable
 internal fun ServerTypeBadge(type: ServerType) {
     if (type == ServerType.UNSPECIFIED) return
-    val background = if (type == ServerType.AGENT) Color(0xFFDCEBFF) else Color(0xFFFFE6A6)
-    val foreground = if (type == ServerType.AGENT) Color(0xFF123F7D) else Color(0xFF573B00)
+    val dark = isInkDark()
+    val background = if (type == ServerType.AGENT) (if (dark) Color(0xFF1B3557) else Color(0xFFDCEBFF)) else if (dark) Color(0xFF463500) else Color(0xFFFFE6A6)
+    val foreground = if (type == ServerType.AGENT) (if (dark) Color(0xFFCFE2FF) else Color(0xFF123F7D)) else if (dark) Color(0xFFFFE08A) else Color(0xFF573B00)
     Surface(color = background, contentColor = foreground, shape = MaterialTheme.shapes.small) {
         Text(
             serverTypeLabel(type),
@@ -71,6 +73,7 @@ internal fun ServerTypePicker(selected: ServerType, onSelect: (ServerType) -> Un
 @Composable
 internal fun ThemePicker() {
     val context = LocalContext.current
+    val dark = isInkDark()
     Column(
         modifier = Modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -81,7 +84,7 @@ internal fun ThemePicker() {
                 selected = HermesThemes.current == theme,
                 onClick = { HermesThemes.pick(context, theme) },
                 label = { Text(stringResource(if (theme == InkTheme.MONO) R.string.settings_theme_mono else R.string.settings_theme_rose)) },
-                leadingIcon = { Box(Modifier.size(14.dp).background(theme.palette(dark = false).primary, CircleShape)) }
+                leadingIcon = { Box(Modifier.size(14.dp).background(theme.palette(dark).primary, CircleShape)) }
             )
         }
         Text(stringResource(R.string.settings_brightness_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))

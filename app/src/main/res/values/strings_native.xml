@@ -315,7 +315,7 @@
     <string name="menu_catalog_refresh_failed">카탈로그를 새로 고치지 못했어요</string>
     <string name="menu_catalog_installed">설치됨</string>
     <string name="menu_catalog_installing">설치하는 중…</string>
-    <string name="menu_catalog_blocked">%1$s. Webapp에서 설치해 주세요</string>
+    <string name="menu_catalog_blocked">%1$s. 웹 버전에서 설치해 주세요</string>
     <string name="menu_archive_load_failed">보관한 대화를 읽지 못했어요</string>
     <string name="menu_archive_empty">보관한 대화가 없어요</string>
     <string name="menu_archive_refresh_failed">보관한 대화를 새로 고치지 못했어요</string>
@@ -345,7 +345,7 @@
     <string name="room_work_queued">%1$s 차례를 기다리는 중</string>
     <string name="room_members_title">구성원 (%1$d명)</string>
     <string name="room_members_empty">표시할 구성원이 없어요</string>
-    <string name="room_members_readonly_note">구성원을 누르면 멘션해요. 추가와 제거는 Desktop에서 할 수 있어요</string>
+    <string name="room_members_readonly_note">구성원을 누르면 멘션해요. 추가와 제거는 데스크톱 앱에서 할 수 있어요</string>
     <string name="room_control_stop">멈춤</string>
     <string name="room_control_continue_title">대화가 잠시 멈췄어요</string>
     <string name="room_control_continue">계속하기</string>
@@ -539,6 +539,11 @@
     <string name="voice_pill_speaker_toggle">스피커 전환</string>
     <string name="voice_pill_type">글자로 입력</string>
     <string name="voice_pill_subtitles_toggle">자막 켜기 또는 끄기</string>
+    <string name="voice_menu">통화 메뉴</string>
+    <string name="voice_menu_speaker">스피커로 듣기</string>
+    <string name="voice_menu_earpiece">귀에 대고 듣기</string>
+    <string name="voice_menu_subtitles_on">자막 켜기</string>
+    <string name="voice_menu_subtitles_off">자막 끄기</string>
     <string name="voice_topbar_settings_label">음성 설정</string>
     <string name="voice_status_delegating">Hermes가 확인 중</string>
     <string name="voice_status_muted">음소거됨</string>
@@ -617,7 +622,7 @@
     <string name="voice_settings_lang_subtitle">기본 6개 · 나머지는 코드로 직접</string>
     <string name="voice_settings_lang_custom_chip">직접</string>
     <string name="voice_settings_lang_code_hint">언어 코드 (예: zh-CN, pt-BR)</string>
-    <string name="voice_settings_lang_note">대답은 고른 언어로만 해요. 알아듣는 언어는 말하는 대로 따라가요 — 인식은 서버가 정합니다.</string>
+    <string name="voice_settings_lang_note">대답은 고른 언어로만 해요. 알아듣는 언어는 말하는 대로 따라가요. 어떤 언어인지는 서버가 알아내요.</string>
     <string name="voice_settings_tone_title">말투</string>
     <string name="voice_settings_tone_subtitle">성격과 애교의 정도</string>
     <string name="voice_settings_tone_warmth">강도 %1$d/3</string>

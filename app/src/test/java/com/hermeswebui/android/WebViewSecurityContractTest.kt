@@ -41,7 +41,7 @@ class WebViewSecurityContractTest {
         // Issue #184: a null/WRAP_CONTENT layout height makes Chromium lay out the main frame at
         // zero height, so vh/dvh/svh/lvh and html{height:100%} all resolve to 0.
         val shell = codeOnly.entries.single { it.key.endsWith("ui/web/WebShell.kt") }.value
-        val factory = shell.substringAfter("AndroidView(").substringBefore("PullRefreshIndicator")
+        val factory = shell.substringAfter("AndroidView(").substringBefore("if (isLoading")
         assertThat(factory).contains("layoutParams")
         assertThat(factory).contains("MATCH_PARENT")
         assertThat(factory).doesNotContain("WRAP_CONTENT")

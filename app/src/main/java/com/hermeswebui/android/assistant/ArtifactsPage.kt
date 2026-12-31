@@ -98,10 +98,10 @@ internal fun ColumnScope.ArtifactsPage(view: ArtifactsView, only: String?, onBac
     if (view.loading && view.total > 0) Text(stringResource(R.string.artifacts_reading, view.seen, view.total), style = InkType.Meta, modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp))
     when {
         mine.isEmpty() && view.loading -> Loading()
-        mine.isEmpty() -> EmptyState(stringResource(if (view.failed) R.string.menu_load_failed else R.string.artifacts_empty), if (view.failed) null else stringResource(R.string.artifacts_empty_detail))
+        mine.isEmpty() -> EmptyState(stringResource(if (view.failed) R.string.menu_load_failed else R.string.artifacts_empty), if (view.failed) null else stringResource(R.string.artifacts_empty_detail), stringResource(R.string.assistant_action_retry_short).takeIf { view.failed }, actions.onRefresh)
         shown.isEmpty() -> Text(stringResource(R.string.menu_search_no_match), style = InkType.Label, modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp))
         else -> LazyVerticalGrid(
-            GridCells.Fixed(3), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            GridCells.Adaptive(104.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize(),
         ) {
             val images = shown.filter { it.kind == ArtifactKind.IMAGE }

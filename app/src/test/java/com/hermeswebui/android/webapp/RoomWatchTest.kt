@@ -185,4 +185,18 @@ class RoomWatchTest {
         answer(log(8, said(8, "셋")))
         assertThat(told.map { it.seq }).containsExactly(8L)
     }
+
+    @Test
+    fun `a list in parts is read to its end`() {
+        watch.connected()
+        assertThat(calls.single().params.getInt("offset")).isEqualTo(0)
+        calls.removeAt(0).reply(JSONObject(rooms("a" to 5)).put("next_offset", 100))
+        assertThat(calls.single().params.getInt("offset")).isEqualTo(100)
+        answer(rooms("b" to 2))
+        assertThat(calls).isEmpty()
+        watch.changed(setOf("b"))
+        tick()
+        answer(log(3, said(3, "뒤쪽 그룹")))
+        assertThat(told.map { it.text }).containsExactly("뒤쪽 그룹")
+    }
 }

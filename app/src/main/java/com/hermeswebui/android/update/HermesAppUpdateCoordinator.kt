@@ -262,12 +262,7 @@ class HermesAppUpdateCoordinator(
     }
 
     fun cleanupInstalledGitHubUpdateArtifact() {
-        val downloadId = settingsRepository.pendingGitHubUpdateCleanupDownloadId()
-        if (downloadId <= 0L) return
-        runCatching {
-            context.getSystemService(DownloadManager::class.java).remove(downloadId)
-        }
-        settingsRepository.clearPendingGitHubUpdateCleanupDownload()
+        AppUpdateNotice.clearInstalled(context, settingsRepository)
     }
 
     private fun checkGitHubAppUpdate(force: Boolean) {

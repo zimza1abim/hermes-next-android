@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -258,8 +259,8 @@ private fun CaptionLine(item: CaptionItem, revealedChars: () -> Int, calm: Boole
 @Composable
 private fun UserLiveLine(text: String, style: TextStyle, caret: Boolean, calm: Boolean) {
     val density = LocalDensity.current
-    val blink by rememberInfiniteTransition(label = "caret").animateFloat(
-        1f, if (calm) 1f else 0.15f, infiniteRepeatable(tween(530), RepeatMode.Reverse), label = "caretA",
+    val blink = if (calm) null else rememberInfiniteTransition(label = "caret").animateFloat(
+        1f, 0.15f, infiniteRepeatable(tween(530), RepeatMode.Reverse), label = "caretA",
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalArrangement = Arrangement.Bottom) {
         if (text.isNotEmpty()) Text(text, style = style)
@@ -270,7 +271,7 @@ private fun UserLiveLine(text: String, style: TextStyle, caret: Boolean, calm: B
                     .padding(start = 3.dp)
                     .width(2.dp)
                     .height(h)
-                    .graphicsLayer { alpha = blink }
+                    .graphicsLayer { alpha = blink?.value ?: 1f }
                     .drawBehind {
                         drawRoundRect(
                             CallTokens.Caret.copy(alpha = 0.35f),
@@ -326,9 +327,11 @@ private fun RevealWord(text: String, style: TextStyle, calm: Boolean, cut: Boole
     val rise = with(density) { CallTokens.WordRise.toPx() }
     val blurNow = with(density) { CallTokens.WordBlur.toPx() }
     val blurCut = with(density) { CallTokens.CutBlur.toPx() }
-    Text(
+    // The colour is read while drawing: read here, every word would be made anew with every frame.
+    BasicText(
         text,
-        style = style.copy(color = lerp(CallTokens.CaptionNowTint, style.color, tint.value)),
+        style = style,
+        color = { lerp(CallTokens.CaptionNowTint, style.color, tint.value) },
         modifier = Modifier.graphicsLayer {
             val a = appear.value
             val c = cutP.value

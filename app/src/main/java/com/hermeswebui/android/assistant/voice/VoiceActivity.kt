@@ -18,6 +18,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,7 +31,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
 import com.hermeswebui.android.assistant.AssistantController
 import com.hermeswebui.android.assistant.ChatActivity
+import com.hermeswebui.android.assistant.LocalCalmMotion
 import com.hermeswebui.android.assistant.Motion
+import com.hermeswebui.android.assistant.rememberCalmMotion
 import kotlinx.coroutines.launch
 
 /**
@@ -98,7 +101,7 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
             val avatar = avatars[assistant.avatarKey(controller.botName ?: assistant.state.value.bot?.name ?: "default")]
             val accent = remember(avatar) { VoiceTokens.accentFrom(avatar) }
             val palette = remember(accent) { AuraPalette.fromAccent(accent).also { controller.palette = it } }
-            val calm = remember { VoiceTokens.calmMotion(context) }
+            val calm = rememberCalmMotion()
             val scope = rememberCoroutineScope()
             // Out of the strip it grows back to the screen it was folded from; a screen Android rebuilt is just there.
             val unfolds = fromBar && !calm && savedInstanceState == null
@@ -136,7 +139,7 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
             /** 띠로 접고 채팅으로. 통화는 끊지 않는다. */
             fun leaveToChat(then: (() -> Unit)? = null) {
                 scope.launch {
-                    collapse.collapse()
+                    if (!calm) collapse.collapse()
                     finish()
                     if (Build.VERSION.SDK_INT >= 34) {
                         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
@@ -176,13 +179,13 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
             // strip, it is already the right place, so it does not rise again.
             LaunchedEffect(Unit) { entered = true }
 
-            CollapseHost(
+            CompositionLocalProvider(LocalCalmMotion provides calm) { CollapseHost(
                 collapse = collapse,
                 aura = {},
             ) { alpha ->
                 AnimatedVisibility(
                     visible = entered,
-                    enter = if (fromBar) androidx.compose.animation.EnterTransition.None
+                    enter = if (fromBar || calm) androidx.compose.animation.EnterTransition.None
                     else slideInVertically(Motion.glide(IntOffset.VisibilityThreshold)) { it },
                     exit = if (calm) androidx.compose.animation.ExitTransition.None else slideOutVertically(Motion.glide(IntOffset.VisibilityThreshold)) { it },
                 ) {
@@ -202,7 +205,7 @@ class VoiceActivity : com.hermeswebui.android.SecureNativeActivity() {
                         contentAlpha = alpha,
                     )
                 }
-            }
+            } }
         }
     }
 

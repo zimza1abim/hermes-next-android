@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -159,7 +160,7 @@ private fun ColumnScope.BoardPage(view: KanbanView, people: KanbanPeople, only: 
         !view.read && view.failed -> EmptyState(stringResource(R.string.menu_load_failed), actionLabel = stringResource(R.string.assistant_action_retry_short), onAction = { actions.onRefresh(false) })
         !view.read -> Loading()
         else -> {
-            RefreshStatusBanner(loading = false, failed = view.failed, failureText = stringResource(R.string.menu_refresh_failed))
+            RefreshStatusBanner(loading = view.loading, failed = view.failed, failureText = stringResource(R.string.menu_refresh_failed))
             val columns = KanbanColumn.entries
             val pager = rememberPagerState(initialPage = columns.indexOf(remember { kanbanFirstColumn(cards) })) { columns.size }
             val scope = rememberCoroutineScope()
@@ -281,10 +282,11 @@ private fun NewCard(view: KanbanView, people: KanbanPeople, only: String?, onDis
         Text(stringResource(R.string.kanban_add), style = InkType.Title)
         Field(title, { title = it.take(300) }, stringResource(R.string.kanban_card_title))
         Field(body, { body = it.take(20_000) }, stringResource(R.string.kanban_card_body), lines = 6)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            RowPill(assignee?.let(people::name) ?: stringResource(R.string.kanban_nobody), Icons.Rounded.PersonOutline) { picking = true }
-            RowPill(stringResource(if (later) R.string.kanban_triage else R.string.kanban_ready), Icons.Rounded.KeyboardArrowDown) { later = !later }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Choice(stringResource(R.string.kanban_ready), !later) { later = false }
+            Choice(stringResource(R.string.kanban_triage), later) { later = true }
         }
+        RowPill(assignee?.let(people::name) ?: stringResource(R.string.kanban_nobody), Icons.Rounded.PersonOutline) { picking = true }
         Text(stringResource(if (later) R.string.kanban_add_later else if (assignee != null) R.string.kanban_add_starts else R.string.kanban_add_waits), style = InkType.Meta)
         DialogButtons(stringResource(if (saving) R.string.bot_saving else R.string.bot_mcp_add_confirm), title.isNotBlank() && !saving, onDismiss) {
             onAdd(title, body, assignee, if (later) KanbanColumn.TRIAGE else KanbanColumn.READY)

@@ -1,6 +1,10 @@
 package com.hermeswebui.android.assistant
 
 import android.app.Activity
+import android.content.res.Configuration
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
@@ -82,6 +86,15 @@ internal fun isInkDark(): Boolean {
     val context = LocalContext.current
     remember { HermesFonts.preload(context); HermesThemes.preload(context) }
     return HermesThemes.brightness.isDark(isSystemInDarkTheme())
+}
+
+/** Under the system's bars, with their icons light or dark from the first frame on; [SyncInkTheme] keeps them so. */
+internal fun ComponentActivity.edgeToEdge() {
+    HermesThemes.preload(applicationContext)
+    val phone = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    val clear = android.graphics.Color.TRANSPARENT
+    val bars = if (HermesThemes.brightness.isDark(phone)) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+    enableEdgeToEdge(bars, bars)
 }
 
 /** Syncs [Ink.dark] and the system bars' icon polarity with [isInkDark]. */

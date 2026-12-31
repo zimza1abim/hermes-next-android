@@ -1,6 +1,7 @@
 package com.hermeswebui.android.assistant
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -76,8 +77,12 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -106,6 +111,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -134,10 +140,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The full-screen chats: the list of earlier chats, and one conversation. It shares every part of a
@@ -235,7 +243,7 @@ internal fun ChatScreen(
     CompositionLocalProvider(
         LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides openBotPage, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile, LocalBotFiles provides actions.botFiles,
     ) {
-        BackHandler {
+        val goBack = {
             when (view.pane) {
                 Pane.LIST -> chats.onExit()
                 Pane.CHAT -> chats.onBackToList()
@@ -245,6 +253,7 @@ internal fun ChatScreen(
                 else -> menuActions.onPane(view.pane.parent)
             }
         }
+        BackHandler(onBack = goBack)
         val stateHolder = rememberSaveableStateHolder()
         // The menu and its pages lie over the chats, which stay as they were underneath.
         val menuPane = view.pane.takeUnless { it == Pane.LIST || it == Pane.CHAT || it == Pane.ROOM }
@@ -284,7 +293,7 @@ internal fun ChatScreen(
             covered = menuPane != null,
             list = {
                 stateHolder.SaveableStateProvider("list") {
-                    ListPane(listState, actions, listView, chats, listSeen, openId = (state.openedId ?: state.storedId).takeIf { chatOpen }, onBot = botActions.onOpen) { menuActions.onPane(Pane.INSTALL) }
+                    ListPane(listState, actions, listView, chats, listSeen, openId = (state.openedId ?: state.storedId).takeIf { chatOpen }, onBot = botActions.onOpen, onRefresh = menuActions.onRefreshChats) { menuActions.onPane(Pane.INSTALL) }
                 }
             },
             card = {
@@ -296,7 +305,7 @@ internal fun ChatScreen(
                 else ChatPane(state, draft, mode, photos, preparing, models, actions, bot, chats.onBackToList, actions.onNewChat)
             },
         ) }
-        MenuLayer(menuPane) { page ->
+        MenuLayer(menuPane, onBack = goBack) { page ->
             Column(Modifier.fillMaxSize().background(Ink.Canvas).statusBarsPadding().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
                 MenuPanes(page, menu, menuActions, BotPageModel(botView, state.profiles, avatarOf), botActions, work)
             }
@@ -306,14 +315,37 @@ internal fun ChatScreen(
 
 /** The menu and its pages over the chats: each comes in from the right over the one before, and goes back the same way. */
 @Composable
-private fun MenuLayer(pane: Pane?, page: @Composable (Pane) -> Unit) {
+private fun MenuLayer(pane: Pane?, onBack: () -> Unit, page: @Composable (Pane) -> Unit) {
     val calm = LocalCalmMotion.current
+    var back by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val latestOnBack by rememberUpdatedState(onBack)
+    // A page that asks something first (unsaved words, an open card) takes the gesture before this does.
+    PredictiveBackHandler(enabled = pane != null) { events ->
+        fun letGo() = scope.launch { if (calm) back = 0f else animate(back, 0f, animationSpec = Motion.glide()) { value, _ -> back = value } }
+        try {
+            events.collect { if (!calm) back = it.progress }
+            latestOnBack()
+            letGo()
+        } catch (cancelled: CancellationException) {
+            letGo()
+            throw cancelled
+        }
+    }
     val shown = kept(pane ?: Pane.MENU, pane != null)
     val glide = Motion.glide(IntOffset.VisibilityThreshold)
     AnimatedVisibility(
         visible = pane != null,
         enter = if (calm) EnterTransition.None else slideInHorizontally(glide) { it },
         exit = if (calm) ExitTransition.None else slideOutHorizontally(glide) { it },
+        modifier = Modifier.graphicsLayer {
+            if (back <= 0f) return@graphicsLayer
+            transformOrigin = TransformOrigin(1f, 0.5f)
+            scaleX = 1f - 0.07f * back
+            scaleY = scaleX
+            clip = true
+            shape = RoundedCornerShape(34.dp.toPx() * back)
+        },
     ) {
         AnimatedContent(
             shown,
@@ -370,7 +402,7 @@ private fun BadgeDot(color: Color, modifier: Modifier = Modifier, blinking: Bool
 @Composable
 private fun ListPane(
     state: AssistantState, actions: AssistantActions, view: ChatsView, chats: ChatsActions,
-    active: Boolean, openId: String?, onBot: (String?) -> Unit, onTools: () -> Unit,
+    active: Boolean, openId: String?, onBot: (String?) -> Unit, onRefresh: () -> Unit, onTools: () -> Unit,
 ) = Box(Modifier.fillMaxSize().background(Ink.Backdrop)) {
     // Counts the ways home; each one brings the whole list to its top.
     var home by remember { mutableIntStateOf(0) }
@@ -523,7 +555,7 @@ private fun ListPane(
     HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), flingBehavior = Motion.paging(pager), key = { tabs.getOrNull(it) ?: "" }) { page ->
         val tab = tabs.getOrNull(page)
         listStateHolder.SaveableStateProvider("tab-${tab ?: "main"}") {
-            ChatList(tab, state.profiles, view, own, needle, openId, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
+            ChatList(tab, state.profiles, view, own, needle, openId, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
         }
     }
 }
@@ -780,6 +812,25 @@ internal fun recentSections(rows: List<ChatRow>, strings: StringResolver): List<
 private const val GROUPS_SHOWN = 4
 
 /** One tab's chats. [tab] is [ChatsView.ALL], null for the main bot, or a bot's profile name. */
+/** Pulled down from its top, the list is read again; the sign of it stays until that is done, and does not come up for reading nobody asked for. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Pulled(loading: Boolean, onRefresh: () -> Unit, content: @Composable () -> Unit) {
+    var pulled by remember { mutableStateOf(false) }
+    val busy by rememberUpdatedState(loading)
+    LaunchedEffect(pulled) {
+        if (!pulled) return@LaunchedEffect
+        withTimeoutOrNull(700) { snapshotFlow { busy }.first { it } }
+        withTimeoutOrNull(15_000) { snapshotFlow { busy }.first { !it } }
+        pulled = false
+    }
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = pulled, onRefresh = { pulled = true; onRefresh() }, state = state, modifier = Modifier.fillMaxSize(),
+        indicator = { PullToRefreshDefaults.Indicator(state, pulled, Modifier.align(Alignment.TopCenter), containerColor = Ink.Raised, color = Ink.Text) },
+    ) { content() }
+}
+
 @Composable
 private fun ChatList(
     tab: String?,
@@ -793,6 +844,7 @@ private fun ChatList(
     onNew: () -> Unit,
     onShowAll: () -> Unit,
     onNewGroup: () -> Unit,
+    onRefresh: () -> Unit,
     listState: LazyListState,
 ) {
     val rows = remember(view.chats, tab, own, needle, profiles) {
@@ -832,7 +884,7 @@ private fun ChatList(
         )
         rows.isEmpty() -> EmptyState(stringResource(R.string.chat_search_empty))
         else -> {
-            LazyColumn(state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 116.dp), modifier = Modifier.fillMaxSize()) {
+            Pulled(view.loading, onRefresh) { LazyColumn(state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 116.dp), modifier = Modifier.fillMaxSize()) {
                 sections.forEachIndexed { index, (title, all) ->
                     val shut = title in folded && needle.isEmpty()
                     // Many groups do not push the chats off the screen: the latest few, and the rest on request.
@@ -873,7 +925,7 @@ private fun ChatList(
                         ) { onOpen(row) } }
                     }
                 }
-            }
+            } }
         }
     }
 }
@@ -910,10 +962,11 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (Stri
     val ready = title.text.isNotBlank() && title.text.trim() != current
     InkDialog(onDismiss) {
         Text(stringResource(R.string.chat_sheet_rename), style = InkType.Title)
+        val label = stringResource(R.string.chat_sheet_rename)
         BasicTextField(
             title, { title = it.copy(text = it.text.take(120)) }, singleLine = true, textStyle = InkType.Body,
             cursorBrush = SolidColor(Ink.Accent),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).clip(RoundedCornerShape(18.dp)).background(if (Ink.dark) Ink.Raised else Ink.Fill)
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label }.clip(RoundedCornerShape(18.dp)).background(if (Ink.dark) Ink.Raised else Ink.Fill)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         )
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

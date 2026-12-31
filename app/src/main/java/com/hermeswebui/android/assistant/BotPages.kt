@@ -144,7 +144,7 @@ internal fun ColumnScope.BotPanes(pane: Pane, model: BotPageModel, menu: MenuVie
         }
         Pane.BOT_PROVIDERS -> {
             PaneHeader(stringResource(R.string.bot_providers), onBack = up, trailing = refresh)
-            Pages(view.models.providers, view.models.loading, view.models.failed, stringResource(R.string.bot_providers_empty)) { providers ->
+            Pages(view.models.providers, view.models.loading, view.models.failed, stringResource(R.string.bot_providers_empty), { actions.onRefresh(Pane.BOT_PROVIDERS) }) { providers ->
                 item { InkGroup { providers.forEach { InkFact(it.name, stringResource(R.string.bot_providers_models, it.models.size)) } } }
                 item { WebNote(stringResource(R.string.bot_providers_note), menuActions.onWebapp) }
             }
@@ -176,7 +176,7 @@ internal fun ColumnScope.BotPanes(pane: Pane, model: BotPageModel, menu: MenuVie
         }
         Pane.BOT_PROJECTS -> {
             PaneHeader(stringResource(R.string.bot_projects), onBack = up, trailing = refresh)
-            Pages(view.projects.rows, view.projects.loading, view.projects.failed, stringResource(R.string.bot_projects_empty)) { projects ->
+            Pages(view.projects.rows, view.projects.loading, view.projects.failed, stringResource(R.string.bot_projects_empty), { actions.onRefresh(Pane.BOT_PROJECTS) }) { projects ->
                 item { InkGroup { projects.forEach { InkFact(it.name, null, it.place) } } }
                 item { WebNote(stringResource(R.string.bot_projects_note), menuActions.onWebapp) }
             }
@@ -339,17 +339,27 @@ private fun WebNote(text: String, onWeb: () -> Unit) {
 
 /** A list page in its three states: being read, not readable, and there. */
 @Composable
-private fun <T> ColumnScope.Pages(rows: List<T>, loading: Boolean, failed: Boolean, empty: String, content: androidx.compose.foundation.lazy.LazyListScope.(List<T>) -> Unit) {
+private fun <T> ColumnScope.Pages(rows: List<T>, loading: Boolean, failed: Boolean, empty: String, onRetry: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.(List<T>) -> Unit) {
     when {
         rows.isEmpty() && loading -> Loading()
-        rows.isEmpty() && failed -> EmptyState(stringResource(R.string.menu_load_failed))
+        rows.isEmpty() && failed -> EmptyState(stringResource(R.string.menu_load_failed), actionLabel = stringResource(R.string.assistant_action_retry_short), onAction = onRetry)
         rows.isEmpty() -> EmptyState(empty)
         else -> {
-            RefreshStatusBanner(loading = false, failed = failed, failureText = stringResource(R.string.menu_refresh_failed))
+            RefreshStatusBanner(loading = loading, failed = failed, failureText = stringResource(R.string.menu_refresh_failed))
             LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp), modifier = Modifier.fillMaxSize()) { content(rows) }
         }
     }
 }
+
+/** The page that shows them. */
+private val BotPart.page: Pane
+    get() = when (this) {
+        BotPart.SKILL -> Pane.BOT_SKILLS
+        BotPart.TOOL -> Pane.BOT_TOOLS
+        BotPart.PLUGIN -> Pane.BOT_PLUGINS
+        BotPart.CHANNEL -> Pane.BOT_CHANNELS
+        BotPart.MCP -> Pane.BOT_MCP
+    }
 
 /** Everything of one kind the bot has, each with its switch. */
 @Composable
@@ -368,9 +378,10 @@ private fun ColumnScope.SwitchPage(
     if (listing.rows.size > SEARCH_FROM) SearchField(query, { query = it }, stringResource(R.string.menu_capabilities_search_hint), Modifier.padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 4.dp))
     when {
         head == null && listing.rows.isEmpty() && listing.loading -> Loading()
-        head == null && listing.rows.isEmpty() -> EmptyState(stringResource(if (listing.failed) R.string.menu_load_failed else R.string.menu_empty_none))
+        head == null && listing.rows.isEmpty() && listing.failed -> EmptyState(stringResource(R.string.menu_load_failed), actionLabel = stringResource(R.string.assistant_action_retry_short), onAction = { actions.onRefresh(part.page) })
+        head == null && listing.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_empty_none))
         else -> {
-            RefreshStatusBanner(loading = false, failed = listing.failed, failureText = stringResource(R.string.menu_refresh_failed))
+            RefreshStatusBanner(loading = listing.loading, failed = listing.failed, failureText = stringResource(R.string.menu_refresh_failed))
             LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp), modifier = Modifier.fillMaxSize()) {
                 if (head != null) item(key = "head") { Column { head() } }
                 if (listing.rows.isNotEmpty()) item(key = "count") {
@@ -470,8 +481,9 @@ private fun ColumnScope.SoulPage(view: BotView, onBack: () -> Unit, actions: Bot
             Text(stringResource(R.string.bot_soul_note), style = InkType.Label, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
             Box(Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp).clip(BlockShape).background(Ink.Fill).padding(horizontal = 18.dp, vertical = 14.dp)) {
                 val shown = text ?: saved
+                val label = stringResource(R.string.bot_soul)
                 if (shown.isEmpty()) Text(stringResource(R.string.bot_soul_hint), style = InkType.Body.copy(color = Ink.Muted))
-                BasicTextField(shown, { text = it }, textStyle = InkType.Body.copy(fontSize = 15.sp, lineHeight = 23.sp), cursorBrush = SolidColor(Ink.Accent), modifier = Modifier.fillMaxSize())
+                BasicTextField(shown, { text = it }, textStyle = InkType.Body.copy(fontSize = 15.sp, lineHeight = 23.sp), cursorBrush = SolidColor(Ink.Accent), modifier = Modifier.fillMaxSize().semantics { contentDescription = label })
             }
         }
     }
@@ -487,7 +499,7 @@ private fun ColumnScope.SoulPage(view: BotView, onBack: () -> Unit, actions: Bot
 @Composable
 private fun ColumnScope.MemoryPage(view: BotView, actions: BotActions) {
     var opened by remember(view.profile) { mutableStateOf<BotMemory?>(null) }
-    Pages(view.memories.rows, view.memories.loading, view.memories.failed, stringResource(R.string.bot_memory_empty)) { memories ->
+    Pages(view.memories.rows, view.memories.loading, view.memories.failed, stringResource(R.string.bot_memory_empty), { actions.onRefresh(Pane.BOT_MEMORY) }) { memories ->
         listOf(false to R.string.bot_memory_learned, true to R.string.bot_memory_user).forEach { (user, title) ->
             val rows = memories.filter { it.aboutUser == user }
             if (rows.isNotEmpty()) {
@@ -517,7 +529,10 @@ private fun ColumnScope.MemoryPage(view: BotView, actions: BotActions) {
                 opened = null
                 actions.onSaveMemory(memory, it)
             }
-            else -> InkDialog({ opened = null }) { if (gone) Text(stringResource(R.string.menu_load_failed), style = InkType.Label) else LoadingIndicator() }
+            else -> InkDialog({ opened = null }) {
+                if (gone) Text(stringResource(R.string.menu_load_failed), style = InkType.Label) else LoadingIndicator()
+                PillButton(stringResource(R.string.media_close_cd), filled = false, modifier = Modifier.fillMaxWidth()) { opened = null }
+            }
         }
     }
 }
@@ -527,7 +542,7 @@ private fun ColumnScope.UsagePage(view: BotView, actions: BotActions) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(7, 30, 90).forEach { days -> Choice(stringResource(R.string.bot_usage_days, days), days == view.usageDays) { actions.onUsageDays(days) } }
     }
-    Pages(view.usage.rows, view.usage.loading, view.usage.failed, stringResource(R.string.bot_usage_empty)) { rows ->
+    Pages(view.usage.rows, view.usage.loading, view.usage.failed, stringResource(R.string.bot_usage_empty), { actions.onRefresh(Pane.BOT_USAGE) }) { rows ->
         val usage = rows.first()
         item(key = "totals") {
             InkGroup {
@@ -636,7 +651,7 @@ internal fun Field(value: String, onValue: (String) -> Unit, hint: String, keybo
             value, onValue, singleLine = lines == 1, minLines = if (lines > 1 && !short) 3 else 1, maxLines = lines, textStyle = InkType.Body, cursorBrush = SolidColor(Ink.Accent),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = if (secret || keyboard == KeyboardType.Uri) false else null),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint },
         )
     }
 }

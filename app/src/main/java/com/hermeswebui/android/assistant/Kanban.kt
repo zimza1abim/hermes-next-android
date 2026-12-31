@@ -193,7 +193,7 @@ internal class KanbanController(
         reading = true
         val read = ++reads
         if (!quietly) update { it.copy(loading = true, failed = false) }
-        http("GET", "${KanbanProtocol.ROOT}/board?cards=compact&board=${enc(board)}", null) { answer ->
+        http("GET", "${KanbanProtocol.ROOT}/board?cards=compact&board=${urlEncoded(board)}", null) { answer ->
             if (read != reads) return@http
             reading = false
             val cards = KanbanProtocol.cards(answer.body)
@@ -241,7 +241,7 @@ internal class KanbanController(
         if (body.isNotBlank()) call.put("body", body.trim())
         if (assignee != null) call.put("assignee", assignee)
         if (column == KanbanColumn.TRIAGE) call.put("triage", true)
-        change(KanbanView.NEW, "POST", "${KanbanProtocol.ROOT}/tasks?board=${enc(board)}", call, "카드를 만들지 못했어요") {
+        change(KanbanView.NEW, "POST", "${KanbanProtocol.ROOT}/tasks?board=${urlEncoded(board)}", call, "카드를 만들지 못했어요") {
             made()
             update { it.copy(notice = "카드를 만들었어요") }
             nudge()
@@ -315,7 +315,7 @@ internal class KanbanController(
     /** The server looks for work once a minute; after a change it looks now, as when a card is moved in Desktop. */
     private fun nudge() {
         val board = _view.value.board ?: return
-        http("POST", "${KanbanProtocol.ROOT}/dispatch?board=${enc(board)}", null) { }
+        http("POST", "${KanbanProtocol.ROOT}/dispatch?board=${urlEncoded(board)}", null) { }
     }
 
     private fun show(id: String, change: (KanbanCard) -> KanbanCard) = update { now ->
@@ -325,9 +325,8 @@ internal class KanbanController(
         )
     }
 
-    private fun task(id: String, then: String = "") = "${KanbanProtocol.ROOT}/tasks/${HermesAdminProtocol.encPath(id)}$then?board=${enc(_view.value.board.orEmpty())}"
+    private fun task(id: String, then: String = "") = "${KanbanProtocol.ROOT}/tasks/${HermesAdminProtocol.encPath(id)}$then?board=${urlEncoded(_view.value.board.orEmpty())}"
 
-    private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
     private inline fun update(change: (KanbanView) -> KanbanView) {
         _view.value = change(_view.value)

@@ -62,6 +62,12 @@ import androidx.browser.auth.AuthTabIntent
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,6 +84,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +96,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import com.hermeswebui.android.assistant.Motion
+import com.hermeswebui.android.assistant.rememberCalmMotion
 import com.hermeswebui.android.launcher.AppShortcuts
 import com.hermeswebui.android.launcher.AppOpening
 import com.hermeswebui.android.launcher.LauncherIconManager
@@ -1028,7 +1037,13 @@ class MainActivity : ComponentActivity() {
 
             // First-run welcome guide (also reopened from Settings). Above Settings so it covers the
             // sheet it was opened from, below the debug overlay, with the same safe-area padding as the shell.
-            if (uiState.isWelcomeVisible) {
+            // It comes in and goes like any other page; on the first start it is simply there.
+            val calm = rememberCalmMotion()
+            AnimatedVisibility(
+                visible = uiState.isWelcomeVisible,
+                enter = if (calm) EnterTransition.None else slideInHorizontally(Motion.glide(IntOffset.VisibilityThreshold)) { it },
+                exit = if (calm) ExitTransition.None else slideOutHorizontally(Motion.glide(IntOffset.VisibilityThreshold)) { it },
+            ) {
                 WelcomeScreen(
                     onFinish = { finishWelcomeGuide() },
                     modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
@@ -1293,25 +1308,21 @@ class MainActivity : ComponentActivity() {
                         request.cancel()
                         return
                     }
-                    val cert = ClientCertificateRequestSupport.resolveRequest(
-                        contentResolver = contentResolver,
-                        config = settingsRepository.getClientCertificateConfig(),
-                        request = request,
-                        allowedHosts = allowedHosts
-                    )
-                    if (cert == null) {
-                        DiagnosticsLogger.record(
-                            this@MainActivity,
-                            "client_cert_request_unavailable",
-                            mapOf(
-                                "host" to request.host.orEmpty(),
-                                "configured" to settingsRepository.getClientCertificateConfig().uri.isNullOrBlank().not().toString()
+                    // The file may lie with a cloud provider and is decrypted here: not while the screen waits.
+                    lifecycleScope.launch {
+                        val config = settingsRepository.getClientCertificateConfig()
+                        val cert = withContext(Dispatchers.IO) {
+                            ClientCertificateRequestSupport.resolveRequest(contentResolver, config, request, allowedHosts)
+                        }
+                        if (cert == null) {
+                            DiagnosticsLogger.record(
+                                this@MainActivity,
+                                "client_cert_request_unavailable",
+                                mapOf("host" to request.host.orEmpty(), "configured" to config.uri.isNullOrBlank().not().toString())
                             )
-                        )
-                        request.cancel()
-                        return
+                            request.cancel()
+                        } else request.proceed(cert.privateKey, cert.certChain)
                     }
-                    request.proceed(cert.privateKey, cert.certChain)
                 }
 
                 override fun onReceivedHttpAuthRequest(

@@ -83,13 +83,21 @@ internal class RoomWatch(
     private fun list(everybody: Boolean) {
         if (listing) return
         listing = true
+        page(everybody, offset = 0)
+    }
+
+    /** The list comes in parts when the groups are many; only with the last one is it known who is missing from it. */
+    private fun page(everybody: Boolean, offset: Int) {
         val mine = connection
-        send(if (everybody) "groups.list_all" else "groups.list", JSONObject().put("limit", RoomProtocol.PAGE)) { result ->
+        send(if (everybody) "groups.list_all" else "groups.list", JSONObject().put("limit", RoomProtocol.PAGE).put("offset", offset)) { result ->
             if (mine != connection) return@send
-            listing = false
             val rows = result?.optJSONArray("rooms")
-            // A server from before it could list every bot's groups has those of its own.
-            if (rows == null) return@send if (everybody) list(everybody = false) else Unit
+            if (rows == null) {
+                listing = false
+                // A server from before it could list every bot's groups has those of its own.
+                if (everybody && offset == 0) list(everybody = false)
+                return@send
+            }
             val seen = read()
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
@@ -103,6 +111,9 @@ internal class RoomWatch(
                 if (from != null) cursors[room.id] = from
                 if (from == null || end == null || end > from) due += room.id
             }
+            val next = (result.opt("next_offset") as? Number)?.toInt()
+            if (next != null && next > offset && rooms.size < MOST_GROUPS) return@send page(everybody, next)
+            listing = false
             listed = true
             strangers += sought - rooms.keys
             sought.clear()
@@ -161,6 +172,8 @@ internal class RoomWatch(
     }
 
     private companion object {
+        /** More groups than anyone has; a server that pages without end is not followed for ever. */
+        const val MOST_GROUPS = 1_000
         const val GATHER_MS = 2_000L
         /** Of what was written at once only the last words are told. */
         const val MOST = 5

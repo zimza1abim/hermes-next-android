@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -967,7 +968,6 @@ fun SettingsScreen(
                             if (!sseSupportStatus.isNullOrBlank()) {
                                 val statusColor = when {
                                     sseSupportStatus.startsWith("✅") -> com.hermeswebui.android.assistant.Ink.Green
-                                    sseSupportStatus.startsWith("Info:") -> onSurfaceVar.copy(alpha = 0.9f)
                                     sseSupportStatus.startsWith("❔") -> onSurfaceVar.copy(alpha = 0.82f)
                                     sseSupportStatus.startsWith("❌") -> MaterialTheme.colorScheme.error
                                     else -> onSurfaceVar.copy(alpha = 0.72f)
@@ -1344,7 +1344,7 @@ private fun ServerValidationStatus(
     ) {
         if (serverValidation.isChecking) {
             CircularProgressIndicator(
-                modifier = Modifier.height(18.dp),
+                modifier = Modifier.size(18.dp),
                 strokeWidth = 2.dp,
                 color = contentColor
             )

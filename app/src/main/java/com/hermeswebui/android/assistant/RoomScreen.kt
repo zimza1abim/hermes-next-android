@@ -1,5 +1,6 @@
 package com.hermeswebui.android.assistant
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
@@ -48,14 +50,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -399,6 +405,7 @@ private class MentionColour(private val roster: RoomRoster, private val tints: M
 private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, working: Boolean, roster: RoomRoster, avatar: (String) -> ImageBitmap?, actions: RoomActions) {
     val ready = enabled && !waiting && draft.isNotBlank()
     val turn = rememberMessageField()
+    val view = LocalView.current
     // The field keeps its own cursor; a draft set from outside puts it at the end.
     var field by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
     LaunchedEffect(draft) { if (field.text != draft) field = TextFieldValue(draft, TextRange(draft.length)) }
@@ -426,6 +433,7 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
             if (draft.isEmpty()) Text(stringResource(R.string.room_composer_hint), style = InkType.Body.copy(color = Ink.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             val tints = (roster.faces + null).associateWith { faceTint(it, avatar) }
             val colour = remember(roster, tints) { MentionColour(roster, tints) }
+            val hint = stringResource(R.string.room_composer_hint)
             turn.Field { mine ->
                 BasicTextField(
                     field,
@@ -436,8 +444,9 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
                         }
                     },
                     enabled = enabled, maxLines = 6,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     textStyle = InkType.Body, cursorBrush = SolidColor(Ink.Accent), visualTransformation = colour,
-                    modifier = Modifier.fillMaxWidth().focusRequester(turn.focus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(turn.focus).semantics { contentDescription = hint },
                 )
             }
         }
@@ -445,6 +454,7 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
         if (working && draft.isBlank()) InputAction(stringResource(R.string.room_control_stop), Ink.Primary, onClick = actions.onStop) {
             Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(Ink.OnPrimary))
         } else InputAction(stringResource(R.string.room_send_cd), if (ready) Ink.Primary else Ink.FillStrong, ready, onClick = {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             turn.sent(typing = true)
             field = TextFieldValue()
             actions.onSend()

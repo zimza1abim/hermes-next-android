@@ -241,7 +241,7 @@ object AssistantProtocol {
         }
         result.optJSONObject("skills")?.keys()?.forEach { key ->
             val name = if (key.startsWith("/")) key else "/$key"
-            add(name, described[name].orEmpty().ifEmpty { "Skill" }, SLASH_SKILLS)
+            add(name, described[name].orEmpty().ifEmpty { "스킬" }, SLASH_SKILLS)
         }
         val categories = result.optJSONArray("categories")
         for (c in 0 until (categories?.length() ?: 0)) {
