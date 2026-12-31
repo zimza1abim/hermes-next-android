@@ -628,12 +628,49 @@ class SettingsRepository(context: Context) : SettingsStore {
             context: Context,
             factory: (Context, String) -> android.content.SharedPreferences = EncryptedPrefsFactory::create,
         ): android.content.SharedPreferences = cachedPrefs ?: synchronized(this) {
-            cachedPrefs ?: factory(context.applicationContext ?: context, FILE_NAME).also { cachedPrefs = it }
+            cachedPrefs ?: open(context, factory)
         }
+
+        /** What stands in while the phone's key store does not answer, and when that was last tried. */
+        private var standIn: android.content.SharedPreferences? = null
+        private var triedAt = 0L
+
+        /**
+         * The kept settings. A key store that fails just after the phone started comes back, so a stand-in is not for
+         * good: every [RETRY_MS] the real ones are tried again, and get what was set meanwhile.
+         */
+        private fun open(context: Context, factory: (Context, String) -> android.content.SharedPreferences): android.content.SharedPreferences {
+            val now = System.nanoTime() / 1_000_000
+            standIn?.let { if (now - triedAt < RETRY_MS) return it }
+            triedAt = now
+            val opened = factory(context.applicationContext ?: context, FILE_NAME)
+            if (opened is InMemorySharedPreferences) return standIn ?: opened.also { standIn = it }
+            standIn?.all?.takeIf { it.isNotEmpty() }?.let { meanwhile ->
+                opened.edit().apply {
+                    meanwhile.forEach { (key, value) ->
+                        when (value) {
+                            is String -> putString(key, value)
+                            is Boolean -> putBoolean(key, value)
+                            is Int -> putInt(key, value)
+                            is Long -> putLong(key, value)
+                            is Float -> putFloat(key, value)
+                            is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
+                        }
+                    }
+                }.apply()
+            }
+            standIn = null
+            cachedPrefs = opened
+            return opened
+        }
+
+        private const val RETRY_MS = 30_000L
 
         internal fun resetCacheForTest() {
             synchronized(this) {
                 cachedPrefs = null
+                standIn = null
+                triedAt = 0L
                 migrated.set(false)
             }
         }

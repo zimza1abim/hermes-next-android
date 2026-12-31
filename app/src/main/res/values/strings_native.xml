@@ -466,6 +466,7 @@
     <string name="assistant_status_stopped">멈췄어요</string>
     <string name="assistant_status_failed_default">답변을 받지 못했어요</string>
     <string name="assistant_approval_title">명령을 실행해도 될까요?</string>
+    <string name="approval_more_below">아래에 더 있어요. 밀어서 끝까지 확인해 주세요</string>
     <string name="assistant_approval_deny">거절</string>
     <string name="assistant_approval_allow_once">한 번 허용</string>
     <string name="assistant_clarify_title">Hermes가 물어봐요</string>

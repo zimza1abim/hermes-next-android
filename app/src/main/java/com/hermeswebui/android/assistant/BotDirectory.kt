@@ -26,6 +26,13 @@ internal object BotDirectory {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, write(plain)).apply()
     }
 
+    /** The bots were another server's. */
+    fun forget(context: Context) {
+        bots = emptyList()
+        owners = emptyMap()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+    }
+
     fun noteChats(rows: List<ChatRow>) {
         owners = rows.mapNotNull { row -> row.profile?.let { row.id to it } }.toMap()
     }

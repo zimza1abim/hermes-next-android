@@ -145,7 +145,8 @@ class HermesAppUpdateCoordinator(
                 val downloadId = intent.getLongExtra(EXTRA_APP_UPDATE_DOWNLOAD_ID, -1L)
                 NotificationManagerCompat.from(context).cancel(APP_UPDATE_INSTALL_READY_NOTIFICATION_ID)
                 viewModel.setAppUpdateInstallReady(false)
-                promptInstallDownloadedGithubUpdate(downloadId)
+                // Only what this app fetched itself, whatever number it is asked for.
+                promptInstallDownloadedGithubUpdate(downloadId.takeIf { it > 0L && it == settingsRepository.pendingGitHubUpdateDownloadId() } ?: -1L)
                 true
             }
 
@@ -169,12 +170,15 @@ class HermesAppUpdateCoordinator(
         playUpdateClient.resumeUpdateInProgress()
     }
 
+    /** What Android knows of a download; null when its download service does not answer. */
+    private fun lookUp(manager: DownloadManager, id: Long): android.database.Cursor? = runCatching { manager.query(DownloadManager.Query().setFilterById(id)) }.getOrNull()
+
     fun onDownloadComplete(downloadId: Long) {
         if (downloadId <= 0L) return
         val pendingId = settingsRepository.pendingGitHubUpdateDownloadId()
         if (pendingId <= 0L || pendingId != downloadId) return
         val manager = context.getSystemService(DownloadManager::class.java)
-        val cursor = manager.query(DownloadManager.Query().setFilterById(downloadId))
+        val cursor = lookUp(manager, downloadId) ?: return
         cursor.use {
             if (!it.moveToFirst()) {
                 settingsRepository.clearPendingGitHubUpdateDownload()
@@ -215,8 +219,7 @@ class HermesAppUpdateCoordinator(
             return false
         }
         val manager = context.getSystemService(DownloadManager::class.java)
-        val query = DownloadManager.Query().setFilterById(pendingId)
-        val cursor = manager.query(query)
+        val cursor = lookUp(manager, pendingId) ?: return false
         cursor.use {
             if (!it.moveToFirst()) {
                 settingsRepository.clearPendingGitHubUpdateDownload()
@@ -361,7 +364,8 @@ class HermesAppUpdateCoordinator(
 
     private fun downloadGitHubUpdate(downloadUrl: String?, fileName: String?) {
         val url = downloadUrl?.trim().orEmpty()
-        if (!AppUpdateDownloadPolicy.isTrustedApkDownloadUrl(url)) {
+        // The screen this comes by can be opened by any app, so the address is checked and not believed.
+        if (updateChannel != "github" || !AppUpdateDownloadPolicy.isOwnRelease(url, githubReleasesPageUrl)) {
             Toast.makeText(context, context.getString(R.string.update_nothing_to_download), Toast.LENGTH_LONG).show()
             return
         }
@@ -369,11 +373,9 @@ class HermesAppUpdateCoordinator(
         promptUnknownAppInstallPermissionForUpcomingUpdateInstall()
         val parsed = url.toUri()
 
-        val safeFileName = fileName
-            ?.trim()
-            ?.takeIf { it.endsWith(".apk", ignoreCase = true) }
+        val safeFileName = AppUpdateDownloadPolicy.safeFileName(fileName)
             ?: URLUtil.guessFileName(url, null, "application/vnd.android.package-archive")
-        val request = DownloadManager.Request(parsed).apply {
+        val downloadId = runCatching { context.getSystemService(DownloadManager::class.java).enqueue(DownloadManager.Request(parsed).apply {
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setTitle(safeFileName)
             setDescription(context.getString(R.string.update_download_started))
@@ -384,8 +386,12 @@ class HermesAppUpdateCoordinator(
                 Environment.DIRECTORY_DOWNLOADS,
                 safeFileName
             )
+        }) }.getOrNull()
+        if (downloadId == null) {
+            // Android's download service can be switched off, or the storage be gone.
+            Toast.makeText(context, context.getString(R.string.update_download_failed), Toast.LENGTH_LONG).show()
+            return
         }
-        val downloadId = context.getSystemService(DownloadManager::class.java).enqueue(request)
         settingsRepository.markPendingGitHubUpdateDownload(downloadId)
         startPendingGitHubDownloadMonitor()
         Toast.makeText(context, context.getString(R.string.update_download_started), Toast.LENGTH_SHORT).show()
@@ -412,8 +418,7 @@ class HermesAppUpdateCoordinator(
             return
         }
         val manager = context.getSystemService(DownloadManager::class.java)
-        val query = DownloadManager.Query().setFilterById(downloadId)
-        val cursor = manager.query(query)
+        val cursor = lookUp(manager, downloadId) ?: return
         cursor.use {
             if (!it.moveToFirst()) {
                 settingsRepository.clearPendingGitHubUpdateDownload()

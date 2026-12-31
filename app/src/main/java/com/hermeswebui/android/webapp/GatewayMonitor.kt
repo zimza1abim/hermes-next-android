@@ -103,7 +103,11 @@ object GatewayMonitorMachine {
         if (input.gen != state.gen) return state to emptyList()
         val phase = state.phase
         return when (input) {
-            is WebappInput.TicketMinted -> if (phase !is MonitorPhase.Minting) state to emptyList()
+            // The socket still brings news, but it is the last one this sign-in opens: say so while there is time.
+            is WebappInput.TicketMinted -> if (phase is MonitorPhase.Live) {
+                val failures = if (input.signedOut) state.authFailures + 1 else if (input.ticket != null) 0 else state.authFailures
+                state.copy(authFailures = failures) to (if (input.signedOut && failures == MAX_AUTH_FAILURES) listOf(WebappEffect.SignInNeeded) else emptyList())
+            } else if (phase !is MonitorPhase.Minting) state to emptyList()
                 else if (input.signedOut) signedOut(state, phase.attempt)
                 else input.ticket?.let {
                     state.copy(phase = MonitorPhase.Connecting(phase.attempt), authFailures = 0) to

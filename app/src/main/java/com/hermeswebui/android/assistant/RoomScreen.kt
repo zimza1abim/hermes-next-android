@@ -231,18 +231,8 @@ private fun RoomApprovalCard(memberName: String, approval: RoomApprovalAction, o
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("@$memberName · ${stringResource(R.string.assistant_approval_title)}", style = InkType.Row.copy(fontWeight = FontWeight.SemiBold, color = Ink.Strong))
-        if (approval.command != null && approval.description != null) Text(approval.description, style = InkType.Label, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        (approval.command ?: approval.description ?: approval.toolName)?.let { detail ->
-            Text(
-                detail,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                color = Ink.Text,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Ink.Fill).padding(horizontal = 14.dp, vertical = 12.dp),
-            )
-        }
+        if (approval.command != null && approval.description != null) Text(approval.description, style = InkType.Label)
+        (approval.command ?: approval.description ?: approval.toolName)?.let { CommandBox(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(stringResource(R.string.assistant_approval_deny), filled = false, modifier = Modifier.weight(1f)) { onApprove(approval, false) }
             PillButton(stringResource(R.string.assistant_approval_allow_once), filled = true, modifier = Modifier.weight(1f)) { onApprove(approval, true) }

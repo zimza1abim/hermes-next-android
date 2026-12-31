@@ -147,8 +147,8 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
             replaceable.value = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
             if (!text.isNullOrEmpty()) {
                 controller.mode.value = AssistantMode.TRANSLATE
-                // The user picked this text and this action themselves, so it is sent at once.
-                controller.ask(AssistantMode.TRANSLATE, text)
+                // As with a link: whether a person picked it or an app sent it cannot be told, so sending stays the user's tap.
+                controller.setDraft(text)
             }
             return
         }

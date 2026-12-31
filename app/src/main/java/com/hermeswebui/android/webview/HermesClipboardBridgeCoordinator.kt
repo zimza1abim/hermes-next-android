@@ -81,7 +81,8 @@ class HermesClipboardBridgeCoordinator(
                         clip.description.takeIf { index < it.mimeTypeCount }?.getMimeType(index)
                     )
                     val mime = ClipboardImagePolicy.firstAllowedMimeType(declared)
-                    if (mime != null) {
+                    // Whoever filled the clipboard names the file; one of this app is not for a page, whatever it is called.
+                    if (mime != null && com.hermeswebui.android.assistant.SharedToBot.isForeign(uri.scheme, uri.authority, context.packageName)) {
                         val bytes = readImage(uri)
                         if (bytes == null) {
                             oversized = true
@@ -107,11 +108,20 @@ class HermesClipboardBridgeCoordinator(
 
     private fun readImage(uri: Uri): ByteArray? {
         return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { ClipboardImagePolicy.readBounded(it) }
+            context.contentResolver.openInputStream(uri)?.use { ClipboardImagePolicy.readBounded(it) }?.takeIf(::isPicture)
         }.getOrNull()
     }
 
     private fun post(proxy: JavaScriptReplyProxy, payload: JSONObject) {
         runCatching { proxy.postMessage(payload.toString()) }
+    }
+
+    companion object {
+        /** Whether [bytes] are a picture of a kind a page may get, by what is in them and not by what they are called. */
+        fun isPicture(bytes: ByteArray): Boolean {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            return bounds.outWidth > 0 && ClipboardImagePolicy.normalizeMimeType(bounds.outMimeType) != null
+        }
     }
 }

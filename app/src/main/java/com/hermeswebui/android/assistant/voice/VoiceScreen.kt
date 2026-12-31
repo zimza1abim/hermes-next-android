@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.CommandBox
 import com.hermeswebui.android.assistant.InkType
 import com.hermeswebui.android.assistant.StringResolver
 import com.hermeswebui.android.assistant.pressScale
@@ -213,7 +214,8 @@ private fun ApprovalSheet(approval: VoiceApproval, actions: VoiceCallActions) {
     ) {
         Text(stringResource(R.string.voice_screen_approval_needed), style = InkType.Body.copy(color = VoiceTokens.TextStrong, fontWeight = FontWeight.SemiBold))
         if (approval.tool.isNotBlank()) Text(approval.tool, style = InkType.Meta.copy(color = VoiceTokens.TextMuted))
-        Text(approval.prompt, style = InkType.Label.copy(color = VoiceTokens.TextMuted), maxLines = 3)
+        if (approval.command != null) Text(approval.prompt, style = InkType.Label.copy(color = VoiceTokens.TextMuted), modifier = Modifier.padding(top = 4.dp))
+        CommandBox(approval.command ?: approval.prompt, ink = VoiceTokens.TextStrong, ground = Color.White.copy(alpha = 0.08f), hint = VoiceTokens.TextMuted, modifier = Modifier.padding(top = 8.dp))
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassChip(stringResource(R.string.voice_screen_approval_allow), Color(0xFF157A4A), solid = true) { actions.onApprove(true) }
             GlassChip(stringResource(R.string.assistant_approval_deny)) { actions.onApprove(false) }

@@ -66,7 +66,8 @@ class WebTrustPolicy(
         val normalizedOrigin = normalizeWebOrigin(origin)
         if (normalizedOrigin != null && urlPolicy.isAllowed(normalizedOrigin)) return true
 
-        return normalizedOrigin == null && isConfiguredWebUiRoute(currentMainFrameUrl)
+        // A page without an address of its own says "null"; a file, a blob or a data page does not pass for one.
+        return origin.trim().let { it.isEmpty() || it == "null" } && isConfiguredWebUiRoute(currentMainFrameUrl)
     }
 
     private fun normalizeWebOrigin(origin: String): String? {

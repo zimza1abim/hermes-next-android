@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
+import com.hermeswebui.android.assistant.ServerMark
 import java.util.UUID
 
 /** One tray entry, shared with the reconnect foreground service. */
@@ -14,6 +15,7 @@ internal object HermesNotificationSlot {
     const val ID = 20_001
     const val ACTION_DISMISS = "com.hermeswebui.android.DISMISS_NOTIFICATION"
     const val EXTRA_TOKEN = "notification_token"
+    /** Which server it is about, as [ServerMark] has it: other apps can read what a notification carries. */
     const val EXTRA_SERVER = "notification_server"
     private var open: Notification? = null
     private var service: Notification? = null
@@ -33,7 +35,7 @@ internal object HermesNotificationSlot {
         }.getOrNull()?.firstOrNull { it.id == ID && it.tag == null }?.notification ?: return
         if (retained.category != Notification.CATEGORY_MESSAGE) return
         val configured = com.hermeswebui.android.data.SettingsRepository(context).getSettings("", "").serverUrl
-        if (retained.extras.getString(EXTRA_SERVER) != configured) return
+        if (retained.extras.getString(EXTRA_SERVER) != ServerMark.of(configured)) return
         // Reply targets are deliberately process-local; preserve the unread text, not dead actions.
         message = Notification.Builder.recoverBuilder(context, retained)
             .setActions(*retained.actions.orEmpty().filter {
@@ -161,7 +163,7 @@ internal object HermesNotificationSlot {
             .setDeleteIntent(deleteIntent(context, token))
             .addExtras(android.os.Bundle().apply {
                 putString(EXTRA_TOKEN, token)
-                putString(EXTRA_SERVER, serverUrl)
+                putString(EXTRA_SERVER, ServerMark.of(serverUrl))
             })
             .build()
         render(context)

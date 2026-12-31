@@ -172,7 +172,10 @@ internal class GatewayMonitorLink(
                 result.cookie?.let { fresh -> cookie = fresh }
                 when {
                     result.signedOut -> deliver(WebappInput.TicketMinted(currentGen, null, signedOut = true))
-                    result.ticket != null -> refreshedAt = SystemClock.elapsedRealtime()
+                    result.ticket != null -> {
+                        refreshedAt = SystemClock.elapsedRealtime()
+                        deliver(WebappInput.TicketMinted(currentGen, result.ticket))
+                    }
                 }
             }
         }

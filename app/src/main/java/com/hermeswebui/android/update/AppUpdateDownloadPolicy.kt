@@ -18,6 +18,20 @@ object AppUpdateDownloadPolicy {
         return normalized == "github.com" || normalized.endsWith(".githubusercontent.com")
     }
 
+    /**
+     * Whether [url] is a file of a release of the project whose releases are at [releasesPage]
+     * (`https://github.com/owner/repo/releases/latest`). Anybody can put an APK on GitHub, and any app can ask for a download.
+     */
+    fun isOwnRelease(url: String?, releasesPage: String): Boolean {
+        val home = releasesPage.substringBefore("/releases", "").takeIf { it.startsWith("https://github.com/") } ?: return false
+        val path = url?.trim().orEmpty()
+        return isTrustedApkDownloadUrl(path) && path.startsWith("$home/releases/download/", ignoreCase = true) && ".." !in path && '%' !in path && '?' !in path && '#' !in path
+    }
+
+    /** The name to save an update under; a path in it would lead out of its folder. */
+    fun safeFileName(name: String?): String? = name?.trim()?.substringAfterLast('/')?.substringAfterLast('\\')
+        ?.takeIf { it.endsWith(".apk", ignoreCase = true) && it.length > 4 && ".." !in it }
+
     /** True only for an `https` URL that ends in `.apk` and is hosted on a trusted GitHub host. */
     fun isTrustedApkDownloadUrl(url: String?): Boolean {
         val raw = url?.trim().orEmpty()

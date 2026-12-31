@@ -49,6 +49,10 @@ internal object SignInGate {
     private val shared = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .protocols(listOf(Protocol.HTTP_1_1))
+        // Every request here carries the sign-in cookie.
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor(SameServerRedirects)
         .build()
     private val client = shared.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
 
@@ -79,6 +83,8 @@ internal object SignInGate {
         }) { code, body, jar ->
             when {
                 code == 401 || code == 403 -> TicketResult(null, signedOut = true, cookie = jar)
+                // Sent to another address: a proxy in front wants its own sign-in first.
+                code in 300..399 -> TicketResult(null, signedOut = true, cookie = jar)
                 code == 404 || code == 405 -> TicketResult(null, unsupported = true, cookie = jar)
                 code !in 200..299 -> TicketResult(null, cookie = jar)
                 else -> TicketResult(parseTicket(body), cookie = jar)

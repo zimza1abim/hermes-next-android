@@ -34,7 +34,8 @@ import java.net.URLEncoder
 class HermesReconnectService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var sessionStreamJob: Job? = null
-    private var sessionStreamGeneration = 0L
+    /** Counted up on the main thread, looked at from the stream's own. */
+    @Volatile private var sessionStreamGeneration = 0L
     private var approvalStateGeneration = 0L
     private var activeApprovalId: String? = null
 
@@ -741,7 +742,7 @@ class HermesReconnectService : Service() {
             sseTransportEnabled: Boolean,
             isReconnecting: Boolean,
             showFullTextOnLockScreen: Boolean
-        ) {
+        ): Boolean {
             val intent = Intent(context, HermesReconnectService::class.java).apply {
                 putExtra(EXTRA_POLL_INTERVAL_SECONDS, pollIntervalSeconds.coerceAtLeast(1))
                 putExtra(EXTRA_SERVER_URL, serverUrl)
@@ -751,7 +752,7 @@ class HermesReconnectService : Service() {
                 putExtra(EXTRA_IS_RECONNECTING, isReconnecting)
                 putExtra(EXTRA_SHOW_FULL_TEXT_ON_LOCK_SCREEN, showFullTextOnLockScreen)
             }
-            startForegroundSafely { ContextCompat.startForegroundService(context, intent) }
+            return startForegroundSafely { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stop(context: Context) {

@@ -102,6 +102,8 @@ class AssistantController private constructor(private val context: Context, priv
     private var shownIds: Set<String> = emptySet()
     /** Photos picked for the next question, by id, in order. */
     val pendingImages = MutableStateFlow<List<String>>(emptyList())
+    /** Counts the chats photos were picked in: one that is ready after its chat was left is not put into the next. */
+    private var photoRound = 0
     /** Photos still being read and shrunk. */
     val preparing = MutableStateFlow(0)
     private val images = linkedMapOf<String, PreparedImage>()
@@ -124,7 +126,44 @@ class AssistantController private constructor(private val context: Context, priv
         }
     }
 
-    fun show(shown: Boolean) = dispatch(AssistantInput.Shown(shown))
+    /** The server everything here is from; null until one was used. */
+    private var server: String? = prefs.getString(KEY_SERVER, null)
+
+    fun show(shown: Boolean) {
+        if (shown) noticeServer()
+        dispatch(AssistantInput.Shown(shown))
+    }
+
+    /**
+     * Another server was chosen since the last time: what is open, listed or kept here is of the one before. Its
+     * socket is closed at once, so nothing asked from now on goes there. What the user typed stays.
+     */
+    fun noticeServer() {
+        val now = ServerMark.of(repository.getSettings("", "").serverUrl) ?: return
+        val before = server
+        if (now == before) return
+        server = now
+        prefs.edit().putString(KEY_SERVER, now).apply()
+        if (before == null) return
+        if (voiceOwnsChat()) com.hermeswebui.android.assistant.voice.LiveController.running()?.hangUp()
+        dispatch(AssistantInput.ServerChanged)
+        photoRound++
+        pendingImages.value = emptyList()
+        trimImages()
+        chatsRead?.cancel()
+        chatsReads++
+        chatsLoading.value = false
+        chatsWaiters.clear()
+        chats.value = emptyList()
+        lastLines.clear()
+        avatars.value.keys.toList().forEach(::dropAvatar)
+        favourites.value = emptyList()
+        catalog.value = Catalog()
+        setup.value = ChatSetup()
+        prefs.edit().remove(KEY_LAST_LINES).remove(KEY_FAVOURITES).remove(KEY_MODEL).remove(KEY_EFFORT).apply()
+        pictures.evictAll()
+        BotDirectory.forget(context)
+    }
 
     /**
      * The panel was opened anew (a trigger, a shortcut, the text-selection menu): it starts a new chat.
@@ -132,9 +171,11 @@ class AssistantController private constructor(private val context: Context, priv
      * being written when the panel was closed stays, so it can be read.
      */
     fun openFresh() {
+        noticeServer()
         dispatch(AssistantInput.NewChat)
         mode.value = AssistantMode.ASK
-        // Photos picked for a chat that was left are not carried into the new one.
+        // Photos picked for a chat that was left are not carried into the new one, nor those still being read.
+        photoRound++
         pendingImages.value = emptyList()
         trimImages()
         favouritesDue = true
@@ -166,11 +207,12 @@ class AssistantController private constructor(private val context: Context, priv
     fun addImage(uri: Uri) {
         if (pendingImages.value.size + preparing.value >= MAX_PHOTOS) return
         preparing.value++
+        val round = photoRound
         worker.execute {
             val prepared = runCatching { AssistantImages.prepare(context, uri) }.getOrNull()
             handler.post {
                 preparing.value--
-                if (prepared == null) return@post
+                if (prepared == null || round != photoRound) return@post
                 val id = UUID.randomUUID().toString()
                 images[id] = prepared
                 pendingImages.value = pendingImages.value + id
@@ -185,10 +227,12 @@ class AssistantController private constructor(private val context: Context, priv
         val taken = uris.take(room)
         if (taken.isEmpty()) return onSkipped(uris.size)
         preparing.value += taken.size
+        val round = photoRound
         worker.execute {
             val ready = taken.map { uri -> runCatching { if (SharedToBot.isPhoto(context, uri)) AssistantImages.prepare(context, uri) else AssistantImages.file(context, uri) }.getOrNull() }
             handler.post {
                 preparing.value -= taken.size
+                if (round != photoRound) return@post
                 var skipped = uris.size - taken.size
                 ready.forEach { item ->
                     if (item == null || !AssistantImages.fits(pendingImages.value.mapNotNull { images[it]?.base64?.length }, item.base64.length)) skipped++
@@ -302,6 +346,7 @@ class AssistantController private constructor(private val context: Context, priv
     fun again(turnId: String) = dispatch(AssistantInput.Again(turnId, UUID.randomUUID().toString()))
 
     fun newChat() {
+        photoRound++
         dispatch(AssistantInput.NewChat)
         trimImages()
     }
@@ -318,9 +363,11 @@ class AssistantController private constructor(private val context: Context, priv
      * answer on screen may go on without it. False only while a live call owns this chat.
      */
     fun selectProfile(name: String?, leave: Boolean = false): Boolean {
+        noticeServer()
         if (!canLeave(leave)) return false
         val unsent = unsentTurns()
         dispatch(AssistantInput.SelectProfile(name, leave))
+        photoRound++
         if (!keepUnsent(unsent)) pendingImages.value = emptyList()
         trimImages()
         return true
@@ -645,6 +692,7 @@ class AssistantController private constructor(private val context: Context, priv
         val profile = row.profile?.takeUnless { it == own || (own == null && row.defaultProfile) }
         val unsent = unsentTurns()
         dispatch(AssistantInput.OpenChat(row.id, row.title, profile, leave))
+        photoRound++
         if (!keepUnsent(unsent)) pendingImages.value = emptyList()
         trimImages()
         return true
@@ -759,6 +807,13 @@ class AssistantController private constructor(private val context: Context, priv
             chats ?: AssistantController(context.applicationContext, "hermes_chats").also { chats = it }
         }
 
+        /** The chosen server may have changed: whoever keeps something of it looks. */
+        fun noticeServers() {
+            shared?.noticeServer()
+            chats?.noticeServer()
+        }
+
+        private const val KEY_SERVER = "server"
         private const val MAX_PHOTOS = 4
         private const val MAX_AVATAR_BYTES = 8 * 1024 * 1024
         private const val MIN_PICTURE_CACHE_BYTES = 16 * 1024 * 1024

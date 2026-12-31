@@ -38,6 +38,13 @@ class VoiceService : Service() {
                 botName = intent.getStringExtra(EXTRA_BOT).orEmpty()
                 startedAt = System.currentTimeMillis()
                 startForegroundCompat()
+                starting = false
+                // The call was over before this ran; now that Android has seen the notification, it may go.
+                if (stopAfterStart) {
+                    stopAfterStart = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
             }
             ACTION_HANG_UP -> {
                 LiveController.running()?.hangUp()
@@ -136,8 +143,13 @@ class VoiceService : Service() {
             val intent = Intent(context, VoiceService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_BOT, botName.orEmpty())
-            startForegroundSafely { context.startForegroundService(intent) }
+            stopAfterStart = false
+            starting = startForegroundSafely { context.startForegroundService(intent) }
         }
+
+        /** Asked for, and not yet in the foreground: stopped in between, Android would end the app for breaking its word. Main thread only. */
+        private var starting = false
+        private var stopAfterStart = false
 
         /** Redraws the notification of a running call; its button says what a tap will do. */
         fun refresh(context: Context) {
@@ -146,7 +158,7 @@ class VoiceService : Service() {
 
         /** Ends the service without starting it: startService from the background is an exception on 12+. */
         fun stop(context: Context) {
-            runCatching { context.stopService(Intent(context, VoiceService::class.java)) }
+            if (starting) stopAfterStart = true else runCatching { context.stopService(Intent(context, VoiceService::class.java)) }
         }
     }
 }

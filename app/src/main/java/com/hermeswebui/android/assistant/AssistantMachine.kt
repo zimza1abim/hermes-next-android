@@ -321,6 +321,8 @@ sealed interface AssistantInput {
     /** The user asks to reconnect now. */
     data object Retry : AssistantInput
     data object NetworkChanged : AssistantInput
+    /** Another server was chosen: nothing of the one before is shown, asked or answered any more. */
+    data object ServerChanged : AssistantInput
     /** The linger after the panel closed is over. */
     data class LingerDue(val token: Int) : AssistantInput
 
@@ -437,7 +439,9 @@ object AssistantMachine {
             else state.copy(runtimeId = null, storedId = null, turns = emptyList(), requests = emptyList(),
                 history = emptyList(), opening = false, title = null, openedId = null) to emptyList()
         AssistantInput.RefreshProfiles -> state.copy(profilesDue = true) to emptyList()
-        is AssistantInput.RefreshSoul -> state.copy(soulDue = input.profile ?: "") to emptyList()
+        // The server's own bot is asked about by its name, which the list of bots gives.
+        is AssistantInput.RefreshSoul -> state.copy(soulDue = input.profile ?: "", profilesDue = state.profilesDue || (input.profile == null && state.profiles.isEmpty() &&
+            state.calls.values.none { it == PendingCall.Profiles })) to emptyList()
         is AssistantInput.SelectProfile -> if (state.busy && !input.leave) state to emptyList()
             else state.copy(profile = input.name?.takeIf { it.isNotBlank() }, runtimeId = null, storedId = null, turns = emptyList(),
                 requests = emptyList(), history = emptyList(), opening = false, title = null, openedId = null,
@@ -460,8 +464,11 @@ object AssistantMachine {
         }
         AssistantInput.Retry -> when (state.link) {
             is AssistantLink.Backoff, AssistantLink.SignedOut, AssistantLink.Unsupported -> mint(state, 0)
-            else -> state to emptyList()
+            // The socket is fine but the chat could not be opened on it: once more.
+            else -> state.copy(opening = state.opening || (state.runtimeId == null && state.storedId != null)) to emptyList()
         }
+        AssistantInput.ServerChanged -> AssistantState(gen = state.gen + 1, nextId = state.nextId, shown = state.shown, lingerToken = state.lingerToken + 1,
+            profilesDue = state.shown) to listOf(AssistantEffect.Close(state.gen))
         AssistantInput.NetworkChanged -> when (val link = state.link) {
             AssistantLink.Idle, AssistantLink.SignedOut, AssistantLink.Unsupported -> state to emptyList()
             is AssistantLink.Backoff -> mint(state, link.attempt)
@@ -512,13 +519,16 @@ object AssistantMachine {
         if (soulDue != null) {
             val profile = soulDue.takeIf { it.isNotEmpty() }
             val name = profile ?: state.profiles.firstOrNull { it.own }?.name
-            if (name.isNullOrBlank()) return state.copy(soulDue = null) to emptyList()
-            val id = state.nextId
-            return flush(
-                state.copy(soulDue = null, nextId = id + 1, calls = state.calls + (id to PendingCall.Soul(profile))),
-            ).let { (flushed, sends) ->
-                flushed to (listOf(AssistantEffect.Send(state.gen, AssistantProtocol.describeProfile(id, profile, name))) + sends)
+            if (!name.isNullOrBlank()) {
+                val id = state.nextId
+                return flush(
+                    state.copy(soulDue = null, nextId = id + 1, calls = state.calls + (id to PendingCall.Soul(profile))),
+                ).let { (flushed, sends) ->
+                    flushed to (listOf(AssistantEffect.Send(state.gen, AssistantProtocol.describeProfile(id, profile, name))) + sends)
+                }
             }
+            // The name is on its way; without it there is nobody to ask about. Nothing else waits for this.
+            if (state.calls.values.none { it == PendingCall.Profiles }) return flush(state.copy(soulDue = null))
         }
         if (state.slash.due) {
             val id = state.nextId
@@ -550,7 +560,8 @@ object AssistantMachine {
         }
         val queued = state.turns.firstOrNull { it.status == TurnStatus.QUEUED } ?: return state to emptyList()
         if (state.runtimeId == null) {
-            if (state.storedId != null) return state to emptyList()
+            // The chat could not be opened the last time. A question is a reason to try again; if that fails too, it fails with it.
+            if (state.storedId != null) return flush(state.copy(opening = true))
             val id = state.nextId
             return state.copy(nextId = id + 1, calls = state.calls + (id to PendingCall.Create)) to
                 listOf(AssistantEffect.Send(state.gen, AssistantProtocol.create(id, state.authority, "assistant-${queued.id}", queued.setup, state.profile)))
@@ -831,7 +842,8 @@ object AssistantMachine {
                 storedId = if (dropStored) null else state.storedId,
                 opening = false,
                 turns = state.turns.map {
-                    if (it.status.active) it.copy(status = TurnStatus.FAILED, error = "대화를 다시 열지 못했어요") else it
+                    // What waits goes to a new chat when this one is gone, and is not left waiting when it is not.
+                    if (it.status.active || (it.status == TurnStatus.QUEUED && !dropStored)) it.copy(status = TurnStatus.FAILED, error = "대화를 다시 열지 못했어요") else it
                 },
             ) to emptyList()
         }
@@ -845,7 +857,9 @@ object AssistantMachine {
             else attached.copy(history = frame.history).let { if (frame.running == true && it.turns.isEmpty()) watching(it, frame.sessionId) else it }
         val turn = next.activeTurn ?: return next to emptyList()
         val running = frame.running == true
-        val questionMatches = frame.lastQuestion == null || FileRefs.same(frame.lastQuestion, turn.prompt)
+        // The question being answered now is the newest one; the last answer there belongs to the one before it.
+        val newest = frame.newestQuestion != null && FileRefs.same(frame.newestQuestion, turn.prompt)
+        val questionMatches = frame.lastQuestion == null || FileRefs.same(frame.lastQuestion, turn.prompt) || (running && newest)
         return when {
             turn.status == TurnStatus.UNKNOWN && state.authority && !running -> submit(next, turn, identity = true)
             turn.status == TurnStatus.UNKNOWN && running ->
@@ -854,6 +868,8 @@ object AssistantMachine {
             turn.status == TurnStatus.UNKNOWN ->
                 if (frame.lastQuestion != null && FileRefs.same(frame.lastQuestion, turn.prompt) && frame.lastAnswer != null)
                     next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.DONE, final = frame.lastAnswer) }) to emptyList()
+                // It arrived, and its answer ended without a word: asking again is the user's to decide.
+                else if (newest) next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.FAILED, error = "답변을 받지 못했어요") }) to emptyList()
                 // Not in the transcript: it never arrived. It ends here, so the chat is not held by it.
                 else next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.FAILED, error = "보내지 못했어요. 다시 보내 주세요") }) to emptyList()
             running -> catchUp(next, frame)

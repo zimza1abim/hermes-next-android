@@ -66,7 +66,7 @@ class ArtifactsTest {
 
     private val calls = mutableListOf<Http>()
     private val now = Executor { it.run() }
-    private fun controller(file: File = File(folder.root, "a.json")) = ArtifactsController({ _, path, _, done -> calls += Http(path, done) }, file, now, now)
+    private fun controller(file: File = File(folder.root, "a.json")) = ArtifactsController({ _, path, _, done -> calls += Http(path, done) }, { file }, now, now)
 
     @Test
     fun `chats are read one after another, newest first, and only again when something is new in them`() {

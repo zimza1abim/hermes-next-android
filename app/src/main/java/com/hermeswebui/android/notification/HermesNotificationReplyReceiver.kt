@@ -189,7 +189,7 @@ class HermesNotificationReplyReceiver : BroadcastReceiver() {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .addExtras(android.os.Bundle().apply {
                     putString(HermesNotificationSlot.EXTRA_TOKEN, HermesNotificationSlot.currentMessageToken())
-                    putString(HermesNotificationSlot.EXTRA_SERVER, target.serverUrl)
+                    putString(HermesNotificationSlot.EXTRA_SERVER, com.hermeswebui.android.assistant.ServerMark.of(target.serverUrl))
                 })
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.notification_reply_action))

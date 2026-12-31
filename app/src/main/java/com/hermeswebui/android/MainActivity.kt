@@ -515,7 +515,9 @@ class MainActivity : ComponentActivity() {
             this,
             appUpdateDownloadReceiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_NOT_EXPORTED
+            // Android's download service is another app: a closed receiver never hears it. Only the system may send this,
+            // and only the update this app fetched is looked at.
+            ContextCompat.RECEIVER_EXPORTED
         )
         serverProfileCoordinator = HermesServerProfileCoordinator(
             context = this,
@@ -574,6 +576,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             viewModel.uiState.collect { state ->
                 NotificationReplyActions.onSelectedServerChanged(state.settings.serverUrl)
+                noticeChatServer(state.settings.serverUrl)
                 com.hermeswebui.android.notification.HermesNotificationSlot.selectServer(this@MainActivity, state.settings.serverUrl)
                 syncOngoingHermesNotification()
                 foregroundServiceCoordinator.onUiStateChanged(
@@ -1872,14 +1875,14 @@ class MainActivity : ComponentActivity() {
      * the page as a paste event (Issue #180). Always releases the IME's URI permission.
      */
     private fun deliverCommittedImage(uri: Uri, mimeType: String, release: () -> Unit): Boolean {
-        if (!matchesConfiguredWebUiRoute(webView.url)) {
+        if (!matchesConfiguredWebUiRoute(webView.url) || !com.hermeswebui.android.assistant.SharedToBot.isForeign(uri.scheme, uri.authority, packageName)) {
             release()
             return false
         }
         val expectedUrl = webView.url
         Thread {
             val bytes = runCatching {
-                contentResolver.openInputStream(uri)?.use { ClipboardImagePolicy.readBounded(it) }
+                contentResolver.openInputStream(uri)?.use { ClipboardImagePolicy.readBounded(it) }?.takeIf(com.hermeswebui.android.webview.HermesClipboardBridgeCoordinator::isPicture)
             }.getOrNull()
             release()
             runOnUiThread {
@@ -2884,6 +2887,16 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
+    private var chatServer: String? = null
+
+    /** The native chats keep a connection of their own; it follows the server that is chosen here. */
+    private fun noticeChatServer(url: String) {
+        if (url == chatServer) return
+        chatServer = url
+        com.hermeswebui.android.assistant.AssistantController.noticeServers()
+        com.hermeswebui.android.assistant.RoomController.noticeServers()
+    }
+
     private fun performServerProfileSwitch(profile: ServerProfile) {
         DiagnosticsLogger.record(
             this,
@@ -3012,7 +3025,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShareIntent(intent: Intent?) {
-        val payload = ShareIntentParser().parse(intent) ?: return
+        val given = ShareIntentParser().parse(intent) ?: return
+        // As in the native chats: a path, or a file of this app, would be read with this app's rights.
+        val payload = given.copy(fileUris = given.fileUris.filter { com.hermeswebui.android.assistant.SharedToBot.isForeign(it.scheme, it.authority, packageName) })
+        if (payload.sharedText.isNullOrEmpty() && payload.fileUris.isEmpty()) return
         payload.fileUris.forEach { uri ->
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)

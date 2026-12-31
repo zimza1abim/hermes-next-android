@@ -157,7 +157,7 @@ class RoomController private constructor(private val context: Context) {
         if (on == shown) return
         shown = on
         syncShown()
-        if (on) connect() else {
+        if (on) { noticeServer(); connect() } else {
             handler.removeCallbacks(listPoll)
             handler.removeCallbacks(logPoll)
             // A message still on its way is not dropped: the socket stays until its reply came.
@@ -358,7 +358,13 @@ class RoomController private constructor(private val context: Context) {
     fun withdraw(eventId: String) {
         val outgoing = _state.value.outgoing.firstOrNull { it.eventId == eventId && !it.sending } ?: return
         update { it.copy(outgoing = it.outgoing - outgoing) }
-        if (draft.value.isBlank()) draft.value = outgoing.text
+        giveBack(outgoing)
+    }
+
+    /** The words of a message that was not posted go back to the field of its own room, before what was written there since. */
+    private fun giveBack(outgoing: RoomOutgoing) {
+        if (_state.value.open?.room?.id == outgoing.roomId) draft.value = returned(outgoing.text, draft.value)
+        else drafts[outgoing.roomId] = returned(outgoing.text, drafts[outgoing.roomId].orEmpty())
     }
 
     private fun transmit(outgoing: RoomOutgoing) {
@@ -397,9 +403,41 @@ class RoomController private constructor(private val context: Context) {
     private fun setSending(eventId: String, sending: Boolean) =
         update { state -> state.copy(outgoing = state.outgoing.map { if (it.eventId == eventId) it.copy(sending = sending) else it }) }
 
+    /** The server the rooms here are from. */
+    private var server: String? = null
+
+    /** Another server was chosen: its rooms are others, and what was still being sent here was meant for the one before. */
+    fun noticeServer() {
+        val now = ServerMark.of(repository.getSettings("", "").serverUrl) ?: return
+        val before = server
+        server = now
+        if (before == null || before == now) return
+        handler.removeCallbacks(listPoll)
+        handler.removeCallbacks(logPoll)
+        disconnect()
+        hostWide = null
+        profiles = emptyList()
+        drafts.clear()
+        draft.value = ""
+        read.clear()
+        _state.value = RoomState()
+        syncShown()
+        if (shown) connect()
+    }
+
+    /** What was asked on a socket that is gone gets no answer: a read is free to be asked again, a message waits for Retry. */
+    private fun forgetCalls() {
+        dropCalls()
+        dropRead()
+        cancelAllSendTimeouts()
+        pushEvents = false
+        if (_state.value.outgoing.any { it.sending }) update { state -> state.copy(outgoing = state.outgoing.map { it.copy(sending = false) }) }
+    }
+
     private fun connect() {
         socket.close(gen)
         gen++
+        forgetCalls()
         update { it.copy(link = AssistantLink.Minting(attempt)) }
         socket.mint(gen)
     }
@@ -407,10 +445,7 @@ class RoomController private constructor(private val context: Context) {
     private fun disconnect() {
         socket.close(gen)
         gen++
-        dropCalls()
-        dropRead()
-        cancelAllSendTimeouts()
-        pushEvents = false
+        forgetCalls()
         attempt = 0
         update { it.copy(link = AssistantLink.Idle) }
     }
@@ -419,8 +454,8 @@ class RoomController private constructor(private val context: Context) {
         if (input !is AssistantInput.LinkInput || input.gen != gen) return
         when (input) {
             is AssistantInput.Ticket -> when {
-                input.result.signedOut -> update { it.copy(link = AssistantLink.SignedOut) }
-                input.result.unsupported -> update { it.copy(link = AssistantLink.Unsupported) }
+                input.result.signedOut -> refused(AssistantLink.SignedOut)
+                input.result.unsupported -> refused(AssistantLink.Unsupported)
                 input.result.ticket != null -> {
                     update { it.copy(link = AssistantLink.Connecting(attempt)) }
                     socket.dial(gen, input.result.ticket)
@@ -439,13 +474,16 @@ class RoomController private constructor(private val context: Context) {
         }
     }
 
+    /** There will be no socket until the user does something: whoever waits for one is told now. */
+    private fun refused(link: AssistantLink) {
+        update { it.copy(link = link) }
+        waiting.toList().forEach { answer(it, null) }
+    }
+
     private fun backoff() {
-        dropCalls()
-        dropRead()
-        cancelAllSendTimeouts()
-        pushEvents = false
         // A message whose reply was lost with the socket is unconfirmed, never resent on its own.
-        update { state -> state.copy(link = if (shown) AssistantLink.Backoff(attempt) else AssistantLink.Idle, outgoing = state.outgoing.map { it.copy(sending = false) }) }
+        forgetCalls()
+        update { it.copy(link = if (shown) AssistantLink.Backoff(attempt) else AssistantLink.Idle) }
         if (shown) {
             socket.retryAfter(gen, GatewayMonitorMachine.retryDelayMs(attempt))
         } else {
@@ -685,7 +723,7 @@ class RoomController private constructor(private val context: Context) {
             RoomProtocol.SendOutcome.REFUSED -> {
                 // Proven not posted: the words come back for editing.
                 update { it.copy(outgoing = it.outgoing - outgoing, notice = reply.errorMessage?.let { m -> "보내지 못했어요: $m" } ?: "보내지 못했어요") }
-                if (draft.value.isBlank()) draft.value = outgoing.text
+                giveBack(outgoing)
             }
             RoomProtocol.SendOutcome.UNCONFIRMED -> setSending(eventId, false)
         }
@@ -729,6 +767,12 @@ class RoomController private constructor(private val context: Context) {
         internal const val SEND_TIMEOUT_MS = 45_000L
         private const val MAX_ROOMS = 500
         private const val MAX_MESSAGES = 1_000
+
+        /** The chosen server may have changed. */
+        fun noticeServers() { shared?.noticeServer() }
+
+        /** What a room's field holds once [back] was given back to it. */
+        internal fun returned(back: String, written: String): String = if (written.isBlank()) back else back + "\n" + written
 
         /** The rooms just [read], newest first and each once, with the [known] ones of the [unread] profiles. */
         internal fun mergeRooms(read: List<RoomRow>, known: List<RoomRow>, unread: Set<String>): List<RoomRow> =

@@ -114,7 +114,10 @@ class LiveController private constructor(
             cleanup(_state.value.endReason ?: VoiceEndReason.USER)
         }
         if (key.get() == null) {
-            val ended = LiveMachine.reduce(_state.value, VoiceInput.Fatal(VoiceEndReason.KEY_MISSING, "Gemini 키가 없어요."), now())
+            // On a fresh state: the one of a call that is over takes nothing in any more, this reason included.
+            cleanedUp = false
+            retryable = false
+            val ended = LiveMachine.reduce(VoiceState(), VoiceInput.Fatal(VoiceEndReason.KEY_MISSING, "Gemini 키가 없어요."), now())
             _state.value = ended.state
             // No socket or mic exists yet, but the teardown is still the one path that owns the service
             // and the timers; running it here keeps a refused call from leaving either behind.
@@ -233,6 +236,7 @@ class LiveController private constructor(
                 id = approval.rpcId.json,
                 tool = approval.toolName.orEmpty(),
                 prompt = (approval.description ?: approval.command).orEmpty(),
+                command = approval.command.takeIf { approval.description != null },
             ))) else if (_state.value.approval != null) dispatch(VoiceInput.ApprovalResolved)
         }
         // Hermes asking back can only be answered on its card in the chat. Unsaid, the caller waits out the

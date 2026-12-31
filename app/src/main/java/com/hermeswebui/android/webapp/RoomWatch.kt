@@ -90,11 +90,13 @@ internal class RoomWatch(
             val rows = result?.optJSONArray("rooms")
             // A server from before it could list every bot's groups has those of its own.
             if (rows == null) return@send if (everybody) list(everybody = false) else Unit
+            val seen = read()
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
                 val room = RoomProtocol.room(row) ?: continue
                 val end = (row.opt("latest_seq") as? Number)?.toLong()
-                val from = listOfNotNull(cursors[room.id], read()[room.id]).maxOrNull()?.let { maxOf(it, told[room.id] ?: 0L) }
+                // As far as it was told or read, whichever is later; a group nobody opened has only been told of.
+                val from = listOfNotNull(cursors[room.id], seen[room.id], told[room.id]).maxOrNull()
                     ?: if (listed && room.id !in rooms) 0L else end
                 rooms[room.id] = room
                 // Without a word on where it ends, the group is only asked about its end.

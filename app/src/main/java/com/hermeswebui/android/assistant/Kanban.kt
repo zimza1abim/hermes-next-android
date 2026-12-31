@@ -169,7 +169,9 @@ internal class KanbanController(
             }
             update { it.copy(boards = boards, missing = false) }
             val wanted = _view.value.board ?: kept
-            val shown = boards.firstOrNull { it.slug == wanted } ?: boards.firstOrNull { it.slug == current } ?: boards.firstOrNull() ?: return@http
+            val shown = boards.firstOrNull { it.slug == wanted } ?: boards.firstOrNull { it.slug == current } ?: boards.firstOrNull()
+                // A server can have none yet; that is an answer too.
+                ?: return@http update { it.copy(loading = false, read = true) }
             if (shown.slug != _view.value.board) show(shown.slug)
         }
         if (_view.value.board == null) update { it.copy(loading = true, failed = false) }
@@ -248,7 +250,7 @@ internal class KanbanController(
 
     /** Moves [card]. [note] says how it was finished or what it waits for; the server takes no finished card without one. */
     fun move(card: KanbanCard, to: KanbanColumn, note: String = "") {
-        if (to !in card.column.moves) return
+        if (to !in card.column.moves || card.id in _view.value.saving) return
         show(card.id) { it.copy(column = to) }
         val call = JSONObject().put("status", to.key)
         when (to) {
@@ -261,7 +263,7 @@ internal class KanbanController(
 
     /** Gives [card] to a bot, or to nobody. One that is being worked on is taken from its bot first. */
     fun assign(card: KanbanCard, profile: String?) {
-        if (profile == card.assignee) return
+        if (profile == card.assignee || card.id in _view.value.saving) return
         show(card.id) { it.copy(assignee = profile) }
         val call = JSONObject().put("profile", profile.orEmpty()).put("reclaim_first", card.column == KanbanColumn.RUNNING)
         change(card.id, "POST", task(card.id, "/reassign"), call, "담당을 바꾸지 못했어요", back = card) { nudge() }
@@ -273,6 +275,7 @@ internal class KanbanController(
     }
 
     fun setPriority(card: KanbanCard, priority: Int) {
+        if (card.id in _view.value.saving) return
         show(card.id) { it.copy(priority = priority) }
         change(card.id, "PATCH", task(card.id), JSONObject().put("priority", priority), "순위를 바꾸지 못했어요", back = card) {}
     }

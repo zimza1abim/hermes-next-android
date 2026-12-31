@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -1191,6 +1192,17 @@ private fun statusNote(turn: AssistantTurn, behindAnother: Boolean, strings: Str
     else -> null
 }
 
+/** What would run if it is allowed: all of it can be read, a long one by scrolling, and it says so. */
+@Composable
+internal fun CommandBox(text: String, modifier: Modifier = Modifier, ink: Color = Ink.Text, ground: Color = Ink.Fill, hint: Color = Ink.Muted) {
+    val scroll = rememberScrollState()
+    Column(modifier.fillMaxWidth()) {
+        Text(text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, color = ink,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ground).heightIn(max = 220.dp).verticalScroll(scroll).padding(horizontal = 14.dp, vertical = 12.dp))
+        if (scroll.canScrollForward) Text(stringResource(R.string.approval_more_below), style = InkType.Meta.copy(color = hint), modifier = Modifier.padding(start = 14.dp, top = 5.dp))
+    }
+}
+
 @Composable
 internal fun RequestCard(request: GatewayEvent.PromptRequest, actions: AssistantActions) {
     Column(
@@ -1200,10 +1212,8 @@ internal fun RequestCard(request: GatewayEvent.PromptRequest, actions: Assistant
         when (request) {
             is GatewayEvent.ApprovalRequested -> {
                 Text(stringResource(R.string.assistant_approval_title), style = InkType.Row.copy(fontWeight = FontWeight.SemiBold, color = Ink.Strong))
-                (request.command ?: request.description ?: request.toolName)?.let {
-                    Text(it, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Ink.Text, maxLines = 6, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Ink.Fill).padding(horizontal = 14.dp, vertical = 12.dp))
-                }
+                if (request.command != null) request.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = InkType.Label) }
+                (request.command ?: request.description ?: request.toolName)?.let { CommandBox(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(stringResource(R.string.assistant_approval_deny), filled = false, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, false) }
                     PillButton(stringResource(R.string.assistant_approval_allow_once), filled = true, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, true) }

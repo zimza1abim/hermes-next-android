@@ -170,21 +170,27 @@ internal data class ArtifactsView(
  */
 internal class ArtifactsController(
     private val http: (method: String, path: String, body: JSONObject?, done: (HttpAnswer) -> Unit) -> Unit,
-    private val file: File,
+    /** Where they are kept: another file for another server. */
+    private val place: () -> File,
     private val worker: Executor,
     private val main: Executor,
 ) {
     /** What was found in one chat, and when the chat was last written in at that time. */
     private data class Kept(val at: Double, val rows: List<Artifact>)
 
+    /** What one chat had; not [whole] when a page of it could not be read. */
+    private class Found(val rows: List<Artifact>, val whole: Boolean)
+
     private val _view = MutableStateFlow(ArtifactsView())
     val view: StateFlow<ArtifactsView> = _view
     private var kept: MutableMap<String, Kept>? = null
+    private var file: File = place()
     private var run = 0
 
     /** Reads what is new in the latest of [chats], or in those of one bot. */
     fun refresh(chats: List<ChatRow>, only: String? = null) {
         val mine = ++run
+        place().let { now -> if (now != file) { file = now; kept = null; _view.value = ArtifactsView() } }
         val readable = chats.filter { it.kind == ChatKind.CHAT || it.kind == ChatKind.BOT || it.kind == ChatKind.MESSAGING }
         val wanted = readable.filter { only == null || it.profile == only }.sortedByDescending { it.lastActiveAt ?: 0.0 }.distinctBy { key(it) }.take(CHATS)
         _view.value = _view.value.copy(loading = true, failed = false, seen = 0, total = 0)
@@ -218,22 +224,24 @@ internal class ArtifactsController(
             if (index > failures) save()
             return
         }
-        read(mine, chat, emptyList(), null, 0) { rows ->
-            if (rows != null) kept!![key(chat)] = Kept(chat.lastActiveAt ?: 0.0, rows)
+        read(mine, chat, emptyList(), null, 0) { found ->
+            // Of a chat read in part everything found is shown, with what was known before, and it is read again next time.
+            if (found != null) kept!![key(chat)] = if (found.whole) Kept(chat.lastActiveAt ?: 0.0, found.rows)
+                else Kept(-1.0, (found.rows + kept!![key(chat)]?.rows.orEmpty()).distinctBy { it.value })
             _view.value = _view.value.copy(seen = index + 1)
-            if (rows != null) show()
-            next(mine, stale, index + 1, if (rows == null) failures + 1 else failures)
+            if (found != null) show()
+            next(mine, stale, index + 1, if (found == null) failures + 1 else failures)
         }
     }
 
     /** One chat, newest page first, a few pages at most. */
-    private fun read(mine: Int, chat: ChatRow, found: List<Artifact>, before: String?, page: Int, done: (List<Artifact>?) -> Unit) {
+    private fun read(mine: Int, chat: ChatRow, found: List<Artifact>, before: String?, page: Int, done: (Found?) -> Unit) {
         val path = "/api/sessions/${HermesAdminProtocol.encPath(chat.id)}/messages?limit=$PAGE&order=latest&include_compacted=true&inline_images=false&tool_preview_chars=6000" +
             chat.profile?.let { "&profile=" + enc(it) }.orEmpty() + before?.let { "&before_cursor=" + enc(it) }.orEmpty()
         http("GET", path, null) { answer ->
             if (mine != run) return@http
             val reply = answer.body as? JSONObject
-            val messages = reply?.optJSONArray("messages") ?: return@http done(if (page > 0) found else null)
+            val messages = reply?.optJSONArray("messages") ?: return@http done(if (page > 0) Found(found, whole = false) else null)
             worker.execute {
                 val rows = ArtifactFinder.find(messages, chat)
                 main.execute {
@@ -241,7 +249,7 @@ internal class ArtifactsController(
                     // Newer pages were read first; what they have wins.
                     val all = (found + rows).distinctBy { it.value }
                     val more = reply.optJSONObject("pagination")?.takeIf { it.opt("has_more") == true }?.opt("next_cursor") as? String
-                    if (more != null && page + 1 < PAGES) read(mine, chat, all, more, page + 1, done) else done(all)
+                    if (more != null && page + 1 < PAGES) read(mine, chat, all, more, page + 1, done) else done(Found(all, whole = true))
                 }
             }
         }
@@ -256,8 +264,10 @@ internal class ArtifactsController(
     private fun loaded(then: () -> Unit) {
         if (kept != null) return then()
         worker.execute {
-            val read = runCatching { parse(file.readText()) }.getOrDefault(emptyMap())
+            val from = file
+            val read = runCatching { parse(from.readText()) }.getOrDefault(emptyMap())
             main.execute {
+                if (from != file) return@execute
                 if (kept == null) kept = read.toMutableMap()
                 then()
             }
@@ -266,13 +276,14 @@ internal class ArtifactsController(
 
     private fun save() {
         val now = kept?.toMap() ?: return
+        val to = file
         worker.execute {
             runCatching {
-                file.parentFile?.mkdirs()
+                to.parentFile?.mkdirs()
                 // Written beside and moved over, so a cut-off write does not leave half a file.
-                val fresh = File(file.path + ".new")
+                val fresh = File(to.path + ".new")
                 fresh.writeText(write(now))
-                if (!fresh.renameTo(file)) fresh.delete()
+                if (!fresh.renameTo(to)) fresh.delete()
             }
         }
     }

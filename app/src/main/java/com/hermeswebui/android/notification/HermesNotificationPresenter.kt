@@ -125,7 +125,7 @@ class HermesNotificationPresenter(
         val notification = NotificationCompat.Builder(context, channelId)
             .addExtras(android.os.Bundle().apply {
                 putString(HermesNotificationSlot.EXTRA_TOKEN, token)
-                putString(HermesNotificationSlot.EXTRA_SERVER, configuredServerUrl)
+                putString(HermesNotificationSlot.EXTRA_SERVER, com.hermeswebui.android.assistant.ServerMark.of(configuredServerUrl))
             })
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)

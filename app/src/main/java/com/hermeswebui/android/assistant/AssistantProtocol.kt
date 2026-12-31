@@ -39,6 +39,8 @@ sealed interface AssistantFrame {
         /** The newest assistant text of a transcript reply, and the user text it answered. */
         val lastAnswer: String? = null,
         val lastQuestion: String? = null,
+        /** The newest user text of a transcript reply when no answer follows it. */
+        val newestQuestion: String? = null,
         /** An image upload's answer: whether it was attached, its server path and type. */
         val attached: Boolean? = null,
         val path: String? = null,
@@ -384,6 +386,7 @@ object AssistantProtocol {
             inflight = result.optJSONObject("inflight")?.let { text(it, "assistant") },
             lastAnswer = lastAnswer?.first,
             lastQuestion = lastText(messages, "user", before = lastAnswer?.second)?.first,
+            newestQuestion = lastText(messages, "user")?.takeIf { it.second > (lastAnswer?.second ?: -1) }?.first,
             attached = result.opt("attached") as? Boolean,
             path = text(result, "path"),
             mime = text(result, "mime"),

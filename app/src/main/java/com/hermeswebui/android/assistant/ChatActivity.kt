@@ -91,8 +91,9 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         val bot = savedInstanceState?.getString(STATE_BOT)?.takeIf { it.isNotEmpty() }
         pane.value = if (chatGone || roomGone || (restored.ofBot && bot == null)) Pane.LIST else restored
         if (restored.ofBot && bot != null) bots.open(bot)
-        load(pane.value)
+        // Before anything is read: some of it is about the bot whose tab this is.
         if (savedInstanceState != null) tab.value = savedInstanceState.getString(STATE_TAB)
+        load(pane.value)
         controller.loadAvatars()
         // A call made from the list ends over it: the chat with its summary is what is there when the call screen
         // goes. A list that is being used stays where it is.
@@ -496,7 +497,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     }
 
     private val artifacts by lazy {
-        ArtifactsController(http, java.io.File(cacheDir, "artifacts.json"), kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1).asExecutor(), androidx.core.content.ContextCompat.getMainExecutor(this))
+        ArtifactsController(http, { java.io.File(cacheDir, "artifacts-${ServerMark.current(this).orEmpty()}.json") }, kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1).asExecutor(), androidx.core.content.ContextCompat.getMainExecutor(this))
     }
 
     private fun readArtifacts(pane: Pane) {

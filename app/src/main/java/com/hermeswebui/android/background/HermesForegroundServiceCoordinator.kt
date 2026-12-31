@@ -59,26 +59,20 @@ class HermesForegroundServiceCoordinator(
         )
         if (reconnectServiceRequest == request) return
 
-        try {
-            HermesReconnectService.start(
-                context,
-                pollIntervalSeconds = request.pollIntervalSeconds,
-                serverUrl = request.serverUrl,
-                sessionId = request.sessionId,
-                sessionTargetUrl = request.sessionTargetUrl,
-                cookieHeader = request.cookieHeader,
-                sseTransportEnabled = request.sseTransportEnabled,
-                isReconnecting = request.isReconnecting,
-                showFullTextOnLockScreen = request.showFullTextOnLockScreen
-            )
-            reconnectServiceRequest = request
-        } catch (_: IllegalStateException) {
-            reconnectServiceRequest = null
-            onCancelAutoRetry()
-        } catch (_: SecurityException) {
-            reconnectServiceRequest = null
-            onCancelAutoRetry()
-        }
+        val started = HermesReconnectService.start(
+            context,
+            pollIntervalSeconds = request.pollIntervalSeconds,
+            serverUrl = request.serverUrl,
+            sessionId = request.sessionId,
+            sessionTargetUrl = request.sessionTargetUrl,
+            cookieHeader = request.cookieHeader,
+            sseTransportEnabled = request.sseTransportEnabled,
+            isReconnecting = request.isReconnecting,
+            showFullTextOnLockScreen = request.showFullTextOnLockScreen
+        )
+        // Android may refuse it from the background: then nothing runs, and the next change may try again.
+        reconnectServiceRequest = request.takeIf { started }
+        if (!started) onCancelAutoRetry()
     }
 
     private fun stopReconnectForegroundService() {

@@ -39,7 +39,7 @@ data class PendingCall(
 data class HeldAnswer(val callId: String, val request: String, val speech: String, val isError: Boolean)
 
 /** An approval the call must show, and tell the model about. */
-data class VoiceApproval(val id: String, val tool: String, val prompt: String)
+data class VoiceApproval(val id: String, val tool: String, val prompt: String, /** What would run, where [prompt] only describes it. */ val command: String? = null)
 
 data class VoiceState(
     val phase: VoicePhase = VoicePhase.Idle,
