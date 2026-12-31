@@ -127,7 +127,7 @@ class WelcomeFirstRunInstrumentationTest {
             ActivityScenario.launch<MainActivity>(AppShortcuts.settingsIntent(context)).use {
                 awaitText("Check for updates")
                 compose.onNodeWithText("Check for updates").performScrollTo().performClick()
-                compose.onNodeWithText("This build does not have an update provider.")
+                compose.onNodeWithText("This build cannot update itself")
                     .performScrollTo()
                     .assertIsDisplayed()
 

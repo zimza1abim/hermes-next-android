@@ -2,13 +2,16 @@ package com.hermeswebui.android
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.http.SslCertificate
 import android.net.http.SslError
+import android.os.Build
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.text.method.PasswordTransformationMethod
 import android.view.MotionEvent
 import android.view.View
@@ -22,7 +25,6 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.core.app.ActivityOptionsCompat
-import androidx.core.content.FileProvider
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import androidx.compose.ui.test.assertIsDisplayed
@@ -1992,11 +1994,18 @@ class ProxyAuthRedirectInstrumentationTest {
 
     @Test
     fun stagedShareFilesReachOnlyTheConfiguredWebUiFileChooser() {
-        val shared = java.io.File(context.cacheDir, "upload-captures/issue136-share.txt").apply {
-            parentFile?.mkdirs()
-            writeText("synthetic shared file")
-        }
-        val sharedUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shared)
+        // From outside the app, as another app's file is: one of the app's own is not taken from a share.
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val sharedUri = requireNotNull(
+            context.contentResolver.insert(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, "issue136-share.txt")
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                },
+            )
+        )
+        requireNotNull(context.contentResolver.openOutputStream(sharedUri)).use { it.write("synthetic shared file".toByteArray()) }
         val pickerLaunches = java.util.concurrent.atomic.AtomicInteger()
         val picker = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
@@ -2052,7 +2061,7 @@ class ProxyAuthRedirectInstrumentationTest {
             }
         } finally {
             instrumentation.removeMonitor(picker)
-            shared.delete()
+            context.contentResolver.delete(sharedUri, null, null)
         }
     }
 
