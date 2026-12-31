@@ -95,6 +95,14 @@ class AssistantMediaTest {
     }
 
     @Test
+    fun `a page meant for the Desktop's chat is a file here`() {
+        val found = AssistantMedia.extract("만들었어\n::preview{file=\"out/chart.html\"}\n봐 줘")
+        assertThat(found.files).containsExactly("out/chart.html")
+        assertThat(found.text).isEqualTo("만들었어\n\n봐 줘")
+        assertThat(AssistantMedia.extract("```\n::preview{file=\"a.html\"}\n```").files).isEmpty()
+    }
+
+    @Test
     fun `a file is saved under its own name`() {
         assertThat(AssistantMedia.fileName("/tmp/a%20b.pdf")).isEqualTo("a b.pdf")
         assertThat(AssistantMedia.fileName("C:\\out\\a.zip")).isEqualTo("a.zip")

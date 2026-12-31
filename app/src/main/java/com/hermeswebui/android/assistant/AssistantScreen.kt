@@ -15,11 +15,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,12 +57,17 @@ import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ReportGmailerrorred
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -126,6 +129,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -755,15 +759,20 @@ internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
         }
     }
     val parser = remember { AssistantMarkdown.IncrementalParser() }
-    val blocks = remember(media.text) { parser.parse(media.text) }
+    val blocks = remember(media.text) { parser.parse(AssistantMarkdown.prepared(media.text)) }
+    var note by remember { mutableStateOf<AssistantMarkdown.Block.Note?>(null) }
     val uriHandler = LocalUriHandler.current
     var pendingLink by remember { mutableStateOf<Pair<String, String>?>(null) }
     var linkError by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
     val saver = LocalFileSaver.current
     val context = LocalContext.current
-    val openUrl: (String) -> Unit = remember(uriHandler, resources, saver) {
-        { url ->
+    val openUrl: (String) -> Unit = remember(uriHandler, resources, saver, blocks) {
+        click@{ url ->
+            if (url.startsWith(AssistantMarkdown.NOTE_LINK)) {
+                note = blocks.firstNotNullOfOrNull { block -> (block as? AssistantMarkdown.Block.Note)?.takeIf { it.label == url.removePrefix(AssistantMarkdown.NOTE_LINK) } }
+                return@click
+            }
             val file = if (AssistantMarkdown.isSafeWebUrl(url)) null else AssistantMedia.linkedFile(url)
             if (file != null && saver != null) {
                 saver(file) { said -> android.widget.Toast.makeText(context.applicationContext, said, android.widget.Toast.LENGTH_SHORT).show() }
@@ -797,7 +806,11 @@ internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
                         Modifier.padding(end = 28.dp).clip(shape).background(Ink.Fill).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
-                        part.forEach { index -> ProseBlock(blocks[index], tail = writing && index == blocks.lastIndex, onLinkClick) }
+                        part.forEach { index ->
+                            // The notes stand under the answer, apart from it.
+                            if (blocks[index] is AssistantMarkdown.Block.Note && index > part.first && blocks[index - 1] !is AssistantMarkdown.Block.Note) Box(Modifier.padding(top = 2.dp).width(44.dp).height(1.dp).background(Ink.FillStrong))
+                            ProseBlock(blocks[index], tail = writing && index == blocks.lastIndex, onLinkClick)
+                        }
                     }
                 }
             }
@@ -805,6 +818,13 @@ internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
     }
     if (media.sources.isNotEmpty()) MediaStrip(media.sources, modifier = Modifier.padding(top = if (blocks.isEmpty()) 0.dp else 10.dp))
     if (media.files.isNotEmpty()) FileCards(media.files, Modifier.padding(top = if (blocks.isEmpty() && media.sources.isEmpty()) 0.dp else 8.dp, end = 28.dp))
+    note?.let { shownNote ->
+        InkSheet(onDismiss = { note = null }) {
+            Text(stringResource(R.string.answer_note, shownNote.label), style = InkType.Title, modifier = Modifier.padding(start = 6.dp, bottom = 10.dp))
+            val words = remember(shownNote, onLinkClick) { AssistantMarkdown.inlineText(shownNote.text, onLinkClick = onLinkClick) }
+            MarkdownText(words, base = InkType.Body, modifier = Modifier.padding(horizontal = 6.dp))
+        }
+    }
     pendingLink?.let { (label, url) ->
         val actualHost = AssistantMarkdown.linkHost(url) ?: url
         AlertDialog(
@@ -835,14 +855,16 @@ internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
 }
 
 @Composable
-private fun ProseBlock(block: AssistantMarkdown.Block, tail: Boolean, onLinkClick: (String, String) -> Unit) {
+private fun ProseBlock(block: AssistantMarkdown.Block, tail: Boolean, onLinkClick: (String, String) -> Unit, color: Color = Ink.Text) {
     when (block) {
         is AssistantMarkdown.Block.Paragraph -> {
             val styled = remember(block, tail, onLinkClick) { AssistantMarkdown.inlineText(block.text, caret = tail, onLinkClick = onLinkClick).let { if (tail) fadingTail(it) else it } }
-            MarkdownText(styled, style = InkType.Body)
+            MarkdownText(styled, base = InkType.Body.copy(color = color))
         }
         is AssistantMarkdown.Block.Heading -> HeadingBlock(block, onLinkClick)
-        is AssistantMarkdown.Block.Items -> ItemsBlock(block, tail, onLinkClick)
+        is AssistantMarkdown.Block.Items -> ItemsBlock(block, tail, onLinkClick, color)
+        is AssistantMarkdown.Block.Formula -> FormulaBlock(block.tex, color)
+        is AssistantMarkdown.Block.Note -> NoteBlock(block, onLinkClick)
         is AssistantMarkdown.Block.Quote -> QuoteBlock(block, onLinkClick)
         AssistantMarkdown.Block.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(1.dp).background(Ink.FillStrong))
         is AssistantMarkdown.Block.Fence, is AssistantMarkdown.Block.Table -> Unit
@@ -855,13 +877,13 @@ private fun HeadingBlock(block: AssistantMarkdown.Block.Heading, onLinkClick: (S
     val styled = remember(block, onLinkClick) { AssistantMarkdown.inlineText(block.text, onLinkClick = onLinkClick) }
     MarkdownText(
         styled,
-        style = InkType.Body.copy(fontSize = size, lineHeight = size * 1.35f, fontWeight = FontWeight.Bold, color = Ink.Strong),
+        base = InkType.Body.copy(fontSize = size, lineHeight = size * 1.35f, fontWeight = FontWeight.Bold, color = Ink.Strong),
         modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
     )
 }
 
 @Composable
-private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean, onLinkClick: (String, String) -> Unit) {
+private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean, onLinkClick: (String, String) -> Unit, color: Color = Ink.Text) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         block.items.forEachIndexed { index, item ->
             val last = tail && index == block.items.lastIndex
@@ -874,7 +896,7 @@ private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean, onLi
                     Icon(if (item.done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, stringResource(if (item.done) R.string.assistant_task_done else R.string.assistant_task_open),
                         tint = if (item.done) Ink.Accent else Ink.Muted, modifier = Modifier.size(19.dp))
                 } else Box(Modifier.width(17.dp).height(with(LocalDensity.current) { InkType.Body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) { Box(Modifier.size(5.dp).clip(CircleShape).background(if (item.depth == 0) Ink.Text else Ink.Faint)) }
-                MarkdownText(styled, style = InkType.Body, modifier = Modifier.weight(1f).then(if (item.marker != null) Modifier.alignByBaseline() else Modifier))
+                MarkdownText(styled, base = InkType.Body.copy(color = color), modifier = Modifier.weight(1f).then(if (item.marker != null) Modifier.alignByBaseline() else Modifier))
             }
         }
     }
@@ -882,10 +904,39 @@ private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean, onLi
 
 @Composable
 private fun QuoteBlock(block: AssistantMarkdown.Block.Quote, onLinkClick: (String, String) -> Unit) {
+    val inside = remember(block) { AssistantMarkdown.parse(block.text) }
+    val callout = when (block.kind) {
+        "note" -> Triple(R.string.callout_note, Icons.Rounded.Info, Ink.Accent)
+        "tip" -> Triple(R.string.callout_tip, Icons.Rounded.Lightbulb, Ink.Green)
+        "important" -> Triple(R.string.callout_important, Icons.Rounded.PriorityHigh, Ink.Accent)
+        "warning" -> Triple(R.string.callout_warning, Icons.Rounded.WarningAmber, Ink.Amber)
+        "caution" -> Triple(R.string.callout_caution, Icons.Rounded.ReportGmailerrorred, Ink.Red)
+        else -> null
+    }
+    val bar = callout?.third ?: Ink.Faint
+    // The bar is as high as what is quoted; code and wide tables in there cannot be asked for their height first.
+    Column(Modifier.fillMaxWidth().drawBehind { drawRoundRect(bar, size = Size(3.dp.toPx(), size.height), cornerRadius = CornerRadius(1.5.dp.toPx())) }.padding(start = 15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (callout != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(callout.second, null, tint = bar, modifier = Modifier.size(18.dp))
+            Text(stringResource(callout.first), style = InkType.Label.copy(color = bar, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 6.dp))
+        }
+        inside.forEach { part ->
+            when (part) {
+                is AssistantMarkdown.Block.Fence -> CodeBlock(part.code, BlockShape)
+                is AssistantMarkdown.Block.Table -> TableBlock(part, BlockShape, onLinkClick)
+                else -> ProseBlock(part, tail = false, onLinkClick, color = if (callout == null) Ink.Muted else Ink.Text)
+            }
+        }
+    }
+}
+
+/** What a mark in the answer refers to, small and under it. */
+@Composable
+private fun NoteBlock(block: AssistantMarkdown.Block.Note, onLinkClick: (String, String) -> Unit) {
     val styled = remember(block, onLinkClick) { AssistantMarkdown.inlineText(block.text, onLinkClick = onLinkClick) }
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        Box(Modifier.fillMaxHeight().width(3.dp).clip(CircleShape).background(Ink.Faint))
-        MarkdownText(styled, style = InkType.Body.copy(color = Ink.Muted), modifier = Modifier.padding(start = 12.dp))
+    Row {
+        Text(block.label, style = InkType.Meta.copy(color = Ink.Accent, fontWeight = FontWeight.SemiBold), modifier = Modifier.widthIn(min = 18.dp).padding(end = 6.dp).alignByBaseline())
+        MarkdownText(styled, base = InkType.Label, modifier = Modifier.weight(1f, fill = false).alignByBaseline())
     }
 }
 
@@ -894,19 +945,23 @@ private fun QuoteBlock(block: AssistantMarkdown.Block.Quote, onLinkClick: (Strin
  * highlight shows over them; a span background would be painted over the highlight and hide it.
  */
 @Composable
-private fun MarkdownText(plain: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
-    val named = pilled(plain, style)
+private fun MarkdownText(plain: AnnotatedString, base: TextStyle, modifier: Modifier = Modifier) {
+    val named = pilled(plain, base)
     val text = named.text
+    val (formulas, high) = formulasIn(text, base)
+    // A line with a fraction in it grows; every other keeps its height.
+    val style = if (high) base.copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Minimum)) else base
+    val places = if (formulas.isEmpty()) named.pills else named.pills + formulas
     val codes = remember(text) { text.getStringAnnotations(AssistantMarkdown.CODE_TAG, 0, text.length) }
     if (codes.isEmpty()) {
-        Text(text, style = style, inlineContent = named.pills, modifier = modifier)
+        Text(text, style = style, inlineContent = places, modifier = modifier)
         return
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
         text,
         style = style,
-        inlineContent = named.pills,
+        inlineContent = places,
         onTextLayout = { layout = it },
         modifier = modifier.drawBehind {
             val result = layout?.takeIf { it.layoutInput.text == text } ?: return@drawBehind
@@ -983,7 +1038,7 @@ private fun TableBlock(block: AssistantMarkdown.Block.Table, shape: Shape, onLin
                         val styled = remember(cells, column, onLinkClick) { AssistantMarkdown.inlineText(cells.getOrElse(column) { "" }, onLinkClick = onLinkClick) }
                         MarkdownText(
                             styled,
-                            style = InkType.Body.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = if (row == 0) FontWeight.Bold else FontWeight.Normal, color = if (row == 0) Ink.Strong else Ink.Text),
+                            base = InkType.Body.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = if (row == 0) FontWeight.Bold else FontWeight.Normal, color = if (row == 0) Ink.Strong else Ink.Text),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }

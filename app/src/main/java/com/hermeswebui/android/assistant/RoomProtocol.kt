@@ -23,6 +23,9 @@ data class RoomMember(val id: String, val profile: String?, val name: String, va
 /** What a member is doing right now: waiting for its turn, or answering, maybe in a tool. */
 data class RoomWork(val memberId: String, val queued: Boolean, val tool: String?)
 
+/** A file somebody put into a room; without an [id] the server cannot hand it over. */
+data class RoomFile(val id: String?, val name: String, val mime: String? = null)
+
 /** One message of a room's log, as the app shows it. Notices and driver events are not messages. */
 data class RoomMessage(
     val seq: Long,
@@ -33,8 +36,8 @@ data class RoomMessage(
     val author: String?,
     val text: String,
     val createdAt: Double?,
-    /** The names of the files that went with it, from the Desktop. */
-    val files: List<String> = emptyList(),
+    /** What went with it, from the Desktop. */
+    val files: List<RoomFile> = emptyList(),
 ) {
     val mine: Boolean get() = memberId == null
 }
@@ -116,6 +119,14 @@ object RoomProtocol {
 
     fun log(id: Int, roomId: String, sinceSeq: Long, profile: String? = null): String =
         call(id, "groups.log", about(roomId, profile).put("since_seq", sinceSeq).put("limit", PAGE))
+
+    /** The params that ask for one file of a message. */
+    fun attachment(roomId: String, eventId: String, attachmentId: String, profile: String? = null): JSONObject =
+        about(roomId, profile).put("event_id", eventId).put("attachment_id", attachmentId)
+
+    /** The file such a call is answered with. */
+    fun attachmentBytes(result: JSONObject?): ByteArray? =
+        result?.let { text(it, "data_base64") }?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
 
     /**
      * Appends the user's message. [eventId] is the idempotency key: resending the same id after a lost
@@ -306,7 +317,7 @@ object RoomProtocol {
     private fun message(row: JSONObject, seq: Long, members: List<RoomMember>): RoomMessage? {
         if (text(row, "kind") !in MESSAGE_KINDS) return null
         val payload = row.optJSONObject("payload") ?: return null
-        val files = payload.optJSONArray("attachments")?.let { list -> (0 until list.length()).mapNotNull { i -> list.optJSONObject(i)?.let { text(it, "name") } } }.orEmpty()
+        val files = payload.optJSONArray("attachments")?.let { list -> (0 until list.length()).mapNotNull { i -> list.optJSONObject(i)?.let { file -> text(file, "name")?.let { RoomFile(text(file, "attachment_id"), it, text(file, "mime")) } } } }.orEmpty()
         val body = text(payload, "text") ?: text(payload, "content") ?: if (files.isEmpty()) return null else ""
         val actor = row.optJSONObject("actor")
         // Everything a member did not write is the user's side (this phone, Desktop, or a scheduled post).

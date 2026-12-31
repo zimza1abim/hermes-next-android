@@ -94,6 +94,7 @@ internal object AssistantMedia {
     /** An ending like `.css` or `.7z`, before the end of a word, its punctuation or a Korean particle; a number alone (`v1.2`) is no ending. */
     private val ENDING = Regex("\\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,10}(?=[\"'`*_,;:.!?)\\]}>가-힣]|$)")
     private val WORD = Regex("\\S+")
+    private val PREVIEW = Regex("^[ \\t]*::preview\\{[^}\\n]*?file=\"([^\"\\n]+)\"[^}\\n]*\\}[ \\t]*$", RegexOption.MULTILINE)
     private val FENCE = Regex("```[\\s\\S]*?(?:```|$)")
     private val DATA_URL = Regex("data:image/[\\w.+-]+;base64,[A-Za-z0-9+/=]{64,}")
     private val PLACEHOLDER = Regex("^[ \\t]*\\[(?:image|screenshot)][ \\t]*$\\n?", RegexOption.MULTILINE)
@@ -102,7 +103,7 @@ internal object AssistantMedia {
 
     /** The text with its images taken out, and the images in the order they appeared. */
     fun extract(text: String): Extraction {
-        if ("@image:" !in text && "![" !in text && "MEDIA:" !in text && "data:image/" !in text) return Extraction(text, emptyList())
+        if ("@image:" !in text && "![" !in text && "MEDIA:" !in text && "data:image/" !in text && "::preview{" !in text) return Extraction(text, emptyList())
         val found = mutableListOf<Pair<IntRange, String>>()
         val files = mutableListOf<Pair<IntRange, String>>()
         fun collect(regex: Regex, group: Int, keep: (String) -> Boolean = { true }) {
@@ -119,6 +120,8 @@ internal object AssistantMedia {
             if (found.none { (taken, _) -> taken.first <= range.last && range.first <= taken.last }) (if (isImagePath(path)) found else files) += range to path
         }
         collect(DATA_URL, 0)
+        // A page the Desktop shows inside the chat; here it is a file like any other.
+        PREVIEW.findAll(text).filterNot { match -> inCode(text, match.range.first) }.forEach { files += it.range to it.groupValues[1] }
         if (found.isEmpty() && files.isEmpty()) return Extraction(text, emptyList())
         found.sortBy { it.first.first }
         val rest = StringBuilder(text)
@@ -126,6 +129,8 @@ internal object AssistantMedia {
         val cleaned = BLANK_RUN.replace(PLACEHOLDER.replace(rest, ""), "\n\n").trim()
         return Extraction(cleaned, found.map { it.second }.distinct(), files.map { it.second }.distinct())
     }
+
+    private fun inCode(text: String, at: Int) = FENCE.findAll(text).any { at in it.range }
 
     /**
      * Every `MEDIA:` tag outside a code block with the path it names, read as the official app reads them: in

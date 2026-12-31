@@ -55,3 +55,6 @@ Nothing open.
 | BUG-081 | 2026-12-31 | Native chats | Common marks (`*italics*`, `~~struck~~`, task boxes, tables without outer bars, HTML breaks) showed as signs, and an address with brackets was cut. |
 | UX-017 | 2026-12-31 | Native chats | What a bot did for an answer can still be looked up after the chat was closed, and a question asked on another device shows with its answer. |
 | UX-018 | 2026-12-31 | Groups, board, alerts | Files bots hand over in a group or on the board are cards too, fetched as the bot that sent them; nothing a bot of another machine names is asked of this server. Alerts tell a file by its name. |
+| UX-019 | 2026-12-31 | Native chats | Formulas are drawn (`MathTex`, `MathLayout`), as the server tells bots they are; before, their source was shown. |
+| UX-020 | 2026-12-31 | Native chats | Notes, links named at the end, callouts and lists or code inside a quote are drawn; a thought or a search tool's marks that slip into an answer are left out. |
+| UX-021 | 2026-12-31 | Groups | Files put into a group from the Desktop can be downloaded. |

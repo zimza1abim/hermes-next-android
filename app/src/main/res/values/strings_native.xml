@@ -409,6 +409,12 @@
     <string name="notice_failed">답을 끝내지 못했어요</string>
     <string name="notice_refused">모델이 답하기를 거절한 메시지예요</string>
     <string name="notice_other">Hermes 알림</string>
+    <string name="answer_note">각주 %1$s</string>
+    <string name="callout_note">참고</string>
+    <string name="callout_tip">팁</string>
+    <string name="callout_important">중요</string>
+    <string name="callout_warning">주의</string>
+    <string name="callout_caution">경고</string>
     <string name="work_title">한 일</string>
     <string name="work_show">한 일 보기</string>
     <string name="work_so_far">지금까지 %1$s</string>

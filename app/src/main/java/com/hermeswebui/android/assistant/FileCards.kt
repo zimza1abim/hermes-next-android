@@ -79,15 +79,14 @@ internal fun FilesOf(profile: String?, content: @Composable () -> Unit) {
 
 /** The files a bot handed over in an answer, of whatever kind, each to be downloaded with a tap. */
 @Composable
-internal fun FileCards(files: List<String>, modifier: Modifier = Modifier) {
-    Column(modifier.widthIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { files.forEach { FileCard(it) } }
+internal fun FileCards(files: List<String>, modifier: Modifier = Modifier, nameOf: (String) -> String = AssistantMedia::fileName) {
+    Column(modifier.widthIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { files.forEach { FileCard(it, nameOf(it)) } }
 }
 
 @Composable
-private fun FileCard(path: String) {
+private fun FileCard(path: String, name: String) {
     val saver = LocalFileSaver.current
     val links = LocalUriHandler.current
-    val name = remember(path) { AssistantMedia.fileName(path) }
     var said by remember(path) { mutableStateOf<String?>(null) }
     val asking = stringResource(R.string.file_card_asking)
     val web = AssistantMarkdown.isSafeWebUrl(path)

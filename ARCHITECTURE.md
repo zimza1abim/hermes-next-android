@@ -170,6 +170,13 @@ whose reply was lost is never sent again on its own.
   ending, and a tag whose path is still being written is not shown.
 - In a group and on the board, `FilesOf` gives each message the files of the bot that wrote it. For a bot of another
   machine it gives none: the same path here would be somebody else's file, so its files are only named.
+- The server tells bots what this app draws (`DESKTOP_REPLY_HINT`: tables, code, `$...$` formulas, tasks, callouts,
+  files by `MEDIA:`), so all of that has to be drawn. `AssistantMarkdown.prepared` settles what needs the whole answer
+  (links and notes defined at its end), `parse` makes blocks, `inlineText` the marks inside a line.
+- `MathTex` reads LaTeX into parts and never fails: what it does not know is shown by its name. `MathLayout` sets them
+  with a `MathType` that measures and a `MathPen` that draws, so both are tested without a phone. In a sentence only what
+  stands over something else is a drawing; the rest is text and wraps.
+- A `$` opens a formula only right before a sign and closes only right after one, and never around two prices.
 - A stored chat holds more than what was said. `AssistantProtocol.history` turns rows Hermes wrote itself
   (`display_kind`) into notices, leaves out what only the model is meant to read, and gives a turn's last answer the
   tools and thoughts of that turn. A notice is never the last question or part of what a call is told.

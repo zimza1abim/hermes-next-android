@@ -119,7 +119,6 @@ class AssistantMarkdownTest {
             "*기울임* 과 _밑줄_" to "기울임 과 밑줄 I:기울임 I:밑줄", "이것은*강조*예요" to "이것은강조예요 I:강조", "***둘 다***" to "둘 다 BI:둘 다", "**굵게 *안* 끝**" to "굵게 안 끝 B:굵게 안 끝 I:안",
             "__굵게__ ~~취소~~" to "굵게 취소 B:굵게 S:취소", "\\*별\\*" to "*별*", "<https://a.com>" to "https://a.com <https://a.com>", "[글](https://a.com \"제목\")" to "글 <https://a.com>",
             "[위키](https://en.wikipedia.org/wiki/A_(b)) 끝" to "위키 끝 <https://en.wikipedia.org/wiki/A_(b)>", "(https://a.com/x)" to "(https://a.com/x) <https://a.com/x>", "https://a.com/x_(y)." to "https://a.com/x_(y). <https://a.com/x_(y)>",
-            "\$\$E=mc^2\$\$" to "E=mc^2 I:E=mc^2",
         ).forEach { (line, want) -> assertThat(drawn(line)).isEqualTo(want) }
     }
 
@@ -140,7 +139,7 @@ class AssistantMarkdownTest {
         assertThat(AssistantMarkdown.parse("~~~\n```\n~~~")).containsExactly(AssistantMarkdown.Block.Fence(AssistantMarkdown.Code("", "```")))
         assertThat(AssistantMarkdown.parse("a | b\n---|---\nx \\| y | `p|q`")).containsExactly(AssistantMarkdown.Block.Table(listOf(listOf("a", "b"), listOf("x | y", "`p|q`"))))
         assertThat(AssistantMarkdown.parse("제목\n===\n## 둘째 ##\n문장\n---")).containsExactly(AssistantMarkdown.Block.Heading(1, "제목"), AssistantMarkdown.Block.Heading(2, "둘째"), AssistantMarkdown.Block.Paragraph("문장"), AssistantMarkdown.Block.Rule).inOrder()
-        assertThat(AssistantMarkdown.parse("> 하나\n> > 둘")).containsExactly(AssistantMarkdown.Block.Quote("하나\n둘"))
+        assertThat(AssistantMarkdown.parse("> 하나\n> > 둘")).containsExactly(AssistantMarkdown.Block.Quote("하나\n> 둘"))
     }
 
     @Test
@@ -157,6 +156,83 @@ class AssistantMarkdownTest {
         val whole = "1. 하나\n   ```sh\n   ls\n\n   pwd\n   ```\n\n2. 둘\n\n~~~\n```\n\nx\n~~~\n\n끝"
         val growing = AssistantMarkdown.IncrementalParser()
         for (end in 1..whole.length) assertThat(growing.parse(whole.take(end))).isEqualTo(AssistantMarkdown.parse(whole.take(end)))
+    }
+
+    @Test
+    fun `a formula is told from a price and from a name of the shell`() {
+        fun words(line: String) = AssistantMarkdown.inlineText(line) { _, _ -> }.text
+        mapOf(
+            "값은 \$x^2\$이에요" to "값은 x2이에요", "\$E = mc^2\$ 그리고 \$a+b\$" to "E = mc2 그리고 a + b", "\\(x_1\\) 와 \$\$y\$\$" to "x1 와 y", "**값 \$n\$**" to "값 n", "\$4\\in A\$" to "4 ∈ A", "\$속도 = \\frac{거리}{시간}\$" to "속도 = 거리/시간",
+        ).forEach { (line, want) -> assertThat(words(line)).isEqualTo(want) }
+        listOf("\$5 와 \$6", "\$5, \$10 그리고 \$20", "\$5-\$10", "\$5~\$10", "US\$ 1,200 과 R\$ 9", "\$HOME 과 \$PATH", "\$HOME/\$USER", "\$A_KEY:\$B_KEY", "5\$ and 10\$", "\$사과\$").forEach { assertThat(words(it)).isEqualTo(it) }
+        assertThat(words("\\\$5 와 `\$x\$`")).isEqualTo("\$5 와 \$x\$")
+    }
+
+    @Test
+    fun `a fraction in a sentence has a place of its own and can be read aloud`() {
+        val text = AssistantMarkdown.inlineText("답은 \$x = \\frac{a}{b} + 1\$ 이다")
+        assertThat(text.text).isEqualTo("답은 x = a/b + 1 이다")
+        assertThat(text.getStringAnnotations(AssistantMarkdown.FORMULA_TAG, 0, text.length).map { text.text.substring(it.start, it.end) }).containsExactly("a/b")
+    }
+
+    @Test
+    fun `a formula on lines of its own is a block, wherever it stands`() {
+        fun formula(tex: String) = AssistantMarkdown.Block.Formula(tex)
+        fun words(text: String) = AssistantMarkdown.Block.Paragraph(text)
+        assertThat(AssistantMarkdown.parse("식:\n\$\$\nx^2\n\$\$\n끝")).containsExactly(words("식:"), formula("x^2"), words("끝")).inOrder()
+        assertThat(AssistantMarkdown.parse("\$\$x^2\$\$.\n\\[\ny\n\\]\n\\[z\\]")).containsExactly(formula("x^2."), formula("y"), formula("z")).inOrder()
+        assertThat(AssistantMarkdown.parse("\$\$\\begin{aligned}\na &= b \\\\\n- c\n\\end{aligned}\$\$")).containsExactly(formula("\\begin{aligned}\na &= b \\\\\n- c\n\\end{aligned}"))
+        assertThat(AssistantMarkdown.parse("```math\nx\n```")).containsExactly(formula("x"))
+        assertThat(AssistantMarkdown.parse("1. 하나\n   \$\$\n   x\n   \$\$\n2. 둘").map { it::class.simpleName }).containsExactly("Items", "Formula", "Items").inOrder()
+        assertThat(AssistantMarkdown.parse("\$\$x\$\$ 라고 하자")).containsExactly(words("\$\$x\$\$ 라고 하자"))
+        // One that is still being written, and signs that only look like the start of one.
+        assertThat(AssistantMarkdown.parse("\$\$\n\\frac{a}")).containsExactly(formula("\\frac{a}"))
+        assertThat(AssistantMarkdown.parse("\$\$ 대박\n\n다음")).containsExactly(words("\$\$ 대박"), words("다음")).inOrder()
+    }
+
+    @Test
+    fun `an answer with formulas, notes and callouts is read the same as it grows`() {
+        val whole = "식\n\n\$\$\na\n\n= b\n\$\$\n\n뒤[^1]\n\n> [!TIP]\n> 말\n\n\$\$\n\n```\n\$\$\n\nx\n```\n\n\\[\nc\n\\]\n\n[^1]: 각주\n  이어서\n\n끝"
+        val growing = AssistantMarkdown.IncrementalParser()
+        for (end in 1..whole.length) assertThat(growing.parse(whole.take(end))).isEqualTo(AssistantMarkdown.parse(whole.take(end)))
+    }
+
+    @Test
+    fun `a note is a small number that leads to its words`() {
+        val text = AssistantMarkdown.prepared("하나[^b] 둘[^a] 셋[^b] `[^a]`\n\n[^a]: 에이\n[^b]: 비\n  더")
+        assertThat(text).isEqualTo("하나[^1] 둘[^2] 셋[^1] `[^a]`\n\n[^2]: 에이\n[^1]: 비\n  더")
+        assertThat(AssistantMarkdown.parse(text).drop(1)).containsExactly(AssistantMarkdown.Block.Note("2", "에이"), AssistantMarkdown.Block.Note("1", "비\n더")).inOrder()
+        assertThat(drawn("하나[^1]")).isEqualTo("하나1 <#note:1>")
+        assertThat(AssistantMarkdown.prepared("정규식 [^a-z] 는 그대로")).isEqualTo("정규식 [^a-z] 는 그대로")
+    }
+
+    @Test
+    fun `a link named at the end is put in its place, an address nothing names stays`() {
+        assertThat(AssistantMarkdown.prepared("[글][1] 과 [2], `[1]`\n\n[1]: https://a.com \"제목\"\n[2]: <https://b.com>\n[3]: https://c.com"))
+            .isEqualTo("[글](https://a.com) 과 [2](https://b.com), `[1]`\n\n[3]: https://c.com")
+        assertThat(AssistantMarkdown.prepared("```\n[a]\n[a]: https://a.com\n```")).isEqualTo("```\n[a]\n[a]: https://a.com\n```")
+        assertThat(drawn("www.a.com/x, 봐")).isEqualTo("www.a.com/x, 봐 <https://www.a.com/x>")
+    }
+
+    @Test
+    fun `a callout has its kind, and a quote is Markdown of its own`() {
+        assertThat(AssistantMarkdown.parse("> [!WARNING]\n> - 하나\n> - 둘")).containsExactly(AssistantMarkdown.Block.Quote("- 하나\n- 둘", "warning"))
+        assertThat(AssistantMarkdown.parse("> [!note] 바로")).containsExactly(AssistantMarkdown.Block.Quote("바로", "note"))
+        assertThat(AssistantMarkdown.parse("> 그냥")).containsExactly(AssistantMarkdown.Block.Quote("그냥"))
+    }
+
+    @Test
+    fun `a thought that slipped into an answer and a search tool's marks are left out`() {
+        assertThat(AssistantMarkdown.prepared("<think>\n속마음\n</think>\n\n답")).isEqualTo("답")
+        assertThat(AssistantMarkdown.prepared("답\n<thinking>아직 쓰는 중")).isEqualTo("답\n")
+        assertThat(AssistantMarkdown.prepared("`<think>` 태그는 이렇게 쓴다")).isEqualTo("`<think>` 태그는 이렇게 쓴다")
+        assertThat(AssistantMarkdown.prepared("```\n<think>\nx\n</think>\n```")).isEqualTo("```\n<think>\nx\n</think>\n```")
+        assertThat(AssistantMarkdown.prepared("맞아\uE200cite\uE202turn0search1\uE201.")).isEqualTo("맞아.")
+    }
+
+    @Test
+    fun `a list and an alert get formulas and notes in plain signs`() {
+        assertThat(AssistantMarkdown.plain("답은 \$x^2\$[^1]\n\$\$\n\\frac{a}{b}\n\$\$ 가격 \$5 와 \$6")).isEqualTo("답은 x² a/b 가격 \$5 와 \$6")
     }
 
     @Test

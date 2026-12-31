@@ -283,6 +283,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             onApproveTask = rooms::approveTask,
             onNoticeShown = rooms::noticeShown,
             onBot = ::openBot,
+            onFile = { message, file, said -> rooms.state.value.open?.let { RoomFiles.save(applicationContext, rooms, it.room, message, file, said) } },
         )
     }
 

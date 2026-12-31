@@ -81,6 +81,8 @@ internal class RoomActions(
     val onNoticeShown: () -> Unit,
     /** Opens a bot's own page, by its profile. */
     val onBot: ((String) -> Unit)? = null,
+    /** Downloads a file that went with a message; the last one is told how that goes. */
+    val onFile: ((RoomMessage, RoomFile, (String) -> Unit) -> Unit)? = null,
 )
 
 /** What the room pane shows: the rooms' state and the open room's unsent text. */
@@ -192,7 +194,7 @@ internal fun RoomPane(
             view == null -> Box(Modifier.padding(padding)) { EmptyState(stringResource(R.string.room_not_found)) }
             messages.isEmpty() && pending.isEmpty() && !view.loading -> Box(Modifier.padding(padding)) { EmptyState(stringResource(R.string.room_empty)) }
             else -> Arriving(view.room.id, here = messages.isNotEmpty() || pending.isNotEmpty(), waiting = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() } }) { LazyColumn(state = list, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize().backdropSource(backdrop)) {
-                items(messages, key = { "m${it.seq}" }, contentType = { "message" }) { RoomMessageItem(it, roster, avatar, mention) }
+                items(messages, key = { "m${it.seq}" }, contentType = { "message" }) { RoomMessageItem(it, roster, avatar, mention, actions.onFile) }
                 items(pending, key = { "p${it.eventId}" }, contentType = { "pending" }) { PendingItem(it, actions) }
                 items(work, key = { "w${it.memberId}" }, contentType = { "work" }) { WorkItem(it, roster, avatar) }
             } }
@@ -296,11 +298,12 @@ private fun FaceRow(name: String, label: String, detail: String? = null, onClick
 }
 
 @Composable
-private fun RoomMessageItem(message: RoomMessage, roster: RoomRoster, avatar: (String) -> ImageBitmap?, onMention: (RoomFace) -> Unit) {
+private fun RoomMessageItem(message: RoomMessage, roster: RoomRoster, avatar: (String) -> ImageBitmap?, onMention: (RoomFace) -> Unit, onFile: ((RoomMessage, RoomFile, (String) -> Unit) -> Unit)?) {
     if (message.mine) {
-        val shown = remember(message, roster) { (listOf(roster.toReader(FileRefs.shown(message.text))) + message.files.map { "📎 $it" }).filter(String::isNotBlank).joinToString("\n") }
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            Box(Modifier.widthIn(max = 320.dp)) { QuestionBubble(shown, maxLines = 12) }
+        val shown = remember(message.text, roster) { roster.toReader(FileRefs.shown(message.text)) }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (shown.isNotBlank()) Box(Modifier.widthIn(max = 320.dp)) { QuestionBubble(shown, maxLines = 12) }
+            RoomFileCards(message, onFile, Modifier.padding(start = 56.dp))
         }
         return
     }
@@ -314,8 +317,18 @@ private fun RoomMessageItem(message: RoomMessage, roster: RoomRoster, avatar: (S
             // Who speaks is the first thing to read in a group.
             SpeakerName(face.name)
             FilesOf(face.profile) { Answer(message.text, writing = false, away = face.profile == null) }
+            RoomFileCards(message, onFile, Modifier.padding(top = 8.dp, end = 28.dp))
         }
     }
+}
+
+/** The files that went with [message], each to be downloaded with a tap. */
+@Composable
+private fun RoomFileCards(message: RoomMessage, onFile: ((RoomMessage, RoomFile, (String) -> Unit) -> Unit)?, modifier: Modifier) {
+    if (message.files.isEmpty()) return
+    // By their place: two files can have one name.
+    val saver: FileSaver? = remember(message, onFile) { onFile?.let { get -> { place, said -> get(message, message.files[place.toInt()], said) } } }
+    CompositionLocalProvider(LocalFileSaver provides saver) { FileCards(message.files.indices.map(Int::toString), modifier) { message.files[it.toInt()].name } }
 }
 
 /** A bot that is about to speak: writing, in a tool, or waiting for its turn. */

@@ -34,6 +34,14 @@ class GroupFilesTest {
     }
 
     @Test
+    fun aFilePutInFromTheDesktopCanBeFetchedAlsoWithoutAWord() {
+        val chats = show(RoomMessage(1, "e1", null, null, "", 1.0, listOf(RoomFile("att_1", "계획.pdf"), RoomFile("att_2", "왜?.txt"))))
+        compose.onNodeWithText("왜?.txt").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertThat(chats.saved).containsExactly("e1:왜?.txt")
+    }
+
+    @Test
     fun nothingABotOfAnotherMachineNamesIsAskedOfThisServer() {
         val chats = show(RoomMessage(1, "e1", "m2", "먼 봇", "여기\nMEDIA:/etc/report.pdf\nMEDIA:/etc/shot.png", 1.0))
         compose.onNodeWithText("/etc", substring = true).assertDoesNotExist()

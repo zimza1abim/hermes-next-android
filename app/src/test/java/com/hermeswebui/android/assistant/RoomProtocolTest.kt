@@ -120,6 +120,7 @@ class RoomProtocolTest {
 
     @Test
     fun `what the user sent along from the Desktop is named, also without a word`() {
+        val plan = RoomFile("att_1", "계획.pdf", "application/pdf")
         val file = """[{"attachment_id":"att_1","kind":"pdf","name":"계획.pdf","mime":"application/pdf","size":3}]"""
         val messages = RoomProtocol.logPage(result(
             """{"events":[
@@ -128,7 +129,10 @@ class RoomProtocolTest {
                 {"room_id":"r","seq":3,"event_id":"e3","kind":"message.user","actor":{"kind":"user"},"payload":{"text":"","attachments":[]}}
             ],"cursor":3}"""
         ), emptyList())!!.events.map { it.message }
-        assertThat(messages.map { it?.let { m -> m.text to m.files } }).containsExactly("봐 줘" to listOf("계획.pdf"), "" to listOf("계획.pdf"), null).inOrder()
+        assertThat(messages.map { it?.let { m -> m.text to m.files } }).containsExactly("봐 줘" to listOf(plan), "" to listOf(plan), null).inOrder()
+        assertThat(RoomProtocol.attachment("r", "e1", "att_1", "nova").toString()).isEqualTo(JSONObject("""{"profile":"nova","room_id":"r","event_id":"e1","attachment_id":"att_1"}""").toString())
+        assertThat(RoomProtocol.attachmentBytes(JSONObject("""{"name":"계획.pdf","data_base64":"JVBERg=="}"""))!!.decodeToString()).isEqualTo("%PDF")
+        assertThat(RoomProtocol.attachmentBytes(JSONObject("""{"data_base64":"??"}"""))).isNull()
     }
 
     @Test
