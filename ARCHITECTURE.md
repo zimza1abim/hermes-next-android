@@ -177,6 +177,11 @@ whose reply was lost is never sent again on its own.
   with a `MathType` that measures and a `MathPen` that draws, so both are tested without a phone. In a sentence only what
   stands over something else is a drawing; the rest is text and wraps.
 - A `$` opens a formula only right before a sign and closes only right after one, and never around two prices.
+- `Diagrams` draws Mermaid and SVG with Pele (`assets/diagrams/pele.js`, the published file, checked by
+  `tools/tests/test_diagram_program.py`) in one web view that is never shown. All it asks for comes by `Shelf`, which
+  has the page and its two scripts and nothing else, so what a bot wrote cannot reach a network. A diagram is handed in
+  as a quoted value and comes back as a picture; it is never put into the page itself. To renew Pele, take the file from
+  npm, and change the version and the hash in that test and both notices.
 - A stored chat holds more than what was said. `AssistantProtocol.history` turns rows Hermes wrote itself
   (`display_kind`) into notices, leaves out what only the model is meant to read, and gives a turn's last answer the
   tools and thoughts of that turn. A notice is never the last question or part of what a call is told.

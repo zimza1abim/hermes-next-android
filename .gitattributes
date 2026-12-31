@@ -1,1 +1,2 @@
 * whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+app/src/main/assets/diagrams/pele.js -whitespace -diff linguist-vendored

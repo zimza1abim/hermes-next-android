@@ -415,6 +415,10 @@
     <string name="callout_important">중요</string>
     <string name="callout_warning">주의</string>
     <string name="callout_caution">경고</string>
+    <string name="diagram">도표</string>
+    <string name="diagram_drawing">도표를 그리는 중</string>
+    <string name="diagram_show_text">코드로 보기</string>
+    <string name="diagram_show">그림으로 보기</string>
     <string name="work_title">한 일</string>
     <string name="work_show">한 일 보기</string>
     <string name="work_so_far">지금까지 %1$s</string>

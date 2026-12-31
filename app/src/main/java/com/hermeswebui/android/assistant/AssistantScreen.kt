@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -800,7 +801,7 @@ internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
             parts.forEachIndexed { position, part ->
                 val shape = bubbleShape(joinsAbove = position > 0, joinsBelow = position < parts.lastIndex)
                 when (val only = blocks[part.first]) {
-                    is AssistantMarkdown.Block.Fence -> CodeBlock(only.code, shape)
+                    is AssistantMarkdown.Block.Fence -> FenceBlock(only.code, shape, writing = writing && part.last == blocks.lastIndex)
                     is AssistantMarkdown.Block.Table -> TableBlock(only, shape, onLinkClick)
                     else -> Column(
                         Modifier.padding(end = 28.dp).clip(shape).background(Ink.Fill).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -922,7 +923,7 @@ private fun QuoteBlock(block: AssistantMarkdown.Block.Quote, onLinkClick: (Strin
         }
         inside.forEach { part ->
             when (part) {
-                is AssistantMarkdown.Block.Fence -> CodeBlock(part.code, BlockShape)
+                is AssistantMarkdown.Block.Fence -> FenceBlock(part.code, BlockShape, writing = false)
                 is AssistantMarkdown.Block.Table -> TableBlock(part, BlockShape, onLinkClick)
                 else -> ProseBlock(part, tail = false, onLinkClick, color = if (callout == null) Ink.Muted else Ink.Text)
             }
@@ -1090,6 +1091,13 @@ private fun TableBlock(block: AssistantMarkdown.Block.Table, shape: Shape, onLin
     }
 }
 
+/** A code block, or the picture it describes once all of it is there. */
+@Composable
+private fun FenceBlock(code: AssistantMarkdown.Code, shape: Shape, writing: Boolean) {
+    val kind = diagramKind(code.language).takeIf { !writing && code.text.isNotBlank() }
+    if (kind == null) CodeBlock(code, shape) else DiagramBlock(kind, code.text, shape) { CodeBlock(code, shape) }
+}
+
 /** Code as an editor pane: the language and a copy button, line numbers, and tinted tokens. */
 @Composable
 private fun CodeBlock(code: AssistantMarkdown.Code, shape: Shape) {
@@ -1110,7 +1118,7 @@ private fun CodeBlock(code: AssistantMarkdown.Code, shape: Shape) {
     val numbers = remember(lines) { (1..lines).joinToString("\n") }
     val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, lineHeight = 21.sp)
     Column(Modifier.fillMaxWidth().clip(shape).background(editor.back)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        DisableSelection { Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(code.language.ifEmpty { "code" }, style = InkType.Meta.copy(color = editor.dim, fontWeight = FontWeight.Medium), maxLines = 1, modifier = Modifier.weight(1f))
             Row(
                 Modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) {
@@ -1122,7 +1130,7 @@ private fun CodeBlock(code: AssistantMarkdown.Code, shape: Shape) {
                 Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, null, tint = editor.dim, modifier = Modifier.size(14.dp))
                 Text(stringResource(if (copied) R.string.assistant_copied else R.string.assistant_copy), fontSize = 12.sp, color = editor.dim, modifier = Modifier.padding(start = 5.dp))
             }
-        }
+        } }
         Row(Modifier.padding(top = 4.dp, bottom = 14.dp)) {
             if (lines > 1) Text(numbers, style = mono.copy(color = editor.gutter, textAlign = TextAlign.End), modifier = Modifier.padding(start = 16.dp, end = 12.dp))
             Text(tinted, style = mono.copy(color = editor.text), softWrap = false,

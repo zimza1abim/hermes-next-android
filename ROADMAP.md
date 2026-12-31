@@ -58,3 +58,5 @@ Nothing open.
 | UX-019 | 2026-12-31 | Native chats | Formulas are drawn (`MathTex`, `MathLayout`), as the server tells bots they are; before, their source was shown. |
 | UX-020 | 2026-12-31 | Native chats | Notes, links named at the end, callouts and lists or code inside a quote are drawn; a thought or a search tool's marks that slip into an answer are left out. |
 | UX-021 | 2026-12-31 | Groups | Files put into a group from the Desktop can be downloaded. |
+| UX-022 | 2026-12-31 | Native chats | Diagrams bots write as text (Mermaid, SVG) are drawn, by the program the official app uses (`Diagrams`); what cannot be drawn stays code. |
+| BUG-082 | 2026-12-31 | Native chats | Two quick taps on a button inside an answer selected its label instead; buttons there are no longer part of the text that can be selected. |
