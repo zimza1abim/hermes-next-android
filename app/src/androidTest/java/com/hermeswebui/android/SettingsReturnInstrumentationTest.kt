@@ -10,6 +10,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.google.common.truth.Truth.assertThat
 import com.hermeswebui.android.assistant.ChatActivity
 import com.hermeswebui.android.assistant.NativeHome
@@ -67,6 +69,12 @@ class SettingsReturnInstrumentationTest {
 
     private fun openSettings() = ActivityScenario.launch<MainActivity>(AppShortcuts.settingsIntent(context).putExtra(AppShortcuts.EXTRA_FROM_CHATS, true))
 
+    private fun resumed(): Activity? {
+        var found: Activity? = null
+        instrumentation.runOnMainSync { found = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull() }
+        return found
+    }
+
     private fun settingsShown() = compose.onAllNodesWithText(context.getString(R.string.settings_theme_title)).fetchSemanticsNodes().isNotEmpty()
 
     @Test
@@ -90,6 +98,8 @@ class SettingsReturnInstrumentationTest {
         try {
             instrumentation.runOnMainSync { chats.startActivity(AppShortcuts.settingsIntent(chats).putExtra(AppShortcuts.EXTRA_FROM_CHATS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             compose.waitUntil(10_000) { chats.lifecycle.currentState == Lifecycle.State.CREATED && settingsShown() }
+            // A key goes to the window that has the focus; on a slow phone Settings is drawn before it has it.
+            compose.waitUntil(10_000) { resumed()?.hasWindowFocus() == true }
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             compose.waitUntil(5_000) { chats.lifecycle.currentState == Lifecycle.State.RESUMED }
             assertThat(started).isEmpty()

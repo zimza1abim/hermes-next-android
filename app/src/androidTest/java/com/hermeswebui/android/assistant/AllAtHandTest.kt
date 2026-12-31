@@ -26,7 +26,10 @@ import org.junit.Test
 
 /** What is done with a finger: pulling a list, going back, a menu in a call, one model out of hundreds. Nothing here has a server. */
 class AllAtHandTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val animations = AnimationsOn()
+
+    @get:Rule(order = 1)
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private fun text(id: Int) = compose.activity.getString(id)

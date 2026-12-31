@@ -1,6 +1,5 @@
 package com.hermeswebui.android.assistant
 
-import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -11,38 +10,22 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.hermeswebui.android.R
-import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 /** Home puts the conversation's edge away and brings the whole list to its top. The bots and chats here are made up; there is no server. */
 class HomeMotionTest {
-    @get:Rule
+    @get:Rule(order = 0)
+    val animations = AnimationsOn()
+
+    @get:Rule(order = 1)
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val chats = MadeUpChats()
-    private var scale = ""
-
-    private fun shell(command: String) = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        .let { ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { out -> out.readText().trim() } }
-
-    /** On a phone without animations nothing moves, as it should; the test emulators are such phones. */
-    @Before
-    fun animationsOn() {
-        scale = shell("settings get global animator_duration_scale")
-        shell("settings put global animator_duration_scale 1")
-    }
-
-    @After
-    fun animationsAsTheyWere() {
-        shell(if (scale == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $scale")
-    }
 
     private fun show() {
         compose.setContent { chats.Screen() }
