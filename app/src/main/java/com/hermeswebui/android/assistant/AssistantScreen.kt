@@ -87,6 +87,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -697,6 +698,7 @@ private fun HistoryItem(row: HistoryRow) {
             Answer(row.text, writing = false)
             Row(Modifier.padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 row.at?.let { ClockLabel(it) }
+                if (row.text.isNotEmpty()) CopyIcon(row.text)
                 WorkDone(row.work)
             }
         }
@@ -769,10 +771,12 @@ internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
     val resources = LocalResources.current
     val saver = LocalFileSaver.current
     val context = LocalContext.current
-    val openUrl: (String) -> Unit = remember(uriHandler, resources, saver, blocks) {
+    // Looked at when a link is tapped. As a key it would make every word that arrives draw the whole answer again.
+    val latestBlocks by rememberUpdatedState(blocks)
+    val openUrl: (String) -> Unit = remember(uriHandler, resources, saver) {
         click@{ url ->
             if (url.startsWith(AssistantMarkdown.NOTE_LINK)) {
-                note = blocks.firstNotNullOfOrNull { block -> (block as? AssistantMarkdown.Block.Note)?.takeIf { it.label == url.removePrefix(AssistantMarkdown.NOTE_LINK) } }
+                note = latestBlocks.firstNotNullOfOrNull { block -> (block as? AssistantMarkdown.Block.Note)?.takeIf { it.label == url.removePrefix(AssistantMarkdown.NOTE_LINK) } }
                 return@click
             }
             val file = if (AssistantMarkdown.isSafeWebUrl(url)) null else AssistantMedia.linkedFile(url)
@@ -920,7 +924,7 @@ private fun QuoteBlock(block: AssistantMarkdown.Block.Quote, onLinkClick: (Strin
     Column(Modifier.fillMaxWidth().drawBehind { drawRoundRect(bar, size = Size(3.dp.toPx(), size.height), cornerRadius = CornerRadius(1.5.dp.toPx())) }.padding(start = 15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (callout != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(callout.second, null, tint = bar, modifier = Modifier.size(18.dp))
-            Text(stringResource(callout.first), style = InkType.Label.copy(color = bar, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 6.dp))
+            Text(stringResource(callout.first), style = InkType.Label.copy(color = Ink.Strong, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 6.dp))
         }
         inside.forEach { part ->
             when (part) {
@@ -1327,7 +1331,7 @@ internal fun Footer(
     var tray by remember { mutableStateOf(false) }
     Column(modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp, top = 6.dp)) {
         Banner(state.link, actions)
-        if (photos.isNotEmpty() || preparing > 0) Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.Bottom) {
+        if (photos.isNotEmpty() || preparing > 0) Row(Modifier.padding(bottom = 10.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.Bottom) {
             photos.forEach { id ->
                 Box(Modifier.size(88.dp)) {
                     Box(Modifier.align(Alignment.BottomStart)) {
@@ -1782,7 +1786,7 @@ internal fun Banner(link: AssistantLink, onOpenApp: () -> Unit, onRetry: () -> U
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PillButton(spec.button, filled = true, onClick = action)
+            PillButton(spec.button, filled = spec.filled, onClick = action)
             PillButton(
                 label = stringResource(if (copied) R.string.assistant_copied else R.string.assistant_banner_copy_diagnostics),
                 filled = false,

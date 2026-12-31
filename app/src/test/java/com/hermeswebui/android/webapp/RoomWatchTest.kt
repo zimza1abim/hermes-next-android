@@ -168,4 +168,21 @@ class RoomWatchTest {
         assertThat(calls).isEmpty()
         assertThat(watch.saved()).isEmpty()
     }
+
+    @Test
+    fun `a group nobody ever opened goes on from what was told of it`() {
+        watch.connected()
+        answer(rooms("a" to 6))
+        tick()
+        watch.changed(setOf("a"))
+        tick()
+        answer(log(7, said(7, "둘")))
+        watch.clear()
+        told.clear()
+        watch.connected()
+        answer(rooms("a" to 8))
+        tick()
+        answer(log(8, said(8, "셋")))
+        assertThat(told.map { it.seq }).containsExactly(8L)
+    }
 }

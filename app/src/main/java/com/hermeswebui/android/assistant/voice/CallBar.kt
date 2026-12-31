@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.AssistantController
 import com.hermeswebui.android.assistant.InkType
 import com.hermeswebui.android.assistant.Motion
 import com.hermeswebui.android.assistant.rememberCalmMotion
@@ -77,9 +78,10 @@ fun CallBar(controller: LiveController, state: VoiceState) {
     val shape = RoundedCornerShape(CallTokens.BarRadius)
     val animator = remember { AuraAnimator() }
     val mood = AuraMoods.moodOf(state, interruptedRecently = false)
-    LaunchedEffect(mood) { animator.go(mood, calm = VoiceTokens.calmMotion(context)) }
+    val calm = rememberCalmMotion()
+    LaunchedEffect(mood, calm) { animator.go(mood, calm) }
     val frame = rememberCallFrame(
-        controller.signals, animator, calm = false,
+        controller.signals, animator, calm,
         detail = { 2f }, heightMap = { 0.18f + 0.24f * it },
     )
     val strings = rememberStringResolver()
@@ -112,7 +114,10 @@ fun CallBar(controller: LiveController, state: VoiceState) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(CallTokens.BarGap),
         ) {
-            AvatarDot(avatar = null, size = CallTokens.BarAvatar, seed = state.botName)
+            val chats = remember { AssistantController.obtainChats(context.applicationContext) }
+            val avatars by chats.avatars.collectAsState()
+            val face = state.botName ?: chats.state.collectAsState().value.profiles.firstOrNull { it.own }?.name
+            AvatarDot(avatar = face?.let { avatars[chats.avatarKey(it)] }, size = CallTokens.BarAvatar, seed = state.botName)
             Row(
                 Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,

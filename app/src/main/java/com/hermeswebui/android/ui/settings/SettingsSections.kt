@@ -88,7 +88,7 @@ internal fun UpdatesSettingsSection(
                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                             checkedTrackColor = primaryColor,
                             uncheckedThumbColor = onSurfaceVariant,
-                            uncheckedTrackColor = surfaceVariant
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                         )
                     )
                 },
@@ -119,7 +119,7 @@ internal fun UpdatesSettingsSection(
                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                             checkedTrackColor = primaryColor,
                             uncheckedThumbColor = onSurfaceVariant,
-                            uncheckedTrackColor = surfaceVariant
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                         )
                     )
                 },
@@ -154,7 +154,8 @@ internal fun UpdatesSettingsSection(
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (appUpdateInstallReady) Color(0xFFC62828) else Color(0xFF2E7D32),
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            // The two grounds are the same in every theme, and so is what is written on them.
+                            contentColor = Color.White
                         )
                     ) {
                         Text(primaryActionLabel)
@@ -374,7 +375,7 @@ private fun WebappSwitchRow(
                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                         checkedTrackColor = MaterialTheme.colorScheme.primary,
                         uncheckedThumbColor = onSurfaceVariant,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                     )
                 )
             }

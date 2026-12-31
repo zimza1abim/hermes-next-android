@@ -653,9 +653,17 @@ class AssistantController private constructor(private val context: Context, priv
     private fun syncRunning() {
         val rows = chats.value
         if (rows.isEmpty()) return
+        // Every word of an answer comes by here; the list only changes when a chat begins or ends being written in.
+        val running = runningIds()
+        if (rows === syncedRows && running == syncedRunning) return
+        syncedRunning = running
         val next = decorate(rows)
         if (next != rows) chats.value = next
+        syncedRows = chats.value
     }
+
+    private var syncedRows: List<ChatRow>? = null
+    private var syncedRunning: Set<String> = emptySet()
 
     /*
      * The server's preview of a chat is the head of its first question and never changes. The list shows
@@ -841,11 +849,17 @@ class AssistantController private constructor(private val context: Context, priv
             shedding = true
             context.registerComponentCallbacks(object : android.content.ComponentCallbacks2 {
                 override fun onTrimMemory(level: Int) {
-                    pictureBytesKept(level)?.let(pictures::trimToSize)
+                    pictureBytesKept(level)?.let { bytes ->
+                        pictures.trimToSize(bytes)
+                        Diagrams.shed(bytes / 2)
+                    }
                 }
                 override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
                 @Deprecated("Deprecated in Java")
-                override fun onLowMemory() = pictures.evictAll()
+                override fun onLowMemory() {
+                    pictures.evictAll()
+                    Diagrams.shed(0)
+                }
             })
         }
 

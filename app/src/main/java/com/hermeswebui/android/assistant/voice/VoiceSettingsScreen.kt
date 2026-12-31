@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,7 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -81,9 +85,9 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
             var notice by remember { mutableStateOf<String?>(null) }
             val assistant = remember { AssistantController.obtainChats(applicationContext) }
             val chatState by assistant.state.collectAsState()
-            val bots = remember(chatState.profiles) {
-                chatState.profiles.mapNotNull { it.name.takeIf { name -> name.isNotBlank() } }
-            }
+            // Each by the name it goes by; its settings are kept under its profile.
+            val bots = remember(chatState.profiles) { chatState.profiles.filter { it.name.isNotBlank() } }
+            fun nameOf(bot: String) = bots.firstOrNull { it.name == bot }?.title?.takeIf { it.isNotBlank() } ?: bot
             var editingBot by remember { mutableStateOf<String?>(null) }
             var playing by remember { mutableStateOf(false) }
 
@@ -125,7 +129,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                 val next = if (bot == null) settings.copy(persona = settings.persona.copy(preset = preset)) else {
                     val voice = settings.pickedFor(bot)
                     settings.copy(perBot = settings.perBot + (bot to
-                        BotVoice(voice, Persona(preset, settings.persona.warmth, settings.persona.custom))))
+                        BotVoice(voice, settings.personaFor(bot).copy(preset = preset))))
                 }
                 save(next)
                 previewCurrent(next)
@@ -136,6 +140,12 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                     preview.stop()
                     playing = false
                     finish()
+                }
+                // Under the title, where it is seen wherever the long page stands.
+                notice?.let { message ->
+                    LaunchedEffect(message) { kotlinx.coroutines.delay(6_000); notice = null }
+                    Text(message, style = InkType.Label.copy(color = Ink.Text), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)
+                        .clip(BlockShape).background(Ink.FillStrong).padding(horizontal = 16.dp, vertical = 11.dp).semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 LazyColumn(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -181,6 +191,10 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                                         key.clear()
                                         masked = null
                                         editingKey = true
+                                    }
+                                    if (masked != null) Chip(stringResource(R.string.voice_settings_key_keep)) {
+                                        draftKey = ""
+                                        editingKey = false
                                     }
                                 }
                             }
@@ -271,7 +285,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                     item {
                         Card {
                             SectionTitle(stringResource(R.string.voice_settings_tone_title), stringResource(R.string.voice_settings_tone_subtitle))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PersonaPreset.entries.forEach { preset ->
                                     Chip(preset.label, primary = settings.personaFor(editingBot).preset == preset) {
                                         pickPreset(preset)
@@ -298,8 +312,12 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                             )
                             if (settings.personaFor(editingBot).preset == PersonaPreset.CUSTOM) {
                                 OutlinedTextField(
-                                    value = settings.persona.custom,
-                                    onValueChange = { text -> save(settings.copy(persona = settings.persona.copy(custom = text))) },
+                                    value = settings.personaFor(editingBot).custom,
+                                    onValueChange = { text ->
+                                        val bot = editingBot
+                                        val persona = settings.personaFor(bot).copy(custom = text)
+                                        save(if (bot == null) settings.copy(persona = persona) else settings.copy(perBot = settings.perBot + (bot to BotVoice(settings.pickedFor(bot), persona))))
+                                    },
                                     label = { Text(stringResource(R.string.voice_settings_tone_custom_hint)) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -312,12 +330,12 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                             Card {
                                 SectionTitle(
                                     stringResource(R.string.voice_settings_per_bot_title),
-                                    if (editingBot == null) stringResource(R.string.voice_settings_per_bot_all) else stringResource(R.string.voice_settings_per_bot_only, editingBot!!),
+                                    if (editingBot == null) stringResource(R.string.voice_settings_per_bot_all) else stringResource(R.string.voice_settings_per_bot_only, nameOf(editingBot!!)),
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                                     Chip(stringResource(R.string.assistant_effort_default), primary = editingBot == null) { editingBot = null }
-                                    bots.take(4).forEach { bot ->
-                                        Chip(bot, primary = editingBot == bot) { editingBot = bot }
+                                    bots.forEach { bot ->
+                                        Chip(nameOf(bot.name), primary = editingBot == bot.name) { editingBot = bot.name }
                                     }
                                 }
                                 if (editingBot != null) {
@@ -368,9 +386,6 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                     }
                     voices(Voice.COMMON, chosen, ::pickVoice)
 
-                    notice?.let { message ->
-                        item { Text(message, style = InkType.Label, color = Ink.Text) }
-                    }
                     item { Spacer(Modifier.height(24.dp)) }
                 }
             }

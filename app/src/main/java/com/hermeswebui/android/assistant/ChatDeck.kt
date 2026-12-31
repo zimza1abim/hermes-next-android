@@ -241,7 +241,8 @@ internal fun ChatDeck(
                     )
                     .then(if (covered || (open && !resumable)) Modifier.clearAndSetSemantics { } else Modifier),
             ) {
-                CompositionLocalProvider(LocalDeckMoving provides moving) { card() }
+                // Aside, only its edge is there: a screen reader gets the way back to it, not everything in it.
+                Box(if (open) Modifier.clearAndSetSemantics { } else Modifier) { CompositionLocalProvider(LocalDeckMoving provides moving) { card() } }
                 val press = remember { MutableInteractionSource() }
                 // The edge's line stays while the card leaves; only what can be brought back answers a tap.
                 if (open) Box(

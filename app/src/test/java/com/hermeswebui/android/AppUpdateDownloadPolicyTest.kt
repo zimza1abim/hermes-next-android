@@ -45,4 +45,25 @@ class AppUpdateDownloadPolicyTest {
         assertThat(AppUpdateDownloadPolicy.isTrustedApkDownloadUrl("https://github.com/x/malware.sh")).isFalse()
         assertThat(AppUpdateDownloadPolicy.isTrustedApkDownloadUrl(null)).isFalse()
     }
+
+    private val page = "https://github.com/owner/repo/releases/latest"
+
+    @Test
+    fun `only a release of this app is fetched, whoever asks`() {
+        fun own(url: String?) = AppUpdateDownloadPolicy.isOwnRelease(url, page)
+        assertThat(own("https://github.com/owner/repo/releases/download/v1.2.4/hermes-next-v1.2.4-github.apk")).isTrue()
+        listOf(
+            "https://github.com/evil/repo/releases/download/v1/hermes.apk", "https://github.com/owner/repo2/releases/download/v1/hermes.apk",
+            "https://github.com/owner/repo/releases/download/../../../evil/repo/releases/download/v1/a.apk", "https://github.com/owner/repo/releases/download/%2e%2e/a.apk",
+            "https://github.com/owner/repo/raw/main/a.apk", "https://objects.githubusercontent.com/a.apk", "https://github.com/owner/repo/releases/download/v1/a.apk?x=.apk", null,
+        ).forEach { assertThat(own(it)).isFalse() }
+        assertThat(AppUpdateDownloadPolicy.isOwnRelease("https://github.com/owner/repo/releases/download/v1/a.apk", "")).isFalse()
+    }
+
+    @Test
+    fun `an update is saved under a name, not a path`() {
+        assertThat(AppUpdateDownloadPolicy.safeFileName(" hermes.apk ")).isEqualTo("hermes.apk")
+        assertThat(AppUpdateDownloadPolicy.safeFileName("../../databases/x.apk")).isEqualTo("x.apk")
+        listOf("..apk", ".apk", "hermes.txt", "", null).forEach { assertThat(AppUpdateDownloadPolicy.safeFileName(it)).isNull() }
+    }
 }

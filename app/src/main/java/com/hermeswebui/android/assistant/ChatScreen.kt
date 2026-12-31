@@ -120,6 +120,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -226,8 +227,13 @@ internal fun ChatScreen(
     val mentions = remember(state.profiles, view.avatars) {
         state.profiles.takeIf { it.isNotEmpty() }?.let { MentionBook(RoomRoster.ofServer(it)) { name -> view.avatars[view.avatarKey(name)] } }
     }
+    // The same functions from word to word and from key to key: a new one would draw every message again.
+    val latestActions by rememberUpdatedState(botActions)
+    val botPage = botRow?.name ?: state.profile
+    val openBotPage: () -> Unit = remember(botPage) { { latestActions.onOpen(botPage) } }
+    val avatarOf: (String) -> ImageBitmap? = remember(view.avatars) { { name -> view.avatars[view.avatarKey(name)] } }
     CompositionLocalProvider(
-        LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides { botActions.onOpen(botRow?.name ?: state.profile) }, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile, LocalBotFiles provides actions.botFiles,
+        LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides openBotPage, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile, LocalBotFiles provides actions.botFiles,
     ) {
         BackHandler {
             when (view.pane) {
@@ -283,7 +289,7 @@ internal fun ChatScreen(
             },
             card = {
                 if (group) RoomPane(
-                    lastRoom, state.profiles, avatar = { view.avatars[view.avatarKey(it)] },
+                    lastRoom, state.profiles, avatar = avatarOf,
                     pinned = view.chats.any { it.kind == ChatKind.ROOM && it.pinned && it.id == lastRoom.state.open?.room?.id },
                     onPin = { pinned -> view.chats.firstOrNull { it.kind == ChatKind.ROOM && it.id == lastRoom.state.open?.room?.id }?.let { chats.onPin(it, pinned) } },
                 )
@@ -292,7 +298,7 @@ internal fun ChatScreen(
         ) }
         MenuLayer(menuPane) { page ->
             Column(Modifier.fillMaxSize().background(Ink.Canvas).statusBarsPadding().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-                MenuPanes(page, menu, menuActions, BotPageModel(botView, state.profiles) { view.avatars[view.avatarKey(it)] }, botActions, work)
+                MenuPanes(page, menu, menuActions, BotPageModel(botView, state.profiles, avatarOf), botActions, work)
             }
         }
     }
@@ -618,11 +624,18 @@ private fun BotStrip(
                     val step by animateFloatAsState(aside, if (calm) snap() else Motion.glide(), label = "aside")
                     val press = remember { MutableInteractionSource() }
                     val scale = pressScale(press)
+                    val running = stringResource(R.string.chat_state_running)
+                    val unread = stringResource(R.string.chat_state_unread)
                     val lift by animateFloatAsState(if (lifted) 1.12f else 1f, Motion.touch(), label = "lift")
                     Column(
                         Modifier.zIndex(if (lifted || index == settling) 1f else 0f).width(cellWidth)
                             .selectable(selected, press, indication = null, role = Role.Tab) { onPick(bot.tab) }
                             .semantics {
+                                when (bot.pulse) {
+                                    BotPulse.RUNNING -> stateDescription = running
+                                    BotPulse.UNREAD -> stateDescription = unread
+                                    BotPulse.QUIET -> Unit
+                                }
                                 customActions = buildList {
                                     add(CustomAccessibilityAction(settings) { onSettings(bot.tab); true })
                                     fun move(label: String, to: Int) = add(CustomAccessibilityAction(label) { onArrange(moved(latest.map { it.tab }, place, to)); true })
@@ -1061,13 +1074,17 @@ private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, open: Boolean, seed: 
     val haptics = LocalHapticFeedback.current
     val strings = rememberStringResolver()
     val ground = animateColorAsState(if (open) Ink.FillStrong else Ink.FillStrong.copy(alpha = 0f), Motion.quick(), label = "open")
+    val running = stringResource(R.string.chat_state_running)
+    val unread = stringResource(R.string.chat_state_unread)
     Row(
         Modifier.fillMaxWidth().clip(BlockShape).drawBehind { drawRect(ground.value) }
             .combinedClickable(
                 onClick = onClick,
-                onLongClickLabel = if (onLongClick != null) stringResource(R.string.chat_row_long_click_label) else null,
+                onLongClickLabel = if (onLongClick != null) stringResource(if (row.kind == ChatKind.ROOM) R.string.chat_row_long_click_group_label else R.string.chat_row_long_click_label) else null,
                 onLongClick = onLongClick?.let { act -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); act() } },
             )
+            // Dots and bold letters say it to the eye.
+            .semantics { if (row.running) stateDescription = running else if (row.unread) stateDescription = unread }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

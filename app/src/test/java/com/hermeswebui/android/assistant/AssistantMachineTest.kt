@@ -1236,4 +1236,114 @@ class AssistantMachineTest {
         assertThat(count("session.redirect")).isEqualTo(0)
         assertThat(state.turns.last().status).isEqualTo(TurnStatus.QUEUED)
     }
+
+    /** An earlier chat is open, its socket dropped and came back, and the server could not open the chat again for now. */
+    private fun chatNotOpened() {
+        connect()
+        feed(AssistantInput.OpenChat("stored-1", "chat"))
+        feed(reply("session.resume") { copy(errorCode = 5000, errorMessage = "busy") })
+        assertThat(state.runtimeId).isNull()
+        assertThat(state.storedId).isEqualTo("stored-1")
+    }
+
+    @Test
+    fun `a question after a chat could not be opened tries once more, and is not left waiting`() {
+        chatNotOpened()
+        ask("질문", "q1")
+        assertThat(sent.count { it.optString("method") == "session.resume" }).isEqualTo(2)
+        feed(reply("session.resume") { copy(errorCode = 5000, errorMessage = "busy") })
+        // Not again and again on its own: the question says so, and can be asked again.
+        assertThat(sent.count { it.optString("method") == "session.resume" }).isEqualTo(2)
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.FAILED)
+        assertThat(state.busy).isFalse()
+        feed(AssistantInput.Again("q1", "q2"))
+        feed(reply("session.resume") { copy(sessionId = "live-9", storedId = "stored-1", running = false, history = listOf(HistoryRow(HistoryRole.USER, "예전 질문"))) })
+        assertThat(lastCall("prompt.submit").getJSONObject("params").getString("text")).isEqualTo("질문")
+        assertThat(state.history.map { it.text }).containsExactly("예전 질문")
+    }
+
+    @Test
+    fun `retry opens a chat that could not be opened, also while the socket is fine`() {
+        chatNotOpened()
+        feed(AssistantInput.Retry)
+        assertThat(state.opening).isTrue()
+        assertThat(sent.count { it.optString("method") == "session.resume" }).isEqualTo(2)
+    }
+
+    private fun kept(running: Boolean, vararg rows: String) = AssistantProtocol.parse(
+        """{"jsonrpc":"2.0","id":${lastCall("session.resume").getInt("id")},"result":{"session_id":"live-2","stored_session_id":"stored-1","running":$running,"messages":[${rows.joinToString(",")}]}}""",
+    )!!
+
+    private val firstRound = arrayOf("""{"role":"user","text":"첫 질문"}""", """{"role":"assistant","text":"첫 답"}""")
+
+    /** The second question left the phone, and the socket dropped before the server said it has it. */
+    private fun secondQuestionUnconfirmed() {
+        connect(authority = false)
+        ask("첫 질문", "q1")
+        created()
+        live(event("message.start", 1), event("message.complete", 2, """{"status":"complete","text":"첫 답"}"""))
+        ask("둘째 질문", "q2")
+        feed(AssistantInput.Closed(gen()))
+        assertThat(state.turns.last().status).isEqualTo(TurnStatus.UNKNOWN)
+        reconnect(authority = false)
+    }
+
+    @Test
+    fun `the answer to a question whose receipt was lost is still this phone's`() {
+        secondQuestionUnconfirmed()
+        feed(frame(kept(running = true, *firstRound, """{"role":"user","text":"둘째 질문"}""")))
+        assertThat(state.turns.last().status).isEqualTo(TurnStatus.STREAMING)
+        assertThat(state.turns.last().error).isNull()
+    }
+
+    @Test
+    fun `a question of another device is not taken for the one whose receipt was lost`() {
+        secondQuestionUnconfirmed()
+        feed(frame(kept(running = true, *firstRound, """{"role":"user","text":"남의 질문"}""")))
+        assertThat(state.turns.last().error).isEqualTo("다른 기기에서 대화가 진행 중이에요")
+    }
+
+    @Test
+    fun `a question that arrived and got no answer is not called unsent`() {
+        secondQuestionUnconfirmed()
+        feed(frame(kept(running = false, *firstRound, """{"role":"user","text":"둘째 질문"}""")))
+        assertThat(state.turns.last().error).isEqualTo("답변을 받지 못했어요")
+    }
+
+    @Test
+    fun `with another server nothing of the one before is left, and its socket is closed`() {
+        connect()
+        ask()
+        created()
+        val before = gen()
+        effects.clear()
+        feed(AssistantInput.ServerChanged)
+        assertThat(effects).contains(AssistantEffect.Close(before))
+        assertThat(state.storedId).isNull()
+        assertThat(state.runtimeId).isNull()
+        assertThat(state.turns).isEmpty()
+        // On screen, it goes on with the new one; what still comes from the old one is nobody's.
+        assertThat(effects.filterIsInstance<AssistantEffect.Mint>().single().gen).isGreaterThan(before)
+        feed(AssistantInput.Received(before, AssistantFrame.Ready(true)))
+        assertThat(state.link).isInstanceOf(AssistantLink.Minting::class.java)
+    }
+
+    @Test
+    fun `the server's own bot is asked about once its name is known, and nothing waits for that`() {
+        connect()
+        ask("질문", "q1")
+        feed(AssistantInput.RefreshSoul(null))
+        assertThat(sent.map { it.optString("method") }).containsAtLeast("profiles.list", "session.create")
+        assertThat(state.reading).isTrue()
+        feed(reply("profiles.list") { copy(profiles = listOf(ProfileRow("main", "메인", own = true, hasAvatar = false))) })
+        assertThat(lastCall("profiles.describe").getJSONObject("params").getString("name")).isEqualTo("main")
+    }
+
+    @Test
+    fun `without a list of bots nobody waits for what they are`() {
+        connect()
+        feed(AssistantInput.RefreshSoul(null))
+        feed(reply("profiles.list") { copy(errorCode = 1, errorMessage = "no") })
+        assertThat(state.reading).isFalse()
+    }
 }

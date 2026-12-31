@@ -251,10 +251,11 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
                         items(view.archived.rows, key = { "${it.profile}/${it.id}" }) { row ->
                             val strings = rememberStringResolver()
                             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                                BotAvatar(null, 46.dp, seed = row.profile?.takeUnless { row.defaultProfile })
+                                val owner = bot.bots.firstOrNull { if (row.profile == null) it.own else it.name == row.profile }
+                                BotAvatar((row.profile ?: owner?.name)?.let(bot.avatar), 46.dp, seed = row.profile?.takeUnless { row.defaultProfile })
                                 Column(Modifier.padding(start = 14.dp).weight(1f)) {
                                     Text(row.title ?: stringResource(R.string.chat_untitled), style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(listOfNotNull(row.profile?.let { "@$it" }, row.lastActiveAt?.let { ago(it, strings) }).joinToString(" · "), style = InkType.Label, maxLines = 1)
+                                    Text(listOfNotNull(row.profile?.let { owner?.title ?: it }, row.lastActiveAt?.let { ago(it, strings) }).joinToString(" · "), style = InkType.Label, maxLines = 1)
                                 }
                                 Box(Modifier.padding(start = 10.dp)) { RowPill(stringResource(R.string.menu_archive_unarchive)) { actions.onUnarchive(row) } }
                             }

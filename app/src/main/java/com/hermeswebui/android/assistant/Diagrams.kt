@@ -66,6 +66,12 @@ internal object Diagrams {
     private var ready = false
     private val rest = Runnable { if (waiting.isEmpty()) close() }
 
+    /** Out of sight, at most [bytes] of what was drawn are kept, and the page goes. */
+    fun shed(bytes: Int) {
+        kept.trimToSize(bytes)
+        if (waiting.isEmpty()) close()
+    }
+
     fun drawn(kind: String, text: String, look: Look): Drawing? = kept.get(Key(kind, text, look))
 
     /** Draws [text]; [done] gets the picture, or null when it is no diagram that can be drawn. Returns a way to call it off. */

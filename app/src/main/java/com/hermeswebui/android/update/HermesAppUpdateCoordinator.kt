@@ -120,8 +120,8 @@ class HermesAppUpdateCoordinator(
             "play" -> checkPlayAppUpdate(force)
             else -> {
                 if (force) {
-                    viewModel.setAppUpdateStatus("This build does not have an update provider.")
-                    Toast.makeText(context, "No update provider for this build", Toast.LENGTH_SHORT).show()
+                    viewModel.setAppUpdateStatus(context.getString(R.string.update_no_provider))
+                    Toast.makeText(context, context.getString(R.string.update_no_provider), Toast.LENGTH_SHORT).show()
                 }
             }
         }

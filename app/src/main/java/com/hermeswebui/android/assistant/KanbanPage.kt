@@ -26,6 +26,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
@@ -202,7 +203,7 @@ private fun CardRow(card: KanbanCard, saving: Boolean, people: KanbanPeople, onA
             if (card.assignee != null) Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
                 BotAvatar(people.avatar(card.assignee), 24.dp, seed = people.seed(card.assignee), working = card.column == KanbanColumn.RUNNING)
                 Text(people.name(card.assignee), style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 7.dp))
-            } else Text(stringResource(R.string.kanban_nobody), style = InkType.Label.copy(color = Ink.Faint), modifier = Modifier.weight(1f, fill = false))
+            } else Text(stringResource(R.string.kanban_nobody), style = InkType.Label, modifier = Modifier.weight(1f, fill = false))
             card.runningSince?.let { Text(stringResource(R.string.kanban_running_for, elapsed(it)), style = InkType.Meta) }
             if (card.priority != 0) Fact(Icons.Rounded.Flag, "${card.priority}")
             if (card.parts > 0) Fact(Icons.Rounded.Check, "${card.done}/${card.parts}")
@@ -233,7 +234,7 @@ private fun MoveSheet(card: KanbanCard, onDismiss: () -> Unit, onMove: (KanbanCo
         var note by rememberSaveable { mutableStateOf("") }
         InkDialog(onDismiss) {
             Text(stringResource(R.string.kanban_move_to, stringResource(kanbanColumnName(to))), style = InkType.Title)
-            Field(note, { note = it.take(4_000) }, stringResource(if (to == KanbanColumn.BLOCKED) R.string.kanban_note_blocked else R.string.kanban_note_done), lines = 5)
+            Field(note, { note = it.take(4_000) }, stringResource(when (to) { KanbanColumn.BLOCKED -> R.string.kanban_note_blocked; KanbanColumn.REVIEW -> R.string.kanban_note_review; else -> R.string.kanban_note_done }), lines = 5)
             DialogButtons(stringResource(R.string.kanban_move), true, onDismiss) { onMove(to, note) }
         }
         return
@@ -241,7 +242,8 @@ private fun MoveSheet(card: KanbanCard, onDismiss: () -> Unit, onMove: (KanbanCo
     InkSheet(onDismiss) {
         Text(card.title, style = InkType.Title, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
         Text(stringResource(R.string.kanban_move_from, stringResource(kanbanColumnName(card.column))), style = InkType.Label, modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 12.dp))
-        InkGroup { card.column.moves.forEach { to -> InkRow(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(kanbanColumnName(to)), onClick = { if (to == KanbanColumn.DONE || to == KanbanColumn.BLOCKED || to == KanbanColumn.REVIEW) noting = to else onMove(to, "") }) } }
+        // On its side a phone is too low for all of them.
+        InkGroup(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { card.column.moves.forEach { to -> InkRow(Icons.AutoMirrored.Rounded.ArrowForward, stringResource(kanbanColumnName(to)), onClick = { if (to == KanbanColumn.DONE || to == KanbanColumn.BLOCKED || to == KanbanColumn.REVIEW) noting = to else onMove(to, "") }) } }
     }
 }
 

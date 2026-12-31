@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
  */
 internal object AssistantMarkdown {
     private val HEADING = Regex("^#{1,6}\\s+")
+    private val HEADING_END = Regex("\\s+#+$")
     private val BULLET = Regex("^(\\s*)[-*+•]\\s+")
     private val NAME = Regex("[a-z0-9_]+")
     private val TASK = Regex("^\\[([ xX])]\\s+")
@@ -78,6 +79,8 @@ internal object AssistantMarkdown {
 
     private fun placed(text: String): String {
         val lines = text.lines()
+        // Most text with these signs in it defines nothing; it is read with every word that arrives.
+        if (lines.none { "]:" in it && (DEFINITION.containsMatchIn(it) || NOTE.containsMatchIn(it)) }) return text
         var open: String? = null
         // Whether each line is code: nothing in there is a link or a note.
         val code = lines.map { line -> val before = open; open = openAfter(line, open); before != null || open != null }
@@ -85,6 +88,7 @@ internal object AssistantMarkdown {
         val labels = mutableSetOf<String>()
         lines.forEachIndexed { index, line ->
             if (code[index]) return@forEachIndexed
+            if ("]:" !in line) return@forEachIndexed
             DEFINITION.find(line)?.let { links.putIfAbsent(it.groupValues[1].lowercase(), it.groupValues[2]) }
             NOTE.find(line)?.let { labels += it.groupValues[1] }
         }
@@ -101,9 +105,9 @@ internal object AssistantMarkdown {
                 read.also { quoted = !quoted }
             }
         }
-        val read = lines.mapIndexed { index, line -> if (code[index] || DEFINITION.containsMatchIn(line)) line else words(line) }
+        val read = lines.mapIndexed { index, line -> if (code[index] || ("]:" in line && DEFINITION.containsMatchIn(line))) line else words(line) }
         // An address nothing leads to stays to be seen.
-        return read.filterIndexed { index, line -> code[index] || DEFINITION.find(line)?.groupValues?.get(1)?.lowercase() !in used }.joinToString("\n")
+        return read.filterIndexed { index, line -> code[index] || "]:" !in line || DEFINITION.find(line)?.groupValues?.get(1)?.lowercase() !in used }.joinToString("\n")
     }
 
     /** Whether what stands between two `$` is a formula and not two prices or two names of a shell. */
@@ -265,6 +269,7 @@ internal object AssistantMarkdown {
             if (words.isNotBlank()) out += Block.Paragraph(words)
             paragraph.setLength(0)
         }
+        var ahead: Pair<Block.Formula, Int>? = null
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
@@ -282,9 +287,9 @@ internal object AssistantMarkdown {
                     out += if (language.equals("math", ignoreCase = true)) Block.Formula(body.joinToString("\n")) else Block.Fence(Code(language, body.joinToString("\n")))
                 }
                 line.isBlank() -> flush()
-                formulaAt(lines, i) != null -> {
+                (trimmed.startsWith("$$") || trimmed.startsWith("\\[")) && formulaAt(lines, i).also { ahead = it } != null -> {
                     flush()
-                    val (formula, next) = formulaAt(lines, i)!!
+                    val (formula, next) = ahead!!
                     out += formula
                     i = next - 1
                 }
@@ -303,7 +308,7 @@ internal object AssistantMarkdown {
                 }
                 HEADING.containsMatchIn(line) -> {
                     flush()
-                    out += Block.Heading(trimmed.takeWhile { it == '#' }.length, tidied(trimmed.trimStart('#').trim().replace(Regex("\\s+#+$"), "")))
+                    out += Block.Heading(trimmed.takeWhile { it == '#' }.length, tidied(trimmed.trimStart('#').trim().replace(HEADING_END, "")))
                 }
                 RULE.matches(line) -> {
                     flush()
@@ -626,8 +631,6 @@ internal object AssistantMarkdown {
     private val ITALIC = SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
     private val STRUCK = SpanStyle(textDecoration = TextDecoration.LineThrough)
     private val BOLD: SpanStyle get() = SpanStyle(fontWeight = FontWeight.Bold, color = Ink.Strong)
-    private val QUOTED: SpanStyle get() = SpanStyle(color = Ink.Muted)
     private val CODE: SpanStyle get() = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = Ink.Text)
-    private val CODE_BLOCK: SpanStyle get() = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, background = Ink.Fill)
     private val LINK: TextLinkStyles get() = TextLinkStyles(SpanStyle(color = Ink.Accent, textDecoration = TextDecoration.Underline))
 }

@@ -268,4 +268,15 @@ class GatewayMonitorTest {
         assertThat(last(*live, MonitorReceived(1, MonitorFrame.Capabilities(1, declinesNotShown = true)), window))
             .containsExactly(MonitorSend(1, GatewayProtocol.encodeNotShown(approvalId)))
     }
+
+    @Test
+    fun `a sign-in that is refused while the connection still stands is told in time, once`() {
+        val refused = TicketMinted(1, null, signedOut = true)
+        assertThat(last(*live, refused)).isEmpty()
+        assertThat(last(*live, refused, refused, refused)).containsExactly(WebappEffect.SignInNeeded)
+        assertThat(last(*live, refused, refused, refused, refused)).isEmpty()
+        // News still comes over it.
+        assertThat(stateAfter(*live, refused, refused, refused).monitor.phase).isInstanceOf(MonitorPhase.Live::class.java)
+        assertThat(last(*live, refused, refused, TicketMinted(1, "t2"), refused)).isEmpty()
+    }
 }

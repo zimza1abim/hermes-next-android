@@ -66,13 +66,22 @@ internal fun WhileShown(vararg keys: Any?, block: suspend () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(owner, *keys) { owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { latest() } }
 }
 
-/** Reads the system animator scale once per composition so reduced-motion users get calm visuals. */
+/** Whether animations are off on the phone, so reduced-motion users get calm visuals; it follows the setting while a screen is open. */
 @Composable
 internal fun rememberCalmMotion(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    fun read() = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val calm = remember(context) { androidx.compose.runtime.mutableStateOf(read()) }
+    androidx.compose.runtime.DisposableEffect(context) {
+        val watcher = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { calm.value = read() }
+        }
+        context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, watcher)
+        // It may have changed between the first look and now.
+        calm.value = read()
+        onDispose { context.contentResolver.unregisterContentObserver(watcher) }
     }
+    return calm.value
 }
 
 /** String resource resolver so pure helpers can format Android string resources without holding Context directly. */

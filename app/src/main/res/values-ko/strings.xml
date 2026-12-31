@@ -258,6 +258,8 @@
     <string name="alerts_android">휴대폰의 종류별 알림 설정</string>
     <string name="alerts_android_detail">알림을 허용하거나, 종류마다 소리와 진동을 바꿔요.</string>
     <string name="alerts_sound_cd">%1$s 소리와 진동</string>
+    <string name="server_delete_cd">%1$s 서버 지우기</string>
+    <string name="web_reconnecting">다시 연결하는 중…</string>
     <string name="server_url_invalid">서버 주소는 http:// 또는 https://로 시작해야 해요</string>
     <string name="server_added_unchecked">확인하지 않고 서버를 추가했어요: %1$s</string>
     <string name="server_added">서버를 추가했어요: %1$s</string>
@@ -373,6 +375,7 @@
     <string name="srv_not_hermes">답은 왔지만 준비된 Hermes 서버가 아닌 것 같아요.</string>
     <string name="srv_http">서버가 HTTP %1$s로 답했어요. 서버가 다 준비됐는지 확인해 주세요.</string>
     <string name="srv_use_other">이 서버는 %1$s 주소로 넘어가요. 서버 주소를 이렇게 바꿔 주세요: %2$s</string>
+    <string name="update_no_provider">이 빌드는 앱 안에서 업데이트할 수 없어요</string>
     <string name="update_channel_none">이 빌드</string>
     <string name="app_version">버전 %1$s</string>
     <string name="settings_back_cd">뒤로</string>

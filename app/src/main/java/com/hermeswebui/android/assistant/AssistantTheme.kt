@@ -80,7 +80,7 @@ internal object Ink {
 @Composable
 internal fun isInkDark(): Boolean {
     val context = LocalContext.current
-    remember { HermesThemes.preload(context) }
+    remember { HermesThemes.preload(context); HermesFonts.preload(context) }
     return HermesThemes.brightness.isDark(isSystemInDarkTheme())
 }
 
@@ -153,7 +153,7 @@ private val InkShapes = Shapes(
 )
 
 /** Material's scale without its wide tracking, which Korean and long settings text do not want. */
-private val InkTypography = Typography().run {
+private fun inkTypography(family: androidx.compose.ui.text.font.FontFamily?) = (if (family == null) Typography() else Typography().inFont(family)).run {
     copy(
         headlineMedium = headlineMedium.copy(letterSpacing = (-0.02).em),
         titleLarge = titleLarge.copy(letterSpacing = (-0.01).em),
@@ -168,14 +168,24 @@ private val InkTypography = Typography().run {
     )
 }
 
+private fun Typography.inFont(family: androidx.compose.ui.text.font.FontFamily) = Typography(
+    displayLarge.copy(fontFamily = family), displayMedium.copy(fontFamily = family), displaySmall.copy(fontFamily = family),
+    headlineLarge.copy(fontFamily = family), headlineMedium.copy(fontFamily = family), headlineSmall.copy(fontFamily = family),
+    titleLarge.copy(fontFamily = family), titleMedium.copy(fontFamily = family), titleSmall.copy(fontFamily = family),
+    bodyLarge.copy(fontFamily = family), bodyMedium.copy(fontFamily = family), bodySmall.copy(fontFamily = family),
+    labelLarge.copy(fontFamily = family), labelMedium.copy(fontFamily = family), labelSmall.copy(fontFamily = family),
+)
+
 /** Material3 in the app's own colours, shapes and picked font; every activity's content goes in it. */
 @Composable
 internal fun HermesTheme(dark: Boolean = isInkDark(), content: @Composable () -> Unit) {
     val context = LocalContext.current
     // Before anything is drawn, so a screen never shows in the other theme first.
-    remember { HermesThemes.preload(context) }
+    remember { HermesThemes.preload(context); HermesFonts.preload(context) }
     SyncInkTheme(dark)
-    MaterialThemeInMotion(inkColorScheme(dark), InkShapes, InkTypography) {
+    val family = HermesFonts.family
+    val typography = remember(family) { inkTypography(family) }
+    MaterialThemeInMotion(inkColorScheme(dark), InkShapes, typography) {
         CompositionLocalProvider(
             LocalTextSelectionColors provides TextSelectionColors(handleColor = Ink.Accent, backgroundColor = Ink.Accent.copy(alpha = 0.28f)),
             content = content,

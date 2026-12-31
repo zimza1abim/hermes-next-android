@@ -58,11 +58,13 @@ data class BotWork(val steps: List<WorkStep> = emptyList(), /** The server makes
     companion object {
         private const val MAX_STEPS = 200
         private const val MAX_THOUGHT = 4_000
+        private val MARKS = Regex("[*_`#>]+")
+        private val SENTENCE = Regex("(?<=[.!?。])\\s+|\\n+")
 
         /** The last thing said in a thought that is still being written, short enough for a line or two. */
         fun lastSaid(thought: String): String {
-            val plain = thought.takeLast(800).replace(Regex("[*_`#>]+"), "").trim()
-            val parts = plain.split(Regex("(?<=[.!?。])\\s+|\\n+")).map(String::trim).filter(String::isNotEmpty)
+            val plain = thought.takeLast(800).replace(MARKS, "").trim()
+            val parts = plain.split(SENTENCE).map(String::trim).filter(String::isNotEmpty)
             // One that has only begun says too little; the one before it stays with it for a moment.
             return if (parts.size > 1 && parts.last().length < 16) parts.takeLast(2).joinToString(" ") else parts.lastOrNull().orEmpty()
         }

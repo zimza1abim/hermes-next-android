@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -252,7 +254,7 @@ internal fun InkSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.()
 internal fun InkDialog(onDismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
-            modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(if (Ink.dark) Ink.Fill else Ink.Raised).padding(22.dp),
+            modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(if (Ink.dark) Ink.Fill else Ink.Raised).verticalScroll(rememberScrollState()).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )

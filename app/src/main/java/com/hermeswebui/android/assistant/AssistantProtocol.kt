@@ -181,7 +181,7 @@ object AssistantProtocol {
         return when (type) {
             "tool.start", "tool.generating", "tool.complete" -> {
                 val name = text(payload, "name") ?: return null
-                val detail = (text(payload, "context") ?: text(payload, "preview"))?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_DETAIL)
+                val detail = (text(payload, "context") ?: text(payload, "preview"))?.replace(GAPS, " ")?.trim()?.take(MAX_DETAIL)
                 AssistantFrame.Tool(sessionId, if (type == "tool.generating") "" else text(payload, "tool_id") ?: name, name, detail, running = type != "tool.complete",
                     took = (payload.opt("duration_s") as? Number)?.toDouble(), at = cursor(params))
             }
@@ -563,7 +563,7 @@ object AssistantProtocol {
             val said = text(row, "text") ?: text(row, "content")
             when {
                 role == "tool" -> text(row, "name")?.let { name ->
-                    steps += ToolUse(text(row, "tool_call_id") ?: "row-$index", name, text(row, "context")?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_DETAIL), running = false)
+                    steps += ToolUse(text(row, "tool_call_id") ?: "row-$index", name, text(row, "context")?.replace(GAPS, " ")?.trim()?.take(MAX_DETAIL), running = false)
                 }
                 isNotice(row) -> {
                     // What wakes the bot begins a turn of its own.
@@ -589,6 +589,7 @@ object AssistantProtocol {
         return shown
     }
 
+    private val GAPS = Regex("\\s+")
     private const val MAX_STEPS = 200
     private const val MAX_THOUGHT = 2_000
     private const val MAX_NOTICE = 400

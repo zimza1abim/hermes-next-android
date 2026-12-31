@@ -51,6 +51,9 @@
     <string name="chat_bot_search_hint">봇 검색</string>
     <string name="chat_selected">선택됨</string>
     <string name="chat_row_long_click_label">이름 변경·보관·삭제</string>
+    <string name="chat_row_long_click_group_label">이름 변경·고정</string>
+    <string name="chat_state_running">답변 중</string>
+    <string name="chat_state_unread">읽지 않은 답변 있음</string>
     <string name="chat_pinned_cd">고정됨</string>
     <string name="chat_list_cd">대화 목록</string>
     <string name="chat_title_default">대화</string>
@@ -184,7 +187,8 @@
     <string name="kanban_add_later">분류 전에 두고, 옮기기 전에는 시작하지 않아요</string>
     <string name="kanban_move">옮기기</string>
     <string name="kanban_move_from">%1$s에서 옮길 곳을 골라 주세요</string>
-    <string name="kanban_move_to">%1$s(으)로 옮기기</string>
+    <string name="kanban_move_to">상태 바꾸기: %1$s</string>
+    <string name="kanban_note_review">무엇을 검토하면 되는지 (비워도 돼요)</string>
     <string name="kanban_note_done">어떻게 끝났는지 (비워도 돼요)</string>
     <string name="kanban_note_blocked">무엇을 기다리는지 (비워도 돼요)</string>
     <string name="kanban_state">상태</string>
@@ -585,6 +589,7 @@
     <string name="voice_settings_key_missing">아직 없어요</string>
     <string name="voice_settings_key_saved_masked">저장됨 · %1$s</string>
     <string name="voice_settings_key_saved_label">키가 저장되어 있어요</string>
+    <string name="voice_settings_key_keep">그대로 두기</string>
     <string name="voice_settings_key_change">변경</string>
     <string name="voice_settings_key_input_hint">새 키를 붙여 넣으세요</string>
     <string name="voice_settings_key_save">저장</string>
@@ -606,7 +611,7 @@
     <string name="voice_settings_soul_subtitle">서버에서 자동으로 받아와요</string>
     <string name="voice_settings_soul_note">봇은 자기 이름, 소개, 성격(SOUL.md)을 알고 통화해요. 봇 화면에서 고칠 수 있어요.</string>
     <string name="voice_settings_name_title">통화에서 부를 이름</string>
-    <string name="voice_settings_name_subtitle">비우면 \'헤르메스의 음성 비서\'</string>
+    <string name="voice_settings_name_subtitle">비우면 \'Hermes의 음성 비서\'</string>
     <string name="voice_settings_name_hint">예: 한채린</string>
     <string name="voice_settings_lang_title">대답 언어</string>
     <string name="voice_settings_lang_subtitle">기본 6개 · 나머지는 코드로 직접</string>

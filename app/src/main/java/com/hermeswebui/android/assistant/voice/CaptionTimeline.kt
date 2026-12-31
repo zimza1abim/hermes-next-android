@@ -61,28 +61,33 @@ class CaptionTimeline(private val msPerWeight: Float = 105f) {
 
     private fun revealedLocked(playedFrames: Long): Int {
         val heardMs = (playedFrames - turnBase).coerceAtLeast(0L) * 1000f / rate
-        var n = 0
         // 엄격한 부등호: 첫 글자의 추정 시작이 0ms라도, 아직 아무 소리도 안 나왔으면(heardMs=0)
-        // 자막이 먼저 뜨면 안 된다.
-        while (n < text.length && startMs(n) < heardMs) n++
-        return n      // 앞에서부터 n글자는 이미 소리로 나왔다(추정, 늦는 쪽)
+        // 자막이 먼저 뜨면 안 된다. 시작 시각은 뒤로 갈수록 늦어지기만 하므로 반씩 좁혀 찾는다: 매 프레임 부른다.
+        var low = 0
+        var high = text.length
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (startMs(middle) < heardMs) low = middle + 1 else high = middle
+        }
+        return low    // 앞에서부터 low글자는 이미 소리로 나왔다(추정, 늦는 쪽)
     }
 
     /** 글자 i가 소리로 시작되는 가장 이른 추정 시각(ms). */
     private fun startMs(i: Int): Float {
         val floor = weights[i] * msPerWeight
-        var prevC = 0
-        var prevMs = 0f
-        for (a in anchors) {
-            if (i < a.chars) {
-                val span = (a.chars - prevC).coerceAtLeast(1)
-                val interp = prevMs + (a.ms - prevMs) * (i - prevC) / span
-                return maxOf(interp, floor)
-            }
-            prevC = a.chars
-            prevMs = a.ms
+        // 글자 i가 들어 있는 첫 앵커.
+        var low = 0
+        var high = anchors.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (anchors[middle].chars <= i) low = middle + 1 else high = middle
         }
-        return maxOf(prevMs, floor)
+        val before = anchors.getOrNull(low - 1)
+        val prevC = before?.chars ?: 0
+        val prevMs = before?.ms ?: 0f
+        val a = anchors.getOrNull(low) ?: return maxOf(prevMs, floor)
+        val span = (a.chars - prevC).coerceAtLeast(1)
+        return maxOf(prevMs + (a.ms - prevMs) * (i - prevC) / span, floor)
     }
 
     private fun weight(ch: Char): Float = when {

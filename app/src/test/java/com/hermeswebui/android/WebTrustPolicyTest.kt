@@ -165,4 +165,11 @@ class WebTrustPolicyTest {
         assertThat(voicePolicy.allowsGestureFreeMediaPlayback("http://hermes.example.com:8789/")).isFalse()
         assertThat(voicePolicy.allowsGestureFreeMediaPlayback("https://example.com/")).isFalse()
     }
+
+    @Test
+    fun `a file, a blob or a data page does not pass for one without an address`() {
+        listOf("blob:https://evil.example/1", "data:text/html,x", "file:///sdcard/x.html", "content://x/y").forEach { origin ->
+            assertThat(policy.isTrustedPermissionOrigin(origin = origin, currentMainFrameUrl = "https://hermes.example.com/session/123")).isFalse()
+        }
+    }
 }

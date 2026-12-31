@@ -467,7 +467,7 @@ fun SettingsScreen(
                                             IconButton(onClick = { profileToDelete = profile }) {
                                                 Icon(
                                                     imageVector = Icons.Default.Delete,
-                                                    contentDescription = "Delete \"${profile.name}\"",
+                                                    contentDescription = stringResource(R.string.server_delete_cd, profile.name),
                                                     tint = onSurfaceVar
                                                 )
                                             }
@@ -589,7 +589,7 @@ fun SettingsScreen(
                                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                         checkedTrackColor = primaryColor,
                                         uncheckedThumbColor = onSurfaceVar,
-                                        uncheckedTrackColor = surfaceVariant
+                                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                     )
                                 )
                             },
@@ -625,7 +625,7 @@ fun SettingsScreen(
                                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                         checkedTrackColor = primaryColor,
                                         uncheckedThumbColor = onSurfaceVar,
-                                        uncheckedTrackColor = surfaceVariant
+                                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                     )
                                 )
                             },
@@ -677,7 +677,7 @@ fun SettingsScreen(
                                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                         checkedTrackColor = primaryColor,
                                         uncheckedThumbColor = onSurfaceVar,
-                                        uncheckedTrackColor = surfaceVariant
+                                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                     )
                                 )
                             },
@@ -784,7 +784,7 @@ fun SettingsScreen(
                                         checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                         checkedTrackColor = primaryColor,
                                         uncheckedThumbColor = onSurfaceVar,
-                                        uncheckedTrackColor = surfaceVariant
+                                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                     )
                                 )
                             },
@@ -878,7 +878,7 @@ fun SettingsScreen(
                                 colors = androidx.compose.material3.SliderDefaults.colors(
                                     thumbColor = primaryColor,
                                     activeTrackColor = primaryColor,
-                                    inactiveTrackColor = surfaceVariant
+                                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                 )
                             )
                             Row(
@@ -933,7 +933,7 @@ fun SettingsScreen(
                                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                             checkedTrackColor = primaryColor,
                                             uncheckedThumbColor = onSurfaceVar,
-                                            uncheckedTrackColor = surfaceVariant
+                                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                         )
                                     )
                                 },
@@ -1023,7 +1023,7 @@ fun SettingsScreen(
                                     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                     checkedTrackColor = MaterialTheme.colorScheme.primary,
                                     uncheckedThumbColor = onSurfaceVar,
-                                    uncheckedTrackColor = surfaceVariant
+                                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                 )
                             )
                         },
@@ -1434,7 +1434,7 @@ internal fun EditProfileDialog(
                     modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         Text(
-                            if (!isValidUrl && url.isNotBlank()) "Must start with http:// or https://"
+                            if (!isValidUrl && url.isNotBlank()) stringResource(R.string.server_url_invalid)
                             else stringResource(R.string.server_url_hint)
                         )
                     },
@@ -1490,7 +1490,7 @@ internal fun AddServerProfileDialog(
                     modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         Text(
-                            if (!isValidUrl && trimmedUrl.isNotBlank()) "Must start with http:// or https://"
+                            if (!isValidUrl && trimmedUrl.isNotBlank()) stringResource(R.string.server_url_invalid)
                             else if (isDuplicateUrl) stringResource(R.string.server_url_exists)
                             else stringResource(R.string.server_url_hint)
                         )

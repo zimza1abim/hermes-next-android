@@ -268,7 +268,10 @@ class WebappGatewayCoordinator private constructor(
     }
 
     fun updateSettings(settings: WebappBackgroundSettings) {
-        if (settings != state.settings) dispatch(WebappInput.SettingsChanged(settings))
+        if (settings != state.settings) {
+            dispatch(WebappInput.SettingsChanged(settings))
+            HermesWatchdogJob.sync(context, wanted = settings.keepAlive && isKnownWebapp(context))
+        }
     }
 
     /**
@@ -855,7 +858,7 @@ class WebappGatewayCoordinator private constructor(
         @Synchronized
         fun obtain(context: Context): WebappGatewayCoordinator = shared ?: run {
             val app = context.applicationContext
-            HermesWatchdogJob.schedule(app)
+            HermesWatchdogJob.sync(app)
             WebappGatewayCoordinator(app, SettingsRepository(app).getWebappBackgroundSettings()).also { shared = it }
         }
 

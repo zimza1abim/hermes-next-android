@@ -277,6 +277,8 @@
     <string name="alerts_android">Android alert settings</string>
     <string name="alerts_android_detail">Allow notifications, or change sound and vibration for each kind of alert.</string>
     <string name="alerts_sound_cd">Sound and vibration for %1$s</string>
+    <string name="server_delete_cd">Delete \"%1$s\"</string>
+    <string name="web_reconnecting">Reconnecting…</string>
     <string name="server_url_invalid">Server URL must be a valid http:// or https:// URL</string>
     <string name="server_added_unchecked">Server profile \"%1$s\" added (readiness check skipped)</string>
     <string name="server_added">Server profile \"%1$s\" added</string>
@@ -392,6 +394,7 @@
     <string name="srv_not_hermes">This server responded, but it does not look like a ready Hermes server.</string>
     <string name="srv_http">Hermes returned HTTP %1$s from /api/status. Make sure the server is fully initialized.</string>
     <string name="srv_use_other">This server redirects to %1$s. Use %2$s as the server URL instead.</string>
+    <string name="update_no_provider">This build cannot update itself</string>
     <string name="update_channel_none">this build</string>
     <string name="app_version">Version %1$s</string>
     <string name="settings_back_cd">Back</string>

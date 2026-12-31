@@ -129,4 +129,37 @@ class ArtifactsTest {
         made.refresh(listOf(chat("a", 3.0)))
         assertThat(calls).hasSize(1)
     }
+
+    @Test
+    fun `a chat read in part is shown as far as it was read, and read again the next time`() {
+        val made = controller()
+        made.refresh(listOf(chat("a", 3.0)))
+        calls.last().messages(message("assistant", "MEDIA:/x/new.png"), more = "c1")
+        calls.last().done(HttpAnswer(500, null))
+        assertThat(made.view.value.rows.map { it.name }).containsExactly("new.png")
+        calls.clear()
+        // Nothing was written in the chat since, and still it is not taken for whole, also in another run of the app.
+        val again = controller()
+        again.refresh(listOf(chat("a", 3.0)))
+        calls.single().messages(message("assistant", "MEDIA:/x/new.png"), more = "c1")
+        calls.last().messages(message("assistant", "MEDIA:/x/older.png", 1_600_000_000))
+        assertThat(again.view.value.rows.map { it.name }).containsExactly("new.png", "older.png")
+        calls.clear()
+        controller().refresh(listOf(chat("a", 3.0)))
+        assertThat(calls).isEmpty()
+    }
+
+    @Test
+    fun `what was found on one server is not shown for another`() {
+        var place = File(folder.root, "one.json")
+        val made = ArtifactsController({ _, path, _, done -> calls += Http(path, done) }, { place }, now, now)
+        made.refresh(listOf(chat("a", 3.0)))
+        calls.last().messages(message("assistant", "MEDIA:/x/a.png"))
+        place = File(folder.root, "two.json")
+        made.refresh(emptyList())
+        assertThat(made.view.value.rows).isEmpty()
+        place = File(folder.root, "one.json")
+        made.refresh(emptyList())
+        assertThat(made.view.value.rows.map { it.name }).containsExactly("a.png")
+    }
 }

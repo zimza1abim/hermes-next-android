@@ -66,6 +66,15 @@ internal object MathTex {
     private val OPENERS = table("lbrace { { { langle ⟨ lceil ⌈ lfloor ⌊ lvert | lVert ‖ lbrack [ lgroup (")
     private val CLOSERS = table("rbrace } } } rangle ⟩ rceil ⌉ rfloor ⌋ rvert | rVert ‖ rbrack ] rgroup )")
     private val SIGNS = table("sum ∑ prod ∏ coprod ∐ bigcup ⋃ bigcap ⋂ bigvee ⋁ bigwedge ⋀ bigoplus ⨁ bigotimes ⨂ bigsqcup ⨆ int ∫ iint ∬ iiint ∭ oint ∮")
+    private val ESCAPED = Regex("\\\\([ ,;:!%#&_{}$])")
+    private val COUNTED = Regex("(?<=[A-Za-z)\\]])\\d+")
+    private val SPACES_RUN = Regex(" {2,}")
+    private val RELATION_SIGNS = RELATION.values.toSet()
+    private val BINARY_SIGNS = BINARY.values.toSet()
+    private val OPENER_SIGNS = OPENERS.values.toSet()
+    private val CLOSER_SIGNS = CLOSERS.values.toSet()
+    private val BIG_SIGNS = SIGNS.values.toSet()
+    private val GREEK_SIGNS = GREEK.values.toSet()
     private val WORDS = "sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln lg exp deg dim hom ker arg".split(' ').toSet()
     private val LIMIT_WORDS = mapOf("limsup" to "lim sup", "liminf" to "lim inf", "argmax" to "arg max", "argmin" to "arg min") + "lim max min sup inf det gcd Pr".split(' ').associateWith { it }
     private val SPACES = mapOf("," to 0.17f, "thinspace" to 0.17f, ":" to 0.22f, ">" to 0.22f, "medspace" to 0.22f, ";" to 0.28f, "thickspace" to 0.28f, "!" to -0.17f, " " to 0.28f, "\n" to 0.28f, "quad" to 1f, "qquad" to 2f, "enspace" to 0.5f)
@@ -235,7 +244,7 @@ internal object MathTex {
             return row(until = ']').also { if (s.getOrNull(i) == ']') i++ }
         }
 
-        private fun words(text: String) = text.replace(Regex("\\\\([ ,;:!%#&_{}$])"), "$1").replace('~', ' ').replace("$", "")
+        private fun words(text: String) = text.replace(ESCAPED, "$1").replace('~', ' ').replace("$", "")
 
         /** A bracket after `\left`, `\right` or `\big`; "." is none. */
         private fun bracket(): String {
@@ -275,8 +284,8 @@ internal object MathTex {
                     if (c.isHighSurrogate() && i < s.length) i++
                     if (c.isLetter()) while (i < s.length && s[i].isLetter() && !s[i].isLatin()) i++
                     val text = s.substring(start, i)
-                    val kind = when (text) { in RELATION.values -> Kind.REL; in BINARY.values -> Kind.BIN; "·" -> Kind.BIN; in OPENERS.values -> if (text == "|" || text == "‖") Kind.ORD else Kind.OPEN; in CLOSERS.values -> Kind.CLOSE; else -> Kind.ORD }
-                    if (text in SIGNS.values) Big(text, limits = text !in INTEGRALS, sign = true) else Sym(text, kind, if (c.code >= 0x1100) Face.TEXT else if (text in GREEK.values) Face.ITALIC else Face.UPRIGHT)
+                    val kind = when (text) { in RELATION_SIGNS -> Kind.REL; in BINARY_SIGNS -> Kind.BIN; "·" -> Kind.BIN; in OPENER_SIGNS -> if (text == "|" || text == "‖") Kind.ORD else Kind.OPEN; in CLOSER_SIGNS -> Kind.CLOSE; else -> Kind.ORD }
+                    if (text in BIG_SIGNS) Big(text, limits = text !in INTEGRALS, sign = true) else Sym(text, kind, if (c.code >= 0x1100) Face.TEXT else if (text in GREEK_SIGNS) Face.ITALIC else Face.UPRIGHT)
                 }
             }
         }
@@ -332,7 +341,7 @@ internal object MathTex {
         }
 
         /** `H2O` and `2H2 + O2 -> 2H2O`: a number behind an element or a bracket counts it. */
-        private fun chemical(text: String) = text.replace("<=>", "\\rightleftharpoons ").replace("->", "\\rightarrow ").replace(Regex("(?<=[A-Za-z)\\]])\\d+"), "_{$0}")
+        private fun chemical(text: String) = text.replace("<=>", "\\rightleftharpoons ").replace("->", "\\rightarrow ").replace(COUNTED, "_{$0}")
 
         private fun environment(name: String): Node {
             val spec = if (name == "array" || name == "alignedat" || name == "tabular") raw() else null
@@ -395,7 +404,7 @@ internal object MathTex {
                     if (kind == Kind.PUNCT) out.append(' ')
                 }
             }
-            out.toString().replace(Regex(" {2,}"), " ").trim()
+            out.toString().replace(SPACES_RUN, " ").trim()
         }
         is Scripts -> linear(node.base) + node.sub?.let { script(linear(it), LOWERED, "_") }.orEmpty() + node.sup?.let { script(linear(it), RAISED, "^") }.orEmpty()
         is Frac -> if (node.bar) grouped(node.top) + "/" + grouped(node.bottom) else linear(node.top) + " " + linear(node.bottom)

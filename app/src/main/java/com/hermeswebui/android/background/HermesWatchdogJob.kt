@@ -26,9 +26,13 @@ class HermesWatchdogJob : JobService() {
         private const val JOB_ID = 20_031
         private const val PERIOD_MS = 15 * 60 * 1000L
 
-        /** Idempotent: an already scheduled job is left as it is. */
-        fun schedule(context: Context) {
+        /**
+         * Schedules the job while there is something for it to bring back, and takes it away otherwise: it starts the
+         * app's process each time. Idempotent, an already scheduled job is left as it is.
+         */
+        fun sync(context: Context, wanted: Boolean = WebappGatewayCoordinator.wantsHeadlessStart(context)) {
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+            if (!wanted) return scheduler.cancel(JOB_ID)
             if (scheduler.getPendingJob(JOB_ID) != null) return
             val job = JobInfo.Builder(JOB_ID, ComponentName(context, HermesWatchdogJob::class.java))
                 .setPeriodic(PERIOD_MS)

@@ -154,4 +154,23 @@ class KanbanTest {
         assertThat(at()).isEqualTo(KanbanColumn.TODO)
         assertThat(KanbanColumn.entries.none { KanbanColumn.RUNNING in it.moves || it in it.moves }).isTrue()
     }
+
+    @Test
+    fun `a server that has no board yet is not waited for`() {
+        kanban.open()
+        calls.single().ok("""{"boards":[],"current":null}""")
+        assertThat(view.loading).isFalse()
+        assertThat(view.cards).isEmpty()
+    }
+
+    @Test
+    fun `while one change is on its way another neither goes out nor shows`() {
+        opened()
+        val first = view.cards.single()
+        kanban.setPriority(first, 5)
+        kanban.assign(first, "atlas")
+        kanban.move(first, KanbanColumn.BLOCKED)
+        assertThat(calls).hasSize(1)
+        view.cards.single().let { assertThat(Triple(it.priority, it.assignee, it.column)).isEqualTo(Triple(5, "nova", KanbanColumn.READY)) }
+    }
 }

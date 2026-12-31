@@ -68,4 +68,23 @@ class CaptionTimelineTest {
         // 이번 턴 기준으로는 아직 아무것도 안 들렸다.
         assertThat(timeline.revealedChars(72_000)).isEqualTo(0)
     }
+
+    @Test
+    fun `finding the place by halves gives what counting letter by letter gives`() {
+        val random = java.util.Random(7)
+        repeat(40) {
+            val timeline = CaptionTimeline()
+            var frames = 0L
+            repeat(random.nextInt(12)) {
+                if (random.nextBoolean()) { val more = random.nextInt(30_000); timeline.onAudio(more, 24_000, frames); frames += more }
+                timeline.onTranscript("가나 다abc 12,!".take(random.nextInt(12)), frames)
+            }
+            val length = timeline.currentText().length
+            for (played in 0L..frames + 24_000 step 1_111) {
+                val heardMs = played / 24f
+                val counted = (0 until length).takeWhile { timeline.estimatedStartMs(it) < heardMs }.size
+                assertThat(timeline.revealedChars(played)).isEqualTo(counted)
+            }
+        }
+    }
 }

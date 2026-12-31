@@ -94,6 +94,8 @@ internal object AssistantMedia {
     /** An ending like `.css` or `.7z`, before the end of a word, its punctuation or a Korean particle; a number alone (`v1.2`) is no ending. */
     private val ENDING = Regex("\\.(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,10}(?=[\"'`*_,;:.!?)\\]}>가-힣]|$)")
     private val WORD = Regex("\\S+")
+    private val DOTTED = Regex("\\.[^.]")
+    private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]+:")
     private val PREVIEW = Regex("^[ \\t]*::preview\\{[^}\\n]*?file=\"([^\"\\n]+)\"[^}\\n]*\\}[ \\t]*$", RegexOption.MULTILINE)
     private val FENCE = Regex("```[\\s\\S]*?(?:```|$)")
     private val DATA_URL = Regex("data:image/[\\w.+-]+;base64,[A-Za-z0-9+/=]{64,}")
@@ -183,7 +185,7 @@ internal object AssistantMedia {
     }
 
     /** Whether [value] can name a file: it has a folder in it, or a dot with something after it. */
-    private fun names(value: String): Boolean = '/' in value || '\\' in value || Regex("\\.[^.]").containsMatchIn(value)
+    private fun names(value: String): Boolean = '/' in value || '\\' in value || DOTTED.containsMatchIn(value)
 
     /** [text] without a tag at its very end that is still being written: its path is not whole yet. */
     fun withoutOpenTag(text: String): String {
@@ -198,7 +200,7 @@ internal object AssistantMedia {
         return when {
             url.startsWith("#media:") -> decoded(url.removePrefix("#media:"))
             url.startsWith("file://") -> decoded(url.removePrefix("file://"))
-            url.startsWith("//") || Regex("^[A-Za-z][A-Za-z0-9+.-]+:").containsMatchIn(url) -> null
+            url.startsWith("//") || SCHEME.containsMatchIn(url) -> null
             url.startsWith("/") || url.startsWith("~/") || ending(url) != null -> decoded(url)
             else -> null
         }?.takeIf { it.isNotBlank() }

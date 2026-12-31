@@ -10,8 +10,9 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-class SettingsRepository(context: Context) : SettingsStore {
-    private val sharedPreferences = sharedPrefs(context)
+class SettingsRepository(private val context: Context) : SettingsStore {
+    /** Looked up each time: what stands in for them may have been replaced by the kept ones. */
+    private val sharedPreferences get() = sharedPrefs(context)
 
     fun getClientCertificateConfig(): ClientCertificateConfig {
         val uri = sharedPreferences.getString(KEY_CLIENT_CERT_URI, null)?.trim()
@@ -627,8 +628,9 @@ class SettingsRepository(context: Context) : SettingsStore {
         internal fun sharedPrefs(
             context: Context,
             factory: (Context, String) -> android.content.SharedPreferences = EncryptedPrefsFactory::create,
+            clock: () -> Long = { System.nanoTime() / 1_000_000 },
         ): android.content.SharedPreferences = cachedPrefs ?: synchronized(this) {
-            cachedPrefs ?: open(context, factory)
+            cachedPrefs ?: open(context, factory, clock())
         }
 
         /** What stands in while the phone's key store does not answer, and when that was last tried. */
@@ -639,8 +641,7 @@ class SettingsRepository(context: Context) : SettingsStore {
          * The kept settings. A key store that fails just after the phone started comes back, so a stand-in is not for
          * good: every [RETRY_MS] the real ones are tried again, and get what was set meanwhile.
          */
-        private fun open(context: Context, factory: (Context, String) -> android.content.SharedPreferences): android.content.SharedPreferences {
-            val now = System.nanoTime() / 1_000_000
+        private fun open(context: Context, factory: (Context, String) -> android.content.SharedPreferences, now: Long): android.content.SharedPreferences {
             standIn?.let { if (now - triedAt < RETRY_MS) return it }
             triedAt = now
             val opened = factory(context.applicationContext ?: context, FILE_NAME)

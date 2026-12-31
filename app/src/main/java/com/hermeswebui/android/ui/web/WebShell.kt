@@ -98,7 +98,7 @@ fun WebShell(
                 if (isReconnecting) {
                     Text(
                         modifier = Modifier.padding(bottom = 16.dp),
-                        text = "Reconnecting\u2026",
+                        text = stringResource(R.string.web_reconnecting),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.secondary
                     )

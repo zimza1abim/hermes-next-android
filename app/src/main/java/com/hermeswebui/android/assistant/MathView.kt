@@ -115,9 +115,11 @@ internal fun formulasIn(text: AnnotatedString, style: TextStyle): Pair<Map<Strin
     val color = style.color
     return remember(places, type, size, line, color, density) {
         val middle = type.middle(size)
+        // One formula has a place for each of its drawings; it is read once.
+        val read = HashMap<String, List<MathTex.Node>>()
         var high = false
         places.associateWith { place ->
-            val part = MathTex.parts(MathTex.parse(place.substringAfter(':'))).getOrNull(place.substringBefore(':').toInt()) ?: MathTex.Row(emptyList())
+            val part = read.getOrPut(place.substringAfter(':')) { MathTex.parts(MathTex.parse(place.substringAfter(':'))) }.getOrNull(place.substringBefore(':').toInt()) ?: MathTex.Row(emptyList())
             val box = MathLayout(type, size).inline(part)
             // The place is put with its middle on the middle of the line, so it reaches as far up as down.
             val half = maxOf(box.ascent - middle, box.descent + middle) + size * 0.06f
