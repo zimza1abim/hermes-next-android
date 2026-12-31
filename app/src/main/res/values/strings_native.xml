@@ -399,6 +399,16 @@
     <string name="tool_delegate_done">나눠 맡기기</string>
     <string name="tool_cron_done">예약 작업</string>
     <string name="tool_other_done">도구</string>
+    <string name="assistant_task_done">끝난 일</string>
+    <string name="assistant_task_open">남은 일</string>
+    <string name="notice_model">모델을 바꿨어요</string>
+    <string name="notice_personality">성격을 바꿨어요</string>
+    <string name="notice_process">백그라운드 작업이 끝났어요</string>
+    <string name="notice_delegation">나눠 맡긴 일이 끝났어요</string>
+    <string name="notice_continue">멈췄던 답을 이어서 했어요</string>
+    <string name="notice_failed">답을 끝내지 못했어요</string>
+    <string name="notice_refused">모델이 답하기를 거절한 메시지예요</string>
+    <string name="notice_other">Hermes 알림</string>
     <string name="work_title">한 일</string>
     <string name="work_show">한 일 보기</string>
     <string name="work_so_far">지금까지 %1$s</string>
@@ -406,6 +416,7 @@
     <string name="work_seconds">%1$s초</string>
     <string name="work_tidying">긴 대화를 정리하는 중</string>
     <string name="file_card_get">눌러서 받기</string>
+    <string name="file_card_elsewhere">다른 기기에 있는 파일이라 여기서는 받을 수 없어요</string>
     <string name="file_card_asking">확인하는 중</string>
     <string name="file_card_get_cd">%1$s 받기</string>
     <string name="assistant_link_writing">답변 쓰는 중</string>

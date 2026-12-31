@@ -163,9 +163,16 @@ whose reply was lost is never sent again on its own.
   but the words of a spinner.
 - The chat shows the thought itself or the tool and what it is used on. "생각하는 중" alone is only for a server or a
   model that tells nothing (`display.show_reasoning` off, for one).
+- The server keeps a question with what it read for `@url:` and `@file:` under it (`--- Attached Context ---`).
+  `FileRefs.shown` is the question as it was asked; use it, or `FileRefs.same`, wherever a kept question is shown or compared.
 - `AssistantMedia` reads `MEDIA:` tags the way the official app does. An image is drawn; any other file is a card
   (`FileCards`) that `HermesAdmin.download` hands to Android's download manager. Nothing is decided by a file's
   ending, and a tag whose path is still being written is not shown.
+- In a group and on the board, `FilesOf` gives each message the files of the bot that wrote it. For a bot of another
+  machine it gives none: the same path here would be somebody else's file, so its files are only named.
+- A stored chat holds more than what was said. `AssistantProtocol.history` turns rows Hermes wrote itself
+  (`display_kind`) into notices, leaves out what only the model is meant to read, and gives a turn's last answer the
+  tools and thoughts of that turn. A notice is never the last question or part of what a call is told.
 
 ## Native voice call
 

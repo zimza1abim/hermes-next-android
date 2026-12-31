@@ -217,6 +217,13 @@ class WebappAlertReducerTest {
     }
 
     @Test
+    fun `an alert tells a file by its name, a command as it would run`() {
+        val done = GatewayEvent.TurnEnded("s1", TurnOutcome.COMPLETE, "다 됐어\nMEDIA:/home/bot/out/report.pdf", null)
+        assertThat((effectsOf(*hidden, Inbound(doc, 1, done)).single() as Post).alert.body).isEqualTo("다 됐어 report.pdf")
+        assertThat((effectsOf(*hidden, Inbound(doc, 1, approval)).single() as Post).alert.body).isEqualTo("rm -rf build")
+    }
+
+    @Test
     fun `preview off strips the body and the chat title`() {
         val noPreview = SettingsChanged(WebappBackgroundSettings(showPreview = false))
         val titled = Inbound(doc, 1, GatewayEvent.SessionTitled("s1", "Fix the build"))

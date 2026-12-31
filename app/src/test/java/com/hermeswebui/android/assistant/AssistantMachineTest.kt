@@ -198,6 +198,22 @@ class AssistantMachineTest {
     }
 
     @Test
+    fun `a question with a link is known again under all the server read for it`() {
+        connect(authority = false)
+        ask("what time is it @url:https://a.com/x")
+        created()
+        feed(AssistantInput.Closed(gen()))
+        reconnect(false)
+        val submits = sent.count { it.optString("method") == "prompt.submit" }
+        feed(reply("session.resume") {
+            copy(sessionId = "live-2", running = false, lastQuestion = "what time is it @url:https://a.com/x\n\n--- Attached Context ---\n\n🌐 @url:https://a.com/x (9 tokens)\n# A page", lastAnswer = "Noon")
+        })
+        assertThat(sent.count { it.optString("method") == "prompt.submit" }).isEqualTo(submits)
+        assertThat(state.turns.single().status).isEqualTo(TurnStatus.DONE)
+        assertThat(state.turns.single().answer).isEqualTo("Noon")
+    }
+
+    @Test
     fun `lost resume reply is retried after reconnect before queued question is sent`() {
         connect()
         feed(AssistantInput.OpenChat("stored-retry", "chat"))
@@ -957,6 +973,31 @@ class AssistantMachineTest {
         live(thinks(16, "셋"))
         answered("session.events.since", """{"events":[${tool("start", 12, "t1", "terminal", "ls")},${tool("complete", 13, "t1", "terminal")},${thinks(14, "하나 ")},${thinks(15, "둘 ")},${thinks(16, "셋")}],"snapshot_required":false}""")
         assertThat(state.turns.single().work.steps).containsExactly(ToolUse("t1", "terminal", "ls", running = false), Thought("하나 둘 셋", open = true, from = 14)).inOrder()
+    }
+
+    @Test
+    fun `what another device asks in the open chat is shown with its answer`() {
+        connect()
+        feed(AssistantInput.OpenChat("stored-1", "chat"))
+        feed(reply("session.resume") { copy(sessionId = "live-1", storedId = "stored-1", running = false, history = emptyList()) })
+        live(event("message.start", 1, """{"user_text":"이거 봐 줘 @url:https://a.com/x","user_submission_id":"elsewhere"}"""), event("message.delta", 2, chunk("볼게", 0)))
+        assertThat(state.turns.single().question).isEqualTo("이거 봐 줘 https://a.com/x")
+        assertThat(state.turns.single().answer).isEqualTo("볼게")
+        // This phone's own question is on screen already.
+        live(event("message.complete", 3, """{"status":"complete","text":"볼게"}"""))
+        ask("내 질문", "mine")
+        live(event("message.start", 4, """{"user_text":"내 질문","user_submission_id":"mine"}"""))
+        assertThat(state.turns.map { it.question }).containsExactly("이거 봐 줘 https://a.com/x", "내 질문").inOrder()
+    }
+
+    @Test
+    fun `a question the opened chat already ends with is not shown twice`() {
+        connect()
+        feed(AssistantInput.OpenChat("stored-1", "chat"))
+        feed(reply("session.resume") { copy(sessionId = "live-1", storedId = "stored-1", running = false, history = listOf(HistoryRow(HistoryRole.USER, "이거 봐 줘"))) })
+        live(event("message.start", 1, """{"user_text":"이거 봐 줘"}"""), event("message.delta", 2, chunk("볼게", 0)))
+        assertThat(state.turns.single().question).isEmpty()
+        assertThat(state.turns.single().answer).isEqualTo("볼게")
     }
 
     @Test

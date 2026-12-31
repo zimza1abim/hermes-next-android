@@ -88,6 +88,13 @@ class AssistantMediaTest {
     }
 
     @Test
+    fun `in a list or an alert a file is told by its name`() {
+        assertThat(AssistantMedia.named("다 됐어!\nMEDIA:/home/bot/out/보고서.pdf")).isEqualTo("다 됐어! 보고서.pdf")
+        assertThat(AssistantMedia.named("MEDIA:/tmp/a.png\nMEDIA:/tmp/b.zip")).isEqualTo("a.png, b.zip")
+        assertThat(AssistantMedia.named("파일은 없어")).isEqualTo("파일은 없어")
+    }
+
+    @Test
     fun `a file is saved under its own name`() {
         assertThat(AssistantMedia.fileName("/tmp/a%20b.pdf")).isEqualTo("a b.pdf")
         assertThat(AssistantMedia.fileName("C:\\out\\a.zip")).isEqualTo("a.zip")

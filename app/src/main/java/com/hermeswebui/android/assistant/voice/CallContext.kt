@@ -44,7 +44,7 @@ object CallContext {
             if (said.isNotBlank()) HermesHandOff.polish(said).takeIf { it != HermesHandOff.EMPTY_SPEECH }?.let { lines += VoiceLine(Speaker.BOT, it) }
             told = false
         }
-        chat.history.takeLast(ROWS).forEach { if (it.role == HistoryRole.USER) me(it.text) else bot(it.text) }
+        chat.history.filter { it.role != HistoryRole.NOTICE }.takeLast(ROWS).forEach { if (it.role == HistoryRole.USER) me(it.text) else bot(it.text) }
         chat.turns.forEach { turn ->
             if (turn.question.isNotBlank()) me(turn.question)
             if (turn.status.finished) bot(turn.answer)

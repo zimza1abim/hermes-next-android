@@ -33,6 +33,8 @@ data class RoomMessage(
     val author: String?,
     val text: String,
     val createdAt: Double?,
+    /** The names of the files that went with it, from the Desktop. */
+    val files: List<String> = emptyList(),
 ) {
     val mine: Boolean get() = memberId == null
 }
@@ -304,14 +306,15 @@ object RoomProtocol {
     private fun message(row: JSONObject, seq: Long, members: List<RoomMember>): RoomMessage? {
         if (text(row, "kind") !in MESSAGE_KINDS) return null
         val payload = row.optJSONObject("payload") ?: return null
-        val body = text(payload, "text") ?: text(payload, "content") ?: return null
+        val files = payload.optJSONArray("attachments")?.let { list -> (0 until list.length()).mapNotNull { i -> list.optJSONObject(i)?.let { text(it, "name") } } }.orEmpty()
+        val body = text(payload, "text") ?: text(payload, "content") ?: if (files.isEmpty()) return null else ""
         val actor = row.optJSONObject("actor")
         // Everything a member did not write is the user's side (this phone, Desktop, or a scheduled post).
         val memberId = actor?.takeIf { it.opt("kind") == "member" }?.let { text(it, "id") }
         val author = memberId?.let { id ->
             text(actor, "display_name") ?: members.firstOrNull { it.id == id }?.name ?: text(actor, "profile") ?: id
         }
-        return RoomMessage(seq, text(row, "event_id") ?: "seq-$seq", memberId, author, body, (row.opt("created_at") as? Number)?.toDouble())
+        return RoomMessage(seq, text(row, "event_id") ?: "seq-$seq", memberId, author, body, (row.opt("created_at") as? Number)?.toDouble(), files)
     }
 
     /**

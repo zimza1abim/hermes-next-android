@@ -227,7 +227,7 @@ internal fun ChatScreen(
         state.profiles.takeIf { it.isNotEmpty() }?.let { MentionBook(RoomRoster.ofServer(it)) { name -> view.avatars[view.avatarKey(name)] } }
     }
     CompositionLocalProvider(
-        LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides { botActions.onOpen(botRow?.name ?: state.profile) }, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile,
+        LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides { botActions.onOpen(botRow?.name ?: state.profile) }, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile, LocalBotFiles provides actions.botFiles,
     ) {
         BackHandler {
             when (view.pane) {

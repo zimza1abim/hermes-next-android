@@ -63,10 +63,19 @@ data class ProfileRow(
     val chat: ChatRow? = null,
 )
 
-enum class HistoryRole { USER, ASSISTANT }
+/** Who a row is from. A [NOTICE] is from Hermes itself, though the server may keep it in the user's place. */
+enum class HistoryRole { USER, ASSISTANT, NOTICE }
 
 /** One row of a chat's earlier transcript, with the server's own time for it (epoch milliseconds). */
-data class HistoryRow(val role: HistoryRole, val text: String, val at: Long? = null)
+data class HistoryRow(
+    val role: HistoryRole,
+    val text: String,
+    val at: Long? = null,
+    /** What a notice is about, as the server calls it. */
+    val kind: String? = null,
+    /** What the bot did in the turn these were its last words of. */
+    val work: BotWork = BotWork(),
+)
 
 /** The assistant socket. Each attempt runs under its own generation; older callbacks are dropped. */
 sealed interface AssistantLink {
@@ -707,7 +716,7 @@ object AssistantMachine {
         return when (frame) {
             is AssistantFrame.Reply -> reply(state, frame)
             is AssistantFrame.WindowRequest -> state to listOf(AssistantEffect.Send(state.gen, AssistantProtocol.notShown(frame.rpcId)))
-            is AssistantFrame.Started -> ours(watching(state, frame.sessionId), frame.sessionId) { turn -> turn.copy(status = TurnStatus.STREAMING, cursor = frame.at ?: turn.cursor) }
+            is AssistantFrame.Started -> ours(watching(state, frame.sessionId, frame.asked), frame.sessionId) { turn -> turn.copy(status = TurnStatus.STREAMING, cursor = frame.at ?: turn.cursor) }
             // While the missed part is on its way, what comes after it waits: put in now, it would leave a hole.
             is AssistantFrame.Streamed -> if (frame.sessionId == state.runtimeId && state.calls.values.any { it is PendingCall.Replay && it.turnId == state.activeTurn?.id }) state.copy(held = state.held + frame) to emptyList()
                 else ours(state, frame.sessionId) { it.taking(frame) }
@@ -836,14 +845,14 @@ object AssistantMachine {
             else attached.copy(history = frame.history).let { if (frame.running == true && it.turns.isEmpty()) watching(it, frame.sessionId) else it }
         val turn = next.activeTurn ?: return next to emptyList()
         val running = frame.running == true
-        val questionMatches = frame.lastQuestion == null || frame.lastQuestion.trim() == turn.prompt.trim()
+        val questionMatches = frame.lastQuestion == null || FileRefs.same(frame.lastQuestion, turn.prompt)
         return when {
             turn.status == TurnStatus.UNKNOWN && state.authority && !running -> submit(next, turn, identity = true)
             turn.status == TurnStatus.UNKNOWN && running ->
                 if (questionMatches) catchUp(next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.STREAMING) }), frame)
                 else next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.FAILED, error = "다른 기기에서 대화가 진행 중이에요") }) to emptyList()
             turn.status == TurnStatus.UNKNOWN ->
-                if (frame.lastQuestion?.trim() == turn.prompt.trim() && frame.lastAnswer != null)
+                if (frame.lastQuestion != null && FileRefs.same(frame.lastQuestion, turn.prompt) && frame.lastAnswer != null)
                     next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.DONE, final = frame.lastAnswer) }) to emptyList()
                 // Not in the transcript: it never arrived. It ends here, so the chat is not held by it.
                 else next.copy(turns = next.turns.update(turn.id) { it.copy(status = TurnStatus.FAILED, error = "보내지 못했어요. 다시 보내 주세요") }) to emptyList()
@@ -951,13 +960,17 @@ object AssistantMachine {
 
     /**
      * A turn this screen did not send is running in its chat (started from another device, or before
-     * the chat was opened): a turn without a question takes its answer.
+     * the chat was opened): a turn with what was [asked] there, as far as the server says it, takes its answer.
      */
-    private fun watching(state: AssistantState, sessionId: String): AssistantState =
-        if (sessionId != state.runtimeId || state.activeTurn != null) state
+    private fun watching(state: AssistantState, sessionId: String, asked: String? = null): AssistantState {
+        if (sessionId != state.runtimeId || state.activeTurn != null) return state
+        // A chat read just now may end with that question already.
+        val last = state.history.lastOrNull()?.takeIf { state.turns.isEmpty() && it.role == HistoryRole.USER }
+        val question = asked?.let(FileRefs::shown)?.takeUnless { it == last?.text }.orEmpty()
         // nextId is spent on it, so two turns started elsewhere never share an id (a list key).
-        else state.copy(nextId = state.nextId + 1, turns = (state.turns + AssistantTurn("remote-${state.nextId}", AssistantMode.ASK, "", "",
+        return state.copy(nextId = state.nextId + 1, turns = (state.turns + AssistantTurn("remote-${state.nextId}", AssistantMode.ASK, question, asked.orEmpty(),
             status = TurnStatus.STREAMING)).trimFinished())
+    }
 
     /** Applies [change] to the running turn when [sessionId] is this panel's chat. */
     private fun ours(state: AssistantState, sessionId: String, change: (AssistantTurn) -> AssistantTurn): Pair<AssistantState, List<AssistantEffect>> {

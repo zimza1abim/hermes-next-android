@@ -86,6 +86,80 @@ class AssistantMarkdownTest {
     }
 
     @Test
+    fun `the web addresses in what a person wrote are short links and the rest stays as it is`() {
+        val opened = mutableListOf<String>()
+        val url = "https://github.com/someone/some-workflow/blob/master/README.en.md"
+        val written = AssistantMarkdown.written("**이거** 봐: $url, 그리고 https://a.com/x.") { opened += it }
+        assertThat(written.text).isEqualTo("**이거** 봐: github.com/…/README.en.md, 그리고 a.com/x.")
+        val links = written.getLinkAnnotations(0, written.length).map { it.item as androidx.compose.ui.text.LinkAnnotation.Url }
+        assertThat(links.map { it.url }).containsExactly(url, "https://a.com/x").inOrder()
+        links.first().let { it.linkInteractionListener!!.onClick(it) }
+        assertThat(opened).containsExactly(url)
+        assertThat(AssistantMarkdown.written("javascript:alert(1) https:// 그냥 글") {}.getLinkAnnotations(0, 5)).isEmpty()
+    }
+
+    @Test
+    fun `a long address says where it leads and what is there`() {
+        assertThat(AssistantMarkdown.shortUrl("https://www.example.com/docs/")).isEqualTo("example.com/docs")
+        assertThat(AssistantMarkdown.shortUrl("https://example.com/docs/guide/skills/optional/page-one?utm_source=aaaaaaaa")).isEqualTo("example.com/…/page-one")
+        assertThat(AssistantMarkdown.shortUrl("https://example.com/" + "a".repeat(60))).isEqualTo("example.com/" + "a".repeat(28) + "…")
+        assertThat(AssistantMarkdown.shortUrl("https://example.com/?q=" + "a".repeat(60))).isEqualTo("example.com/…")
+    }
+
+    private fun drawn(line: String): String = AssistantMarkdown.inlineText(line) { _, _ -> }.let { a ->
+        a.text + a.spanStyles.joinToString("") { span ->
+            val look = listOfNotNull("B".takeIf { span.item.fontWeight != null }, "I".takeIf { span.item.fontStyle != null }, "S".takeIf { span.item.textDecoration != null }).joinToString("")
+            if (look.isEmpty()) "" else " $look:" + a.text.substring(span.start, span.end)
+        } + a.getLinkAnnotations(0, a.length).joinToString("") { " <" + (it.item as androidx.compose.ui.text.LinkAnnotation.Url).url + ">" }
+    }
+
+    @Test
+    fun `marks inside a line become what they mean`() {
+        mapOf(
+            "*기울임* 과 _밑줄_" to "기울임 과 밑줄 I:기울임 I:밑줄", "이것은*강조*예요" to "이것은강조예요 I:강조", "***둘 다***" to "둘 다 BI:둘 다", "**굵게 *안* 끝**" to "굵게 안 끝 B:굵게 안 끝 I:안",
+            "__굵게__ ~~취소~~" to "굵게 취소 B:굵게 S:취소", "\\*별\\*" to "*별*", "<https://a.com>" to "https://a.com <https://a.com>", "[글](https://a.com \"제목\")" to "글 <https://a.com>",
+            "[위키](https://en.wikipedia.org/wiki/A_(b)) 끝" to "위키 끝 <https://en.wikipedia.org/wiki/A_(b)>", "(https://a.com/x)" to "(https://a.com/x) <https://a.com/x>", "https://a.com/x_(y)." to "https://a.com/x_(y). <https://a.com/x_(y)>",
+            "\$\$E=mc^2\$\$" to "E=mc^2 I:E=mc^2",
+        ).forEach { (line, want) -> assertThat(drawn(line)).isEqualTo(want) }
+    }
+
+    @Test
+    fun `sums, names and paths keep their marks`() {
+        listOf("5*3*2", "2 * 3 * 4", "snake_case_name", "__init__.py 와 __main__", "*.kt 와 *.java", "a_b 와 c_d", "가격은 \$5 와 \$6", "x**2", "한글_이름_파일").forEach { assertThat(drawn(it)).isEqualTo(it) }
+        assertThat(drawn("`*a* ~~b~~ <br>`")).isEqualTo("*a* ~~b~~ <br>")
+    }
+
+    @Test
+    fun `lists, tasks, tables and code are read as they are commonly written`() {
+        fun items(text: String) = (AssistantMarkdown.parse(text).single() as AssistantMarkdown.Block.Items).items
+        assertThat(items("- [ ] 할 일\n- [x] 한 일\n+ 그냥").map { it.text to it.done }).containsExactly("할 일" to false, "한 일" to true, "그냥" to null).inOrder()
+        assertThat(AssistantMarkdown.parse("1. 하나\n   ```sh\n   ls\n     -la\n   ```\n2. 둘")).containsExactly(
+            AssistantMarkdown.Block.Items(listOf(AssistantMarkdown.Block.Item(0, "1.", "하나"))), AssistantMarkdown.Block.Fence(AssistantMarkdown.Code("sh", "ls\n  -la")),
+            AssistantMarkdown.Block.Items(listOf(AssistantMarkdown.Block.Item(0, "2.", "둘"))),
+        ).inOrder()
+        assertThat(AssistantMarkdown.parse("~~~\n```\n~~~")).containsExactly(AssistantMarkdown.Block.Fence(AssistantMarkdown.Code("", "```")))
+        assertThat(AssistantMarkdown.parse("a | b\n---|---\nx \\| y | `p|q`")).containsExactly(AssistantMarkdown.Block.Table(listOf(listOf("a", "b"), listOf("x | y", "`p|q`"))))
+        assertThat(AssistantMarkdown.parse("제목\n===\n## 둘째 ##\n문장\n---")).containsExactly(AssistantMarkdown.Block.Heading(1, "제목"), AssistantMarkdown.Block.Heading(2, "둘째"), AssistantMarkdown.Block.Paragraph("문장"), AssistantMarkdown.Block.Rule).inOrder()
+        assertThat(AssistantMarkdown.parse("> 하나\n> > 둘")).containsExactly(AssistantMarkdown.Block.Quote("하나\n둘"))
+    }
+
+    @Test
+    fun `HTML and marks for a messenger do not show`() {
+        assertThat(AssistantMarkdown.parse("줄<br>바꿈 &amp; `<br>`")).containsExactly(AssistantMarkdown.Block.Paragraph("줄\n바꿈 & `<br>`"))
+        assertThat(AssistantMarkdown.parse("<details><summary>더보기</summary>\n내용\n</details>")).containsExactly(AssistantMarkdown.Block.Paragraph("더보기\n내용"))
+        assertThat(AssistantMarkdown.parse("[[audio_as_voice]] 안녕")).containsExactly(AssistantMarkdown.Block.Paragraph("안녕"))
+        assertThat(AssistantMarkdown.parse("a < b, List<String>")).containsExactly(AssistantMarkdown.Block.Paragraph("a < b, List<String>"))
+        assertThat(AssistantMarkdown.plain("- [x] *한* 일 ~~취소~~ <br>끝")).isEqualTo("한 일 취소 끝")
+    }
+
+    @Test
+    fun `an answer in parts is read as it is whole, also with code in a list or between tildes`() {
+        val whole = "1. 하나\n   ```sh\n   ls\n\n   pwd\n   ```\n\n2. 둘\n\n~~~\n```\n\nx\n~~~\n\n끝"
+        val growing = AssistantMarkdown.IncrementalParser()
+        for (end in 1..whole.length) assertThat(growing.parse(whole.take(end))).isEqualTo(AssistantMarkdown.parse(whole.take(end)))
+    }
+
+    @Test
     fun `inlineText attaches link listener when provided`() {
         var clicked: Pair<String, String>? = null
         val styled = AssistantMarkdown.inlineText("[docs](https://example.com/a)") { label, url ->

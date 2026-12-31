@@ -57,7 +57,8 @@ sealed interface AssistantFrame {
         val ok: Boolean get() = errorCode == null && errorMessage == null
     }
 
-    data class Started(val sessionId: String, val at: ReplayCursor? = null, val generation: Int? = null) : AssistantFrame
+    /** [asked] is what another device asked, for those who only watch. */
+    data class Started(val sessionId: String, val at: ReplayCursor? = null, val generation: Int? = null, val asked: String? = null) : AssistantFrame
 
     /** The server stopped sending this chat's events because the phone fell behind; the chat has to be resumed. */
     data class Gap(val sessionId: String) : AssistantFrame
@@ -333,7 +334,7 @@ object AssistantProtocol {
             val sessionId = text(params, "session_id") ?: text(payload, "session_id")
             when (text(params, "type")) {
                 "gateway.ready" -> return AssistantFrame.Ready(payload.opt("session_authority") == true)
-                "message.start" -> return sessionId?.let { AssistantFrame.Started(it, cursor(params), int(params, "execution_generation")) }
+                "message.start" -> return sessionId?.let { AssistantFrame.Started(it, cursor(params), int(params, "execution_generation"), asked(payload)) }
                 "message.delta", "tool.start", "tool.generating", "tool.complete", "reasoning.started", "reasoning.delta", "reasoning.available", "status.update" -> return streamed(params)
                 "session.replay_gap" -> return sessionId?.let(AssistantFrame::Gap)
                 "groups.changed" -> {
@@ -401,7 +402,7 @@ object AssistantProtocol {
         if (messages == null) return null
         for (index in (minOf(before ?: messages.length(), messages.length()) - 1) downTo 0) {
             val row = messages.optJSONObject(index) ?: continue
-            if (row.opt("role") != role) continue
+            if (row.opt("role") != role || unseen(row) || isNotice(row)) continue
             val value = text(row, "text") ?: (row.opt("content") as? String)?.takeIf { it.isNotBlank() } ?: continue
             return value to index
         }
@@ -442,7 +443,7 @@ object AssistantProtocol {
         val title = row.optJSONObject("ui_meta")?.optJSONObject("hermes-bots")?.let { text(it, "title") } ?: text(row, "display_name")
         val standing = row.optJSONObject("canonical_session")?.let { chat ->
             text(chat, "id")?.let { id ->
-                ChatRow(id, title ?: name, text(chat, "preview")?.let(AssistantMarkdown::plain)?.take(MAX_PREVIEW),
+                ChatRow(id, title ?: name, text(chat, "preview")?.let(FileRefs::shown)?.let(AssistantMarkdown::plain)?.take(MAX_PREVIEW),
                     (chat.opt("last_active") as? Number)?.toDouble()?.takeIf { it > 0 }, pinned = true, profile = name, defaultProfile = index == 0,
                     kind = ChatKind.BOT)
             }
@@ -475,7 +476,7 @@ object AssistantProtocol {
             ChatRow(
                 id = id,
                 title = text(row, "title"),
-                preview = text(row, "preview")?.let(AssistantMarkdown::plain)?.take(MAX_PREVIEW),
+                preview = text(row, "preview")?.let(FileRefs::shown)?.let(AssistantMarkdown::plain)?.take(MAX_PREVIEW),
                 lastActiveAt = ((row.opt("last_active") ?: row.opt("started_at")) as? Number)?.toDouble(),
                 // The server's `is_active` only says the chat was used in the last five minutes; whether an
                 // answer is being written is known to the app itself (see AssistantController).
@@ -504,18 +505,90 @@ object AssistantProtocol {
     val SIDEBAR_PATH = "/api/profiles/sessions/sidebar?recents_profile=all&recents_limit=200&cron_limit=50&messaging_limit=100" +
         "&recents_exclude=" + NOT_CHATS.joinToString(",") + "&messaging_exclude=" + NOT_MESSAGING.joinToString(",")
 
-    /** The display rows the server projects from a stored transcript; rows with nothing to show are skipped. */
-    /** The user's and the bot's own words of a stored transcript; tool rows and empty rows are left out. */
-    private fun history(rows: JSONArray): List<HistoryRow> = (0 until rows.length()).mapNotNull { index ->
-        val row = rows.optJSONObject(index) ?: return@mapNotNull null
-        val role = when (row.opt("role")) {
-            "user" -> HistoryRole.USER
-            "assistant" -> HistoryRole.ASSISTANT
-            else -> return@mapNotNull null
-        }
-        (text(row, "text") ?: text(row, "content"))?.let { HistoryRow(role, if (role == HistoryRole.USER) FileRefs.shown(it) else it, AssistantClock.normalize(row.opt("timestamp"))) }
+    /** The question another device sent, with its files named under it. */
+    private fun asked(payload: JSONObject): String? {
+        val refs = payload.optJSONArray("user_attachment_refs")?.let { list -> (0 until list.length()).mapNotNull { list.opt(it) as? String } }.orEmpty()
+        return (listOfNotNull(text(payload, "user_text")) + refs).joinToString("\n").takeIf { it.isNotBlank() }
     }
 
+    /** Rows Hermes itself put in a chat (`display_kind`): nobody said them, whoever's place they are in. */
+    private val NOTICES = setOf("model_switch", "personality_switch", "process_complete", "async_delegation_complete", "auto_continue", "failed_turn", "plugin_card")
+    /** A wake while a process runs, from before the server marked those as hidden. */
+    private val HEARTBEAT = Regex("^\\[Background process \\S+ heartbeat #\\d+ ")
+    private val PROCESS_NOTICE = Regex("\\[IMPORTANT: Background process [\\s\\S]*]")
+
+    private fun metadata(row: JSONObject): JSONObject? = when (val value = row.opt("display_metadata")) {
+        is JSONObject -> value
+        // An older server hands it over as text.
+        is String -> runCatching { JSONObject(value) }.getOrNull()
+        else -> null
+    }
+
+    /** A row that is for the model alone: scaffolding, or its own copy of what the chat shows already. */
+    private fun unseen(row: JSONObject): Boolean = row.opt("display_kind") == "hidden" || metadata(row)?.opt("model_only") == true ||
+        (row.opt("role") == "user" && (text(row, "text") ?: text(row, "content"))?.let(HEARTBEAT::containsMatchIn) == true)
+
+    private fun isNotice(row: JSONObject): Boolean {
+        val kind = text(row, "display_kind")
+        if (kind != null && kind != "internal_notification") return kind in NOTICES
+        return when (metadata(row)?.opt("presentation")) {
+            "notice" -> true
+            "user" -> false
+            else -> kind == null && row.opt("role") == "user" && (text(row, "text") ?: text(row, "content"))?.trim()?.let(PROCESS_NOTICE::matches) == true
+        }
+    }
+
+    /**
+     * A stored transcript as it is shown: what was said, what Hermes itself noted in between, and with a bot's last
+     * words of a turn what it did for them (its tool rows and thoughts, which have no row of their own here).
+     */
+    private fun history(rows: JSONArray): List<HistoryRow> {
+        val shown = mutableListOf<HistoryRow>()
+        val steps = mutableListOf<WorkStep>()
+        var lastWords = -1
+        fun endTurn() {
+            if (lastWords >= 0 && steps.any { it is ToolUse }) shown[lastWords] = shown[lastWords].copy(work = BotWork(steps.takeLast(MAX_STEPS)))
+            steps.clear()
+            lastWords = -1
+        }
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            if (unseen(row)) continue
+            val role = row.opt("role")
+            val kind = text(row, "display_kind")
+            val at = AssistantClock.normalize(row.opt("timestamp"))
+            val said = text(row, "text") ?: text(row, "content")
+            when {
+                role == "tool" -> text(row, "name")?.let { name ->
+                    steps += ToolUse(text(row, "tool_call_id") ?: "row-$index", name, text(row, "context")?.replace(Regex("\\s+"), " ")?.trim()?.take(MAX_DETAIL), running = false)
+                }
+                isNotice(row) -> {
+                    // What wakes the bot begins a turn of its own.
+                    if (role == "user") endTurn()
+                    val words = metadata(row)?.let { text(it, "display_text") } ?: said.takeIf { kind == "failed_turn" || kind == "plugin_card" || kind == "model_switch" }
+                    shown += HistoryRow(HistoryRole.NOTICE, words?.let(AssistantMarkdown::unmarked).orEmpty().take(MAX_NOTICE), at, kind)
+                }
+                role == "user" && said != null -> {
+                    endTurn()
+                    shown += HistoryRow(HistoryRole.USER, FileRefs.shown(said), at)
+                    if (kind == "content_refused") shown += HistoryRow(HistoryRole.NOTICE, "", at, kind)
+                }
+                role == "assistant" -> {
+                    (text(row, "reasoning") ?: text(row, "reasoning_content"))?.let { steps += Thought(it.trim().take(MAX_THOUGHT), open = false) }
+                    if (said != null) {
+                        shown += HistoryRow(HistoryRole.ASSISTANT, said, at)
+                        lastWords = shown.lastIndex
+                    }
+                }
+            }
+        }
+        endTurn()
+        return shown
+    }
+
+    private const val MAX_STEPS = 200
+    private const val MAX_THOUGHT = 2_000
+    private const val MAX_NOTICE = 400
     private const val MAX_PREVIEW = 160
     private const val MAX_DETAIL = 400
 

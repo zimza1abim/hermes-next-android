@@ -45,11 +45,17 @@ internal object SharedToBot {
     private const val MAX_TEXT = 100_000
 }
 
-/** The files of a question as the server names them: `@file:` and a path, quoted when it has spaces. */
+/**
+ * What a question refers to as the server names it: `@file:`, `@folder:` or `@url:` and where it is, quoted when it
+ * has spaces. The server keeps the question with all it read there written under it, for the model alone.
+ */
 internal object FileRefs {
     private const val ONE = "@file:(?:`([^`\n]+)`|\"([^\"\n]+)\"|'([^'\n]+)'|(\\S+))"
-    private val ref = Regex(ONE)
     private val atEnd = Regex("(?:\\n$ONE)+\\z")
+    private val any = Regex("(?<![\\p{L}\\p{N}_/])@(file|folder|url):(?:`([^`\n]+)`|\"([^\"\n]+)\"|'([^'\n]+)'|(\\S+))")
+    private val reference = Regex("(?<![\\p{L}\\p{N}_/])@(?:(?:diff|staged)\\b|[A-Za-z][\\w-]*:\\S)")
+    /** How what the server adds begins (`agent/context_references.py`); the same line over anything else is the user's own. */
+    private val added = Regex("(?:^|\n)--- (?:Attached Context ---\\s*\n(?:📄|🧾|📎|📁|🌐|📌) \\S.*?(?: \\(| — )|Context Warnings ---\\s*\n- \\S.*?: )")
 
     /** [prompt] with each of [refs] on a line of its own; one it already names is not named twice. */
     fun add(prompt: String, refs: List<String>): String = (listOf(prompt) + refs.filter { it !in prompt }).joinToString("\n")
@@ -57,6 +63,27 @@ internal object FileRefs {
     /** [prompt] without the files [add] put there: asked again, they are uploaded again. */
     fun strip(prompt: String): String = prompt.replace(atEnd, "")
 
-    /** What people read: each file by its name. */
-    fun shown(text: String): String = ref.replace(text) { match -> "\uD83D\uDCCE " + match.groupValues.drop(1).first { it.isNotEmpty() }.substringAfterLast('/') }
+    /** The question as it was asked, without what the server read for it. */
+    fun typed(text: String): String {
+        val at = added.find(text)?.range?.first ?: return text
+        // Only something referred to can have been read.
+        return if (reference.containsMatchIn(text.substring(0, at))) text.substring(0, at).trimEnd() else text
+    }
+
+    /** What people read: the question as it was asked, each file by its name and each link as the link it is. */
+    fun shown(text: String): String = any.replace(typed(text)) { match ->
+        val bare = match.groupValues[5]
+        val value = bare.ifEmpty { match.groupValues.subList(2, 5).first { it.isNotEmpty() } }.let { if (bare.isEmpty()) it else it.trimEnd(*PUNCTUATION) }
+        val rest = if (bare.isEmpty()) "" else bare.substring(value.length)
+        when (match.groupValues[1]) {
+            "url" -> value
+            "folder" -> "\uD83D\uDCC1 " + value.trimEnd('/').substringAfterLast('/')
+            else -> "\uD83D\uDCCE " + value.substringAfterLast('/')
+        } + rest
+    }
+
+    /** Whether the server's [kept] question is the one that was [sent]: it may name a file shorter and has more under it. */
+    fun same(kept: String, sent: String): Boolean = kept.trim() == sent.trim() || shown(kept).trim() == shown(sent).trim()
+
+    private val PUNCTUATION = charArrayOf(',', '.', ';', '!', '?')
 }

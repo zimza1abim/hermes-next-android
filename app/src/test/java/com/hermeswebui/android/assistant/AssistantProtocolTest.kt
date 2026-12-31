@@ -130,7 +130,7 @@ class AssistantProtocolTest {
         val resumed = AssistantProtocol.parse("""{"jsonrpc":"2.0","id":5,"result":{"session_id":"live","messages":[
             {"role":"user","text":"hello"},{"role":"tool","name":"terminal","context":"ls -la"},
             {"role":"assistant","text":"hi"},{"role":"assistant","text":"  "},{"role":"system","text":"note"}]}}""") as AssistantFrame.Reply
-        assertThat(resumed.history).containsExactly(HistoryRow(HistoryRole.USER, "hello"), HistoryRow(HistoryRole.ASSISTANT, "hi")).inOrder()
+        assertThat(resumed.history).containsExactly(HistoryRow(HistoryRole.USER, "hello"), HistoryRow(HistoryRole.ASSISTANT, "hi", work = BotWork(listOf(ToolUse("row-1", "terminal", "ls -la", running = false))))).inOrder()
 
         val roster = AssistantProtocol.parse("""{"jsonrpc":"2.0","id":6,"result":{"profiles":[
             {"name":"default","display_name":"Main","has_avatar":true},
@@ -174,5 +174,48 @@ class AssistantProtocolTest {
 
         val globalChanged = AssistantProtocol.parse("""{"method":"event","params":{"type":"groups.changed","payload":{}}}""")
         assertThat(globalChanged).isEqualTo(AssistantFrame.GroupsChanged(null))
+    }
+
+    private fun kept(vararg rows: String) = (AssistantProtocol.parse("""{"jsonrpc":"2.0","id":1,"result":{"session_id":"s","messages":[${rows.joinToString(",")}]}}""") as AssistantFrame.Reply)
+
+    @Test
+    fun `what Hermes itself put in a chat is nobody's message`() {
+        val reply = kept(
+            """{"role":"user","text":"빌드해 줘"}""", """{"role":"assistant","text":"돌려 놨어."}""",
+            """{"role":"user","text":"[IMPORTANT: Background process p1 finished …]","display_kind":"process_complete","display_metadata":{"display_text":"build finished"}}""",
+            """{"role":"assistant","text":"빌드가 끝났어."}""",
+            """{"role":"user","text":"scaffold","display_kind":"hidden"}""", """{"role":"user","text":"copy","display_metadata":"{\"model_only\":true}"}""",
+            """{"role":"user","text":"wake","display_kind":"internal_notification","display_metadata":{"presentation":"notice","display_text":"cron done"}}""",
+            """{"role":"user","text":"[Background process p1 heartbeat #3 after 60s]"}""", """{"role":"user","text":"[IMPORTANT: Background process p2 matched]"}""", """{"role":"system","text":"Model: x","display_kind":"model_switch"}""",
+            """{"role":"user","text":"질문","display_kind":"content_refused"}""", """{"role":"user","text":"/plan 정리","display_kind":"skill_invocation"}""", """{"role":"user","text":"끼어든 말","display_kind":"steer"}""",
+        )
+        assertThat(reply.history!!.map { Triple(it.role, it.text, it.kind) }).containsExactly(
+            Triple(HistoryRole.USER, "빌드해 줘", null), Triple(HistoryRole.ASSISTANT, "돌려 놨어.", null), Triple(HistoryRole.NOTICE, "build finished", "process_complete"),
+            Triple(HistoryRole.ASSISTANT, "빌드가 끝났어.", null), Triple(HistoryRole.NOTICE, "cron done", "internal_notification"), Triple(HistoryRole.NOTICE, "", null),
+            Triple(HistoryRole.NOTICE, "Model: x", "model_switch"), Triple(HistoryRole.USER, "질문", null), Triple(HistoryRole.NOTICE, "", "content_refused"),
+            Triple(HistoryRole.USER, "/plan 정리", null), Triple(HistoryRole.USER, "끼어든 말", null),
+        ).inOrder()
+    }
+
+    @Test
+    fun `the last question is one somebody asked`() {
+        assertThat(kept("""{"role":"user","text":"빌드해 줘"}""", """{"role":"user","text":"[…]","display_kind":"process_complete"}""", """{"role":"assistant","text":"끝"}""").lastQuestion).isEqualTo("빌드해 줘")
+    }
+
+    @Test
+    fun `what a bot did for an answer is there again when the chat is opened again`() {
+        val rows = kept(
+            """{"role":"user","text":"가능해?"}""", """{"role":"assistant","text":"구조부터 볼게.","reasoning":"생성기를 봐야겠다"}""",
+            """{"role":"tool","name":"terminal","context":"grep -r  blush .","tool_call_id":"c1"}""", """{"role":"tool","name":"read_file","context":"a.ts"}""",
+            """{"role":"assistant","text":"가능해."}""", """{"role":"user","text":"고마워"}""", """{"role":"assistant","text":"응.","reasoning":"인사다"}""",
+        ).history!!
+        assertThat(rows.map { it.work.steps.size }).containsExactly(0, 0, 3, 0, 0).inOrder()
+        assertThat(rows[2].work.steps).containsExactly(Thought("생성기를 봐야겠다", open = false), ToolUse("c1", "terminal", "grep -r blush .", running = false), ToolUse("row-3", "read_file", "a.ts", running = false)).inOrder()
+    }
+
+    @Test
+    fun `a question another device sent comes with the answer it starts`() {
+        val started = AssistantProtocol.parse("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s","payload":{"user_text":"이거 봐 줘","user_attachment_refs":["@file:a.pdf"]}}}""") as AssistantFrame.Started
+        assertThat(started.asked).isEqualTo("이거 봐 줘\n@file:a.pdf")
     }
 }

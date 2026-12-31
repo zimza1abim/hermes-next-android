@@ -3,6 +3,7 @@ package com.hermeswebui.android.webapp
 import android.app.NotificationManager
 import androidx.annotation.StringRes
 import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.AssistantMedia
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -593,7 +594,8 @@ object WebappAlertReducer {
         }
         if (state.visible || !state.settings.isEnabled(kind) || state.isShownElsewhere(event.sessionId)) return null
         if (event !is GatewayEvent.GroupMessage && state.sessions[event.sessionId]?.inGroup == true) return null
-        val alert = alert(state, kind, event.sessionId, event.sessionId, reason, detail, actions = null)
+        // A file it hands over is told by its name, not by where it lies.
+        val alert = alert(state, kind, event.sessionId, event.sessionId, reason, detail?.let(AssistantMedia::named), actions = null)
         // A group is no session: who and where come with the message itself.
         return if (event is GatewayEvent.GroupMessage) alert.copy(title = event.room.takeIf { state.settings.showPreview }, bot = event.bot, author = event.author) else alert
     }

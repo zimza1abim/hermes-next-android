@@ -598,6 +598,11 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             loadImage = controller::loadImage,
             saveImage = controller::saveImage,
             saveFile = { path, said -> controller.state.value.let { admin.download(applicationContext, path, AssistantMedia.fileName(path), it.profile, it.storedId, said) } },
+            botFiles = BotFiles(
+                save = { profile, path, said -> admin.download(applicationContext, path, AssistantMedia.fileName(path), profile, null, said) },
+                load = { profile, source, done -> controller.loadPicture(source, profile, AssistantMedia.SCREEN, done) },
+                keep = { profile, source, done -> controller.saveImage(source, profile, done) },
+            ),
             onSlash = controller::loadSlash,
             onVoice = { VoiceActivity.start(this, controller.state.value.profile) },
         )

@@ -88,7 +88,7 @@ internal data class RoomScreenModel(val state: RoomState, val draft: String, val
 
 /**
  * One bot group chat: its log, newest at the bottom, and a field to write to every bot in it. The bots'
- * words may come from another machine, so pictures and files they name are not fetched.
+ * words may come from another machine: pictures and files are fetched only for the bots of this server.
  */
 @Composable
 internal fun RoomPane(
@@ -298,7 +298,7 @@ private fun FaceRow(name: String, label: String, detail: String? = null, onClick
 @Composable
 private fun RoomMessageItem(message: RoomMessage, roster: RoomRoster, avatar: (String) -> ImageBitmap?, onMention: (RoomFace) -> Unit) {
     if (message.mine) {
-        val shown = remember(message.text, roster) { roster.toReader(message.text) }
+        val shown = remember(message, roster) { (listOf(roster.toReader(FileRefs.shown(message.text))) + message.files.map { "📎 $it" }).filter(String::isNotBlank).joinToString("\n") }
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Box(Modifier.widthIn(max = 320.dp)) { QuestionBubble(shown, maxLines = 12) }
         }
@@ -313,7 +313,7 @@ private fun RoomMessageItem(message: RoomMessage, roster: RoomRoster, avatar: (S
         Column(Modifier.padding(start = 6.dp).weight(1f)) {
             // Who speaks is the first thing to read in a group.
             SpeakerName(face.name)
-            Answer(message.text, writing = false, showMedia = false)
+            FilesOf(face.profile) { Answer(message.text, writing = false, away = face.profile == null) }
         }
     }
 }

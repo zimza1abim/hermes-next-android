@@ -332,11 +332,13 @@ private fun ColumnScope.CardPage(view: KanbanView, people: KanbanPeople, actions
             item(key = "reading") { Box(Modifier.padding(horizontal = 6.dp, vertical = 20.dp)) { if (view.detailFailed) Text(stringResource(R.string.menu_load_failed), style = InkType.Label.copy(color = Ink.Red)) else LoadingIndicator() } }
             return@LazyColumn
         }
-        if (detail.body.isNotBlank()) item(key = "body") { Box(Modifier.padding(top = 16.dp)) { Answer(detail.body, writing = false, showMedia = false) } }
+        // The bot whose files these texts name; the server's own where the card has none.
+        val worker = card.assignee ?: detail.runs.firstNotNullOfOrNull { it.profile } ?: people.bots.firstOrNull { it.own }?.name ?: "default"
+        if (detail.body.isNotBlank()) item(key = "body") { Box(Modifier.padding(top = 16.dp)) { FilesOf(worker) { Answer(detail.body, writing = false) } } }
         val result = detail.result ?: detail.runs.firstNotNullOfOrNull { it.summary }
         if (!result.isNullOrBlank()) {
             item(key = "result-title") { SectionTitle(stringResource(R.string.kanban_result), null, Modifier.padding(start = 6.dp, top = 14.dp)) }
-            item(key = "result") { Answer(result, writing = false, showMedia = false) }
+            item(key = "result") { FilesOf(worker) { Answer(result, writing = false) } }
         }
         if (detail.linked.isNotEmpty()) {
             item(key = "linked-title") { SectionTitle(stringResource(R.string.kanban_linked), null, Modifier.padding(start = 6.dp, top = 14.dp)) }
@@ -358,7 +360,7 @@ private fun ColumnScope.CardPage(view: KanbanView, people: KanbanPeople, actions
                     Text(people.name(note.author), style = InkType.Label.copy(fontWeight = FontWeight.SemiBold, color = Ink.Text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (note.at > 0) Text(ago(note.at.toDouble(), strings), style = InkType.Meta, modifier = Modifier.padding(start = 8.dp))
                 }
-                Answer(note.text, writing = false, showMedia = false)
+                FilesOf(note.author.takeIf { name -> people.bots.any { it.name == name } } ?: worker) { Answer(note.text, writing = false) }
             }
         }
     }

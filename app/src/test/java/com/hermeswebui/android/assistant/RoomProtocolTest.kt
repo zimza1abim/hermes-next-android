@@ -119,6 +119,19 @@ class RoomProtocolTest {
     }
 
     @Test
+    fun `what the user sent along from the Desktop is named, also without a word`() {
+        val file = """[{"attachment_id":"att_1","kind":"pdf","name":"계획.pdf","mime":"application/pdf","size":3}]"""
+        val messages = RoomProtocol.logPage(result(
+            """{"events":[
+                {"room_id":"r","seq":1,"event_id":"e1","kind":"message.user","actor":{"kind":"user"},"payload":{"text":"봐 줘","attachments":$file}},
+                {"room_id":"r","seq":2,"event_id":"e2","kind":"message.user","actor":{"kind":"user"},"payload":{"text":"","attachments":$file}},
+                {"room_id":"r","seq":3,"event_id":"e3","kind":"message.user","actor":{"kind":"user"},"payload":{"text":"","attachments":[]}}
+            ],"cursor":3}"""
+        ), emptyList())!!.events.map { it.message }
+        assertThat(messages.map { it?.let { m -> m.text to m.files } }).containsExactly("봐 줘" to listOf("계획.pdf"), "" to listOf("계획.pdf"), null).inOrder()
+    }
+
+    @Test
     fun `a log page applies only from the cursor on, skips what is held and refuses a hole`() {
         fun events(vararg seqs: Long) = seqs.map { RoomEvent(it, null) }
         assertThat(RoomProtocol.after(2, events(1, 2, 3, 4))!!.map { it.seq }).containsExactly(3L, 4L).inOrder()

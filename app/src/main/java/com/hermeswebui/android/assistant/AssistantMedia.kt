@@ -199,6 +199,13 @@ internal object AssistantMedia {
         }?.takeIf { it.isNotBlank() }
     }
 
+    /** [text] for one line of a list or an alert: of a file or a picture it hands over only the name. */
+    fun named(text: String): String {
+        val media = extract(text)
+        val names = (media.sources.filterNot { it.startsWith("data:") } + media.files).map(::fileName)
+        return if (names.isEmpty()) media.text else (listOf(media.text) + names.joinToString(", ")).filter(String::isNotBlank).joinToString(" ")
+    }
+
     /** The name to save [path] under. */
     fun fileName(path: String): String {
         val last = path.substringBefore('?').trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')

@@ -7,7 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** The chats screen with bots and chats that exist nowhere: no server is asked for anything. */
-internal class MadeUpChats(private val state: AssistantState = OPEN) {
+internal class MadeUpChats(private val state: AssistantState = OPEN, private val group: RoomView? = null) {
     var pane by mutableStateOf(Pane.LIST)
     var peek by mutableStateOf(true)
     var tab by mutableStateOf<String?>(ChatsView.ALL)
@@ -17,6 +17,9 @@ internal class MadeUpChats(private val state: AssistantState = OPEN) {
 
     /** Every file that was asked for. */
     val saved = mutableStateListOf<String>()
+
+    /** Every picture that was asked for in a group, after the profile it was asked of. */
+    val asked = mutableStateListOf<String>()
 
     private val rows = List(60) { i ->
         ChatRow("c$i", "가짜 대화 $i", "마지막으로 나눈 이야기의 첫 줄이 여기에 길게 보입니다 $i", lastActiveAt = 1_700_000_000.0 - i * 600, profile = if (i % 6 == 0) "main" else bots[i % 6 - 1].name, defaultProfile = i % 6 == 0)
@@ -28,13 +31,14 @@ internal class MadeUpChats(private val state: AssistantState = OPEN) {
             onDraft = {}, onMode = {}, onModel = {}, onEffort = {}, onBrowseModels = {}, onSend = {}, onStop = {}, onAgain = {}, onClose = {},
             onNewChat = {}, onRetry = {}, onApprove = { _, _ -> }, onOpenApp = {}, onReplace = {}, onPickPhotos = {}, onTakePhoto = {}, onRemovePhoto = {}, thumbnail = { null },
             saveFile = { path, said -> saved += path; said(SAVING) },
+            botFiles = BotFiles({ profile, path, said -> saved += "$profile:$path"; said(SAVING) }, { profile, source, done -> asked += "$profile:$source"; done(null); {} }, { _, _, done -> done(false) }),
         )
         val chats = ChatsActions(
             onOpen = { pane = Pane.CHAT; peek = true }, onNew = {}, onTab = { tab = it; tabs += it }, onDelete = {}, onRename = { _, _ -> }, onPin = { _, _ -> }, onArchive = {}, onPoll = {},
             onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onMenu = { pane = Pane.MENU }, onVoice = {}, onExit = {}, onHome = { peek = false },
         )
         val menu = MenuActions({ pane = it }, {}, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {})
-        val room = RoomScreenModel(RoomState(), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}))
+        val room = RoomScreenModel(RoomState(link = AssistantLink.Ready, driver = true, open = group), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}))
         HermesTheme {
             ChatScreen(
                 state, "", AssistantMode.ASK, emptyList(), 0, ModelChoice(emptyList(), ChatSetup(), Catalog()), actions,

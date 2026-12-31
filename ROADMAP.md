@@ -50,3 +50,8 @@ Nothing open.
 | UX-015 | 2026-12-30 | Voice call | After a call the chat shows a card and, under it, the point, what was asked for and what is left (`CallRecord`). Four Gemini live models can be picked instead of two, and 4 Live has 65 Korean voices. |
 | BUG-078 | 2026-12-30 | Native chats | An answer that waited for a tool looked frozen: a cursor and nothing else. The chat now says what the bot thinks and which tool it uses on what, and afterwards all it did (`BotWork`). |
 | UX-016 | 2026-12-30 | Native chats | A file a bot hands over is a card that downloads it, whatever its kind; it used to be a path in the text. |
+| BUG-079 | 2026-12-31 | Native chats | A message with a link showed all the server had read there for the bot, and after a break it could be called unsent. Both read the message as it was typed (`FileRefs`). |
+| BUG-080 | 2026-12-31 | Native chats | What Hermes itself puts in a chat (a finished background job, a changed model) stood there as the user's own words; it is a quiet line now, and what is meant for the model alone is left out. |
+| BUG-081 | 2026-12-31 | Native chats | Common marks (`*italics*`, `~~struck~~`, task boxes, tables without outer bars, HTML breaks) showed as signs, and an address with brackets was cut. |
+| UX-017 | 2026-12-31 | Native chats | What a bot did for an answer can still be looked up after the chat was closed, and a question asked on another device shows with its answer. |
+| UX-018 | 2026-12-31 | Groups, board, alerts | Files bots hand over in a group or on the board are cards too, fetched as the bot that sent them; nothing a bot of another machine names is asked of this server. Alerts tell a file by its name. |

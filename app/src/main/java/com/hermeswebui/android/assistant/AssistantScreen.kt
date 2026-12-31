@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -175,6 +177,8 @@ internal class AssistantActions(
     val saveImage: ImageSaver? = null,
     /** Downloads a file of the Hermes machine that a bot handed over; null offers no download. */
     val saveFile: FileSaver? = null,
+    /** Fetches files and pictures of the bots of a group or a board, each by its own profile. */
+    val botFiles: BotFiles? = null,
     /** Starts a voice call in this conversation; null offers no voice button. */
     val onVoice: (() -> Unit)? = null,
     /** Sends the draft into the answer that is being written; null always sends it as the next question. */
@@ -543,7 +547,8 @@ internal fun QuestionBubble(text: String, maxLines: Int) {
     Column(horizontalAlignment = Alignment.End) {
         Box {
             val style = InkType.Body.copy(lineHeight = 23.sp, color = Ink.OnMine)
-            val named = pilled(remember(text) { AnnotatedString(text) }, style, mine = true)
+            val links = LocalUriHandler.current
+            val named = pilled(remember(text, links) { AssistantMarkdown.written(text) { url -> runCatching { links.openUri(url) } } }, style, mine = true)
             Text(
                 named.text,
                 inlineContent = named.pills,
@@ -684,8 +689,32 @@ private fun HistoryItem(row: HistoryRow) {
         }
         HistoryRole.ASSISTANT -> Spoken {
             Answer(row.text, writing = false)
-            row.at?.let { ClockLabel(it, Modifier.padding(start = 4.dp, top = 6.dp)) }
+            Row(Modifier.padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                row.at?.let { ClockLabel(it) }
+                WorkDone(row.work)
+            }
         }
+        HistoryRole.NOTICE -> Notice(row)
+    }
+}
+
+/** What Hermes itself noted in a chat, in the middle and quiet: nobody said it. */
+@Composable
+private fun Notice(row: HistoryRow) {
+    val title = when (row.kind) {
+        "model_switch" -> R.string.notice_model
+        "personality_switch" -> R.string.notice_personality
+        "process_complete" -> R.string.notice_process
+        "async_delegation_complete" -> R.string.notice_delegation
+        "auto_continue" -> R.string.notice_continue
+        "failed_turn" -> R.string.notice_failed
+        "content_refused" -> R.string.notice_refused
+        "plugin_card" -> null
+        else -> R.string.notice_other
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (title != null) Text(stringResource(title), style = InkType.Label.copy(fontSize = 13.sp), textAlign = TextAlign.Center)
+        if (row.text.isNotEmpty()) Text(row.text, style = InkType.Meta, textAlign = TextAlign.Center, maxLines = if (title == null) 8 else 3, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -714,12 +743,16 @@ internal fun answerParts(blocks: List<AssistantMarkdown.Block>): List<IntRange> 
 
 /** The answer block by block: settled prefix chunks are cached for both media extraction and Markdown parsing. */
 @Composable
-internal fun Answer(shown: String, writing: Boolean, showMedia: Boolean = true) {
+internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
     // Images the answer names are drawn as pictures under its text, not as their Markdown or file path.
-    // Without [showMedia] (a group chat's text from another machine) nothing it names is fetched or drawn.
+    // Of a bot that is [away], on another machine, nothing is fetched: what it names is only named.
     val mediaExtractor = remember { AssistantMedia.IncrementalExtractor() }
-    val media = remember(shown, showMedia, writing) {
-        if (showMedia) mediaExtractor.extract(if (writing) AssistantMedia.withoutOpenTag(shown) else shown) else AssistantMedia.Extraction(shown, emptyList())
+    val media = remember(shown, away, writing) {
+        mediaExtractor.extract(if (writing) AssistantMedia.withoutOpenTag(shown) else shown).let { found ->
+            if (!away) return@let found
+            val (written, named) = found.sources.partition { it.startsWith("data:") }
+            found.copy(sources = written, files = named + found.files)
+        }
     }
     val parser = remember { AssistantMarkdown.IncrementalParser() }
     val blocks = remember(media.text) { parser.parse(media.text) }
@@ -727,7 +760,7 @@ internal fun Answer(shown: String, writing: Boolean, showMedia: Boolean = true) 
     var pendingLink by remember { mutableStateOf<Pair<String, String>?>(null) }
     var linkError by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
-    val saver = LocalFileSaver.current.takeIf { showMedia }
+    val saver = LocalFileSaver.current
     val context = LocalContext.current
     val openUrl: (String) -> Unit = remember(uriHandler, resources, saver) {
         { url ->
@@ -836,8 +869,11 @@ private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean, onLi
             // The marker sits in its own column, so a wrapped line lines up with the text above it.
             Row(Modifier.padding(start = (item.depth.coerceAtMost(4) * 16).dp)) {
                 if (item.marker != null) Text(item.marker, style = InkType.Body.copy(color = Ink.Muted, fontWeight = FontWeight.Medium), modifier = Modifier.widthIn(min = 24.dp).alignByBaseline())
-                // The dot sits at half a line, whatever size the phone draws text at.
-                else Box(Modifier.width(17.dp).height(with(LocalDensity.current) { InkType.Body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) { Box(Modifier.size(5.dp).clip(CircleShape).background(if (item.depth == 0) Ink.Text else Ink.Faint)) }
+                // A task's box, and the dot, sit at half a line, whatever size the phone draws text at.
+                else if (item.done != null) Box(Modifier.width(28.dp).height(with(LocalDensity.current) { InkType.Body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
+                    Icon(if (item.done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, stringResource(if (item.done) R.string.assistant_task_done else R.string.assistant_task_open),
+                        tint = if (item.done) Ink.Accent else Ink.Muted, modifier = Modifier.size(19.dp))
+                } else Box(Modifier.width(17.dp).height(with(LocalDensity.current) { InkType.Body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) { Box(Modifier.size(5.dp).clip(CircleShape).background(if (item.depth == 0) Ink.Text else Ink.Faint)) }
                 MarkdownText(styled, style = InkType.Body, modifier = Modifier.weight(1f).then(if (item.marker != null) Modifier.alignByBaseline() else Modifier))
             }
         }
