@@ -123,6 +123,7 @@ extensions.configure<ApplicationExtension>("android") {
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["listener"] = "com.hermeswebui.android.ClearScreen"
         buildConfigField(
             "String",
             "GITHUB_RELEASES_PAGE_URL",
