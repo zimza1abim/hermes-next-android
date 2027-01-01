@@ -325,7 +325,7 @@ internal fun ChatScreen(
                     pinned = view.chats.any { it.kind == ChatKind.ROOM && it.pinned && it.id == lastRoom.state.open?.room?.id },
                     onPin = { pinned -> view.chats.firstOrNull { it.kind == ChatKind.ROOM && it.id == lastRoom.state.open?.room?.id }?.let { chats.onPin(it, pinned) } },
                 )
-                else ChatPane(state, draft, mode, photos, preparing, models, actions, limits[state.profile ?: botRow?.name], bot, chats.onBackToList, actions.onNewChat)
+                else ChatPane(state, draft, mode, photos, preparing, models, actions, limits[state.profile ?: botRow?.name], inSight = !listed && menuPane == null, bot, chats.onBackToList, actions.onNewChat)
             },
         ) }
         MenuLayer(menuPane, onBack = goBack) { page ->
@@ -1269,6 +1269,7 @@ private fun ChatPane(
     models: ModelChoice,
     actions: AssistantActions,
     limits: BotLimits?,
+    inSight: Boolean,
     bot: Bot?,
     onList: () -> Unit,
     onNew: () -> Unit,
@@ -1297,7 +1298,7 @@ private fun ChatPane(
         },
         footer = { modifier ->
             Column(modifier) {
-                LimitNotice(limits)
+                LimitNotice(limits, inSight)
                 Footer(state, draft, mode, photos, preparing, conversation = true, keepsKeyboard = true, actions = actions)
             }
         },
@@ -1317,9 +1318,13 @@ private fun ChatPane(
     }
 }
 
-/** Over the field: that the bot's provider has little left, and when there is more again. A tap puts it away for this chat. */
+/**
+ * Over the field: that the bot's provider has little left, and when there is more again. It is said once and goes by
+ * itself, or with a tap; what is left can always be seen on the bot's model page. [inSight]: the chat is what the user sees.
+ */
 @Composable
-private fun LimitNotice(limits: BotLimits?) {
+private fun LimitNotice(limits: BotLimits?, inSight: Boolean) {
+    val context = LocalContext.current
     var now by remember { mutableStateOf(java.time.Instant.now()) }
     WhileShown(limits) {
         while (limits != null) {
@@ -1327,19 +1332,32 @@ private fun LimitNotice(limits: BotLimits?) {
             delay(60_000)
         }
     }
-    val words = remember(limits, now) { LimitProtocol.warning(limits, now) }
-    var away by rememberSaveable { mutableStateOf(false) }
+    val near = remember(limits, now) { LimitProtocol.nearly(limits, now) }
+    var told by remember(near?.key, near?.empty) { mutableStateOf(near == null || LimitTold.read(context, near.key)?.covers(near, now) == true) }
+    val putAway = {
+        told = true
+        if (near != null) LimitTold.keep(context, near.key, LimitTold.of(near, now))
+    }
+    WhileShown(near?.key, near?.empty, told, inSight) {
+        if (told || !inSight) return@WhileShown
+        delay(LIMIT_SHOWN_MS)
+        putAway()
+    }
+    val shown = near != null && !told
     val close = stringResource(R.string.limits_close)
-    AnimatedVisibility(words != null && !away, enter = Motion.unfold(LocalCalmMotion.current), exit = Motion.fold(LocalCalmMotion.current), modifier = Modifier.padding(horizontal = 16.dp)) {
+    AnimatedVisibility(shown, enter = Motion.unfold(LocalCalmMotion.current), exit = Motion.fold(LocalCalmMotion.current), modifier = Modifier.padding(horizontal = 16.dp)) {
         Row(
-            Modifier.padding(bottom = 8.dp).glass(CircleShape).clickable(onClickLabel = close, role = Role.Button) { away = true }.padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.padding(bottom = 8.dp).glass(CircleShape).clickable(onClickLabel = close, role = Role.Button, onClick = putAway).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatusDot(Ink.Amber, blinking = false)
-            Text(kept(words.orEmpty(), words != null), style = InkType.Label.copy(fontWeight = FontWeight.Medium, color = Ink.Text), maxLines = 2, modifier = Modifier.padding(start = 9.dp))
+            Text(kept(near?.words.orEmpty(), near != null), style = InkType.Label.copy(fontWeight = FontWeight.Medium, color = Ink.Text), maxLines = 2, modifier = Modifier.padding(start = 9.dp))
         }
     }
 }
+
+/** Long enough to be read twice. */
+private const val LIMIT_SHOWN_MS = 10_000L
 
 private val SHORT_DATE_FORMATS = ThreadLocal.withInitial { mutableMapOf<String, SimpleDateFormat>() }
 

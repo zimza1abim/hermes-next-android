@@ -18,6 +18,9 @@ import org.junit.Test
 class LimitsPageTest {
     @get:Rule val compose = createComposeRule()
 
+    @org.junit.Before
+    fun nothingWasToldYet() { LimitTold.forget(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext) }
+
     private val own = AssistantModel("codex", "gpt-a")
     private val other = AssistantModel("gemini", "flash-b")
     private val third = AssistantModel("gemini", "pro-c")
@@ -74,18 +77,31 @@ class LimitsPageTest {
     }
 
     @Test
-    fun theNoticeStandsOverTheFieldOnlyWhenLittleIsLeftAndCanBePutAway() {
+    fun thatLittleIsLeftIsSaidOnceAndThatNothingIsOnceMore() {
         val chats = MadeUpChats()
         chats.limits = mapOf("main" to limits(50.0))
         compose.setContent { chats.Screen() }
         compose.runOnIdle { chats.peek = false; chats.pane = Pane.CHAT }
         compose.waitForIdle()
-        compose.onNodeWithText("ChatGPT 한도", substring = true).assertDoesNotExist()
-        compose.runOnIdle { chats.limits = mapOf("main" to limits(94.0)) }
-        compose.waitForIdle()
+        fun notice() = compose.onNodeWithText("ChatGPT 한도", substring = true)
+        fun used(percent: Double) { compose.runOnIdle { chats.limits = mapOf("main" to limits(percent)) }; compose.waitForIdle() }
+        notice().assertDoesNotExist()
+        used(94.0)
         compose.onNodeWithText("ChatGPT 한도 6% 남음", substring = true).assertIsDisplayed().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("ChatGPT 한도", substring = true).assertDoesNotExist()
+        notice().assertDoesNotExist()
+        // Neither as it gets less, nor after the chat was left for a group or a page.
+        used(96.0)
+        notice().assertDoesNotExist()
+        compose.runOnIdle { chats.pane = Pane.ROOM }; compose.waitForIdle()
+        compose.runOnIdle { chats.pane = Pane.CHAT }; compose.waitForIdle()
+        notice().assertDoesNotExist()
+        used(100.0)
+        compose.onNodeWithText("ChatGPT 한도를 다 썼어요", substring = true).assertIsDisplayed()
+        // It goes by itself.
+        compose.mainClock.advanceTimeBy(11_000)
+        compose.waitForIdle()
+        notice().assertDoesNotExist()
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.hermeswebui.android.assistant
 
+import android.content.Context
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,33 @@ internal data class ProviderLimit(val slug: String, val name: String, val window
 
 /** The limits a bot has, and the provider its own model is from. */
 internal data class BotLimits(val provider: String?, val limits: List<ProviderLimit>, val readAt: Long)
+
+/** An allowance with a tenth or less left. [key] is the same for every bot that uses it; [words] say so. */
+internal data class NearlyUsedUp(val key: String, val empty: Boolean, val resetsAt: Instant?, val words: String)
+
+/**
+ * What the user was told of an allowance, kept on the phone: once that little is left and once that nothing is, and no
+ * more [until] it is filled up again.
+ */
+internal data class LimitTold(val until: Long, val empty: Boolean) {
+    fun covers(near: NearlyUsedUp, now: Instant): Boolean = now.toEpochMilli() < until && (empty || !near.empty)
+
+    companion object {
+        private const val PREFS = "hermes_limits_told"
+        private const val DAY_MS = 24 * 60 * 60_000L
+
+        fun of(near: NearlyUsedUp, now: Instant) = LimitTold(near.resetsAt?.toEpochMilli() ?: (now.toEpochMilli() + DAY_MS), near.empty)
+
+        fun read(context: Context, key: String): LimitTold? =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)?.split(' ')?.let { (until, empty) -> LimitTold(until.toLongOrNull() ?: return null, empty == "true") }
+
+        fun keep(context: Context, key: String, told: LimitTold) =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, "${told.until} ${told.empty}").apply()
+
+        @androidx.annotation.VisibleForTesting
+        fun forget(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+    }
+}
 
 internal object LimitProtocol {
     /** [options] is the answer to `model.options`; [asked] the one to the same call for those that are only read when somebody looks. */
@@ -62,12 +90,15 @@ internal object LimitProtocol {
     }
 
     /** What to say over the field when the bot's own provider is nearly used up; null while there is enough. */
-    fun warning(limits: BotLimits?, now: Instant): String? {
+    fun nearly(limits: BotLimits?, now: Instant): NearlyUsedUp? {
         val own = limits?.limits?.firstOrNull { it.slug == limits.provider } ?: return null
         val tight = own.tightest?.takeIf { it.used >= NEARLY && (it.resetsAt == null || it.resetsAt > now) } ?: return null
         val what = listOfNotNull(own.name, tight.span).joinToString(" ")
         val again = until(tight.resetsAt, now)?.let { " · $it 채워져요" }.orEmpty()
-        return if (tight.left <= 0) "$what 한도를 다 썼어요$again" else "$what 한도 ${tight.left}% 남음$again"
+        return NearlyUsedUp(
+            "${own.slug}/${tight.label}", empty = tight.left <= 0, tight.resetsAt,
+            if (tight.left <= 0) "$what 한도를 다 썼어요$again" else "$what 한도 ${tight.left}% 남음$again",
+        )
     }
 
     private const val NEARLY = 90.0

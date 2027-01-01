@@ -23,13 +23,13 @@ class LimitsTest {
     @Test
     fun `only the bot's own provider warns, and only when little is left`() {
         val limits = LimitProtocol.limits(options, asked, 5)!!
-        assertThat(LimitProtocol.warning(limits, now)).isEqualTo("ChatGPT 한도 6% 남음 · 1시간 22분 뒤 채워져요")
-        assertThat(LimitProtocol.warning(limits.copy(provider = "opencode-go"), now)).isNull()
-        assertThat(LimitProtocol.warning(limits.copy(provider = "gemini"), now)).isNull()
+        assertThat(LimitProtocol.nearly(limits, now)?.words).isEqualTo("ChatGPT 한도 6% 남음 · 1시간 22분 뒤 채워져요")
+        assertThat(LimitProtocol.nearly(limits.copy(provider = "opencode-go"), now)?.words).isNull()
+        assertThat(LimitProtocol.nearly(limits.copy(provider = "gemini"), now)?.words).isNull()
         // It was filled up since it was read.
-        assertThat(LimitProtocol.warning(limits, Instant.parse("2027-01-01T12:00:00Z"))).isNull()
+        assertThat(LimitProtocol.nearly(limits, Instant.parse("2027-01-01T12:00:00Z"))?.words).isNull()
         val none = limits.copy(limits = listOf(ProviderLimit("openai-codex", "ChatGPT", listOf(LimitWindow("w", 100.0, null)))))
-        assertThat(LimitProtocol.warning(none, now)).isEqualTo("ChatGPT 한도를 다 썼어요")
+        assertThat(LimitProtocol.nearly(none, now)?.words).isEqualTo("ChatGPT 한도를 다 썼어요")
         assertThat(listOf(30L, 60 * 45L, 7200L, 86_400L * 3 + 60).map { LimitProtocol.until(now.plusSeconds(it), now) }).containsExactly("곧", "45분 뒤", "2시간 뒤", "3일 뒤").inOrder()
     }
 
@@ -59,12 +59,12 @@ class LimitsTest {
         assertThat(limits.view.value["nova"]!!.limits.single().tightest).isNull()
         answer = JSONObject("""{"provider":"go","providers":[{"slug":"go","name":"Go","usage":{"windows":[{"label":"Monthly","used_percent":93.0,"resets_at":"2027-01-04T09:46:00+00:00","scope":"account"}]}}]}""")
         waiting.removeAt(0)()
-        assertThat(LimitProtocol.warning(limits.view.value["nova"], now)).isEqualTo("Go 이번 달 한도 7% 남음 · 2일 뒤 채워져요")
+        assertThat(LimitProtocol.nearly(limits.view.value["nova"], now)?.words).isEqualTo("Go 이번 달 한도 7% 남음 · 2일 뒤 채워져요")
         assertThat(waiting).isEmpty()
         assertThat(asked).isEqualTo(2)
         // Its model was changed to one of another provider: that one's limit is not its own any more.
         limits.moved("nova", "codex")
-        assertThat(LimitProtocol.warning(limits.view.value["nova"], now)).isNull()
+        assertThat(LimitProtocol.nearly(limits.view.value["nova"], now)?.words).isNull()
         limits.moved("luna", "codex")
         assertThat(limits.view.value.keys).containsExactly("nova")
         limits.read("nova", anew = true)
@@ -87,5 +87,20 @@ class LimitsTest {
         assertThat(SpareModel.same(spares, SpareModel.read(JSONObject("""{"fallback_providers":[{"key_env":"K","model":"a","base_url":"http://127.0.0.1:1/v1","provider":"custom"},{"model":"b","provider":"gemini"}]}"""))!!)).isTrue()
         assertThat(SpareModel.same(spares, moved(spares, 0, 1))).isFalse()
         assertThat(SpareModel.read(JSONObject("""{"fallback_providers":["odd"]}"""))).isNull()
+    }
+
+    @Test
+    fun `that little is left is said once, that nothing is once more, and then not before it is filled up`() {
+        val now = Instant.parse("2027-01-01T10:00:00Z"); val full = Instant.parse("2027-01-04T10:00:00Z")
+        val little = NearlyUsedUp("codex/weekly", empty = false, full, "")
+        val told = LimitTold.of(little, now)
+        assertThat(told.covers(little, now.plusSeconds(3_600))).isTrue()
+        assertThat(told.covers(little.copy(empty = true), now.plusSeconds(3_600))).isFalse()
+        assertThat(LimitTold.of(little.copy(empty = true), now).covers(little, now.plusSeconds(3_600))).isTrue()
+        assertThat(told.covers(little, full)).isFalse()
+        // Without a time it is not kept quiet for good.
+        val open = LimitTold.of(little.copy(resetsAt = null), now)
+        assertThat(open.covers(little, now.plusSeconds(23 * 3_600))).isTrue()
+        assertThat(open.covers(little, now.plusSeconds(25 * 3_600))).isFalse()
     }
 }
