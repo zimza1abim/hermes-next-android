@@ -289,4 +289,68 @@ class GatewayMonitorTest {
         val seen = GatewayProtocol.parseActiveSessions(org.json.JSONObject("""{"sessions":[{"id":"a","session_key":"a","status":"waiting"}]}"""), "nova").single()
         assertThat(seen.profile to seen.running).isEqualTo("nova" to true)
     }
+
+    private val asked = GatewayEvent.SessionInfo("rt9", "k9", running = true, title = null, profile = "nova")
+    private fun attachedTo(running: Boolean) = ResumeSnapshot("rt9", "k9", running, "장보기", emptyList(), "nova")
+    private fun connect(gen: Int) = arrayOf(TicketMinted(gen, "t"), MonitorOpened(gen), MonitorReceived(gen, MonitorFrame.Ready))
+    private fun ended(seq: Long? = null, outcome: TurnOutcome = TurnOutcome.COMPLETE) =
+        MonitorFrame.Inbound(GatewayEvent.TurnEnded("rt9", outcome, "우유와 달걀이요.", null, seq))
+    private val nativeStart = arrayOf(WebappInput.KnownWebapp(true), Visibility(false))
+
+    @Test
+    fun `an answer that was over before the monitor reached its chat is asked for and told`() {
+        // Asked in a chat of this phone without a connection: the monitor comes through only after the answer.
+        val (state, effects) = reduceAll(listOf(*nativeStart, WebappInput.Noted(asked), TicketMinted(1, null), RetryDue(1), *connect(2),
+            MonitorReceived(2, MonitorFrame.Resumed(2, attachedTo(running = false))), MonitorReceived(2, MonitorFrame.CaughtUp("rt9")), MonitorReceived(2, ended())))
+        assertThat(effects.dropLast(2).flatten().filterIsInstance<WebappEffect.MonitorTell>()).isEmpty()
+        assertThat(effects[effects.size - 2]).containsExactly(WebappEffect.MonitorTell(2, "rt9", "k9", "nova"))
+        assertThat((effects.last().single() as Post).alert.body).isEqualTo("우유와 달걀이요.")
+        assertThat(state.unheard).isEmpty()
+    }
+
+    @Test
+    fun `an answer is told once when the connection went in its middle, by the replay or else by asking`() {
+        val following = arrayOf<WebappInput>(*nativeStart, *connect(1), MonitorReceived(1, MonitorFrame.Inbound(asked)),
+            MonitorReceived(1, MonitorFrame.Resumed(2, attachedTo(running = true))), MonitorReceived(1, MonitorFrame.CaughtUp("rt9")))
+        assertThat(stateAfter(*following).unheard).isEmpty()
+        val back = arrayOf<WebappInput>(*following, MonitorClosed(1), RetryDue(1), *connect(2))
+        assertThat(stateAfter(*following, MonitorClosed(1)).unheard).containsExactly("k9")
+        val resumed = MonitorReceived(2, MonitorFrame.Resumed(stateAfter(*back).monitor.live!!.resuming.keys.single(), attachedTo(running = false)))
+        val caughtUp = MonitorReceived(2, MonitorFrame.CaughtUp("rt9"))
+        // The server still had the end.
+        val replayed = reduceAll(listOf(*back, resumed, MonitorReceived(2, ended(seq = 7)), caughtUp)).second
+        assertThat(replayed.flatten().filterIsInstance<Post>()).hasSize(1)
+        assertThat(replayed.last()).isEmpty()
+        // It was started anew and had not. A list of chats that says so first changes nothing.
+        val idle = MonitorReceived(2, MonitorFrame.Inbound(asked.copy(running = false)))
+        assertThat(last(*back, idle, resumed, caughtUp)).containsExactly(WebappEffect.MonitorTell(2, "rt9", "k9", "nova"))
+        // The connection went again before the answer to that: it is asked for over the next one.
+        val again = stateAfter(*back, resumed, caughtUp, MonitorClosed(2))
+        assertThat(WebappAlertReducer.watchSet(again)).containsExactly("k9")
+    }
+
+    @Test
+    fun `an answer still being written, seen on screen or told by others is not asked for`() {
+        fun told(vararg before: WebappInput, running: Boolean = false, chat: GatewayEvent.SessionInfo = asked, after: List<WebappInput> = emptyList()): List<WebappEffect> {
+            val ready = arrayOf<WebappInput>(*nativeStart, WebappInput.Noted(chat), *before, *connect(1))
+            val id = stateAfter(*ready).monitor.live!!.resuming.keys.singleOrNull() ?: return emptyList()
+            return reduceAll(listOf(*ready, *after.toTypedArray(), MonitorReceived(1, MonitorFrame.Resumed(id, attachedTo(running))), MonitorReceived(1, MonitorFrame.CaughtUp("rt9")))).second.flatten()
+                .filterIsInstance<WebappEffect.MonitorTell>()
+        }
+        assertThat(told()).hasSize(1)
+        assertThat(told(running = true)).isEmpty()
+        // The user looks at the chat, or did when it ended; leaving it in the middle counts again.
+        assertThat(told(WebappInput.ShownElsewhere(setOf("rt9", "k9")))).isEmpty()
+        val leave = WebappInput.ShownElsewhere(emptySet())
+        assertThat(told(WebappInput.ShownElsewhere(setOf("rt9", "k9")), WebappInput.Noted(asked.copy(running = false)), leave)).isEmpty()
+        assertThat(told(WebappInput.ShownElsewhere(setOf("rt9", "k9")), leave)).hasSize(1)
+        // A group and a routine tell what came of it themselves.
+        assertThat(told(chat = asked.copy(source = SessionFacts.GROUP_SOURCE))).isEmpty()
+        assertThat(told(chat = asked.copy(source = SessionFacts.ROUTINE_SOURCE))).isEmpty()
+        // The app itself was opened.
+        assertThat(stateAfter(*nativeStart, WebappInput.Noted(asked), Visibility(true)).unheard).isEmpty()
+        // The server has no such chat any more.
+        val gone = stateAfter(*nativeStart, WebappInput.Noted(asked), *connect(1), MonitorReceived(1, MonitorFrame.Resumed(2, null)))
+        assertThat(gone.unheard).isEmpty()
+    }
 }

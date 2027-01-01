@@ -138,7 +138,10 @@ class WebappAlertReducerTest {
         // It says nothing about what a page shows, and is no answer by itself.
         assertThat(state.pageSession).isNull()
         assertThat(effects.filterIsInstance<Post>()).isEmpty()
-        assertThat(WebappAlertReducer.watchSet(run(*live, asked, WebappInput.Noted(GatewayEvent.SessionInfo("run", "chat", running = false, title = null))).first)).isEmpty()
+        // Over before the monitor was there: nothing is left to follow for who saw it, else it is still asked how it ended.
+        val over = WebappInput.Noted(GatewayEvent.SessionInfo("run", "chat", running = false, title = null))
+        assertThat(WebappAlertReducer.watchSet(run(*live, WebappInput.ShownElsewhere(setOf("run", "chat")), asked, over).first)).isEmpty()
+        assertThat(WebappAlertReducer.watchSet(run(*live, asked, over).first)).containsExactly("chat")
     }
 
     @Test

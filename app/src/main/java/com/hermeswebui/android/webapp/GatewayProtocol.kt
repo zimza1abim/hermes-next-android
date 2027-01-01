@@ -146,6 +146,8 @@ sealed interface MonitorFrame {
     data class Capabilities(val requestId: Int, val declinesNotShown: Boolean) : MonitorFrame
     /** The answer to one of the monitor's `session.resume` calls; null when the server refused it. */
     data class Resumed(val requestId: Int, val snapshot: ResumeSnapshot?) : MonitorFrame
+    /** Everything the server still had of what [sessionId] did while nobody listened has been delivered. */
+    data class CaughtUp(val sessionId: String) : MonitorFrame
     /** A window-owned server request (preview, terminal, window read, tour) that no app window shows. */
     data class AnswerAck(val rpcId: RpcId, val accepted: Boolean) : MonitorFrame
     data class WindowRequest(val rpcId: RpcId) : MonitorFrame

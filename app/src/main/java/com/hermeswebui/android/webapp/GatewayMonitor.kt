@@ -158,7 +158,7 @@ object GatewayMonitorMachine {
                     WebappEffect.MonitorSend(state.gen, GatewayProtocol.encodeNotShown(frame.rpcId))
                         .takeIf { (phase as? MonitorPhase.Live)?.declinesNotShown == true }
                 )
-            is MonitorFrame.Inbound, is MonitorFrame.Resumed, is MonitorFrame.AnswerAck -> state to emptyList()
+            is MonitorFrame.Inbound, is MonitorFrame.Resumed, is MonitorFrame.CaughtUp, is MonitorFrame.AnswerAck -> state to emptyList()
         }
     }
 

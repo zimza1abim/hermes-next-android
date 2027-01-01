@@ -97,12 +97,39 @@ internal class GatewayMonitorLink(
     private val everyBot = bots
     private val quick = QuickTurns()
 
-    /** Tells of an answer of [bot] in chat [id] that was over before the chat was followed; from now on it is. */
-    private fun tellQuick(id: String, bot: String) = call("session.resume", JSONObject().put("session_id", id).put("profile", bot)) { resumed ->
-        if (resumed == null) return@call
-        attached += id
-        val words = QuickTurns.lastAnswer(resumed) ?: return@call
-        deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(GatewayEvent.TurnEnded(id, TurnOutcome.COMPLETE, words, null))))
+    /** Reads how the chat [id] ends now: its last rows, or the whole of it from a server that gives no less. Null when it gives neither. */
+    private fun readEnd(id: String, bot: String?, reply: (QuickTurns.End?) -> Unit) {
+        val chat = { JSONObject().put("session_id", id).apply { if (!bot.isNullOrEmpty()) put("profile", bot) } }
+        call("session.transcript", chat().put("order", "latest").put("limit", LAST_ROWS)) { page ->
+            if (page?.optJSONArray("rows") != null) reply(QuickTurns.end(page))
+            else call("session.resume", chat()) { resumed ->
+                if (resumed != null) attached += id
+                reply(resumed?.let(QuickTurns::end))
+            }
+        }
+    }
+
+    private fun ended(sessionId: String, end: QuickTurns.End) =
+        deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(GatewayEvent.TurnEnded(sessionId, end.outcome, end.words, null))))
+
+    /** Tells of an answer of [bot] in chat [id] that came and went between two looks. */
+    private fun tellQuick(id: String, bot: String?) = readEnd(id, bot) { end ->
+        if (end?.words != null) ended(id, end)
+    }
+
+    /** Tells of an answer that was awaited in chat [storedId] and ended unheard. */
+    fun tellEnd(gen: Int, sessionId: String, storedId: String, bot: String?) {
+        if (gen != this.gen) return
+        readEnd(storedId, bot) { end ->
+            ended(sessionId, end ?: QuickTurns.End(TurnOutcome.COMPLETE, null))
+        }
+    }
+
+    /** The chats [ids] were on screen until now: what they say by the next look was read there. */
+    fun seen(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        ids.forEach(quick::heard)
+        if (socket != null) lookSoon()
     }
 
     private val routines = RoutineWatch(
@@ -121,6 +148,8 @@ internal class GatewayMonitorLink(
     private var routinesAt = 0L
     /** The stored ids of the chats this socket is attached to: their news comes by itself. */
     private val attached = mutableSetOf<String>()
+    /** The same, from the moment it asked to be. What such a chat did before is told once it is, not by a look. */
+    private val following = mutableMapOf<Int, String>()
     private val pollActive = object : Runnable {
         override fun run() {
             val activeSocket = socket ?: return
@@ -138,7 +167,7 @@ internal class GatewayMonitorLink(
                     if (result == null) return@call
                     val live = GatewayProtocol.parseActiveSessions(result, bot)
                     live.forEach { deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it))) }
-                    quick.look(bot, result).filter { it !in attached }.forEach { id -> tellQuick(id, bot) }
+                    lookQuick(bot, result)
                 }
             }
             val interactive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
@@ -151,6 +180,10 @@ internal class GatewayMonitorLink(
             }
         }
     }
+    /** [result] is the list of the live chats of [bot]; null is the server's own. */
+    private fun lookQuick(bot: String?, result: JSONObject) =
+        quick.look(bot.orEmpty(), result).filter { it !in attached && it !in following.values }.forEach { tellQuick(it, bot) }
+
     private val deadlines = mutableMapOf<String, Runnable>()
     private val answerDeadlines = mutableMapOf<RpcId, Runnable>()
     private val retry = Runnable { deliver(WebappInput.RetryDue(gen)) }
@@ -254,11 +287,14 @@ internal class GatewayMonitorLink(
                 // Read once, here: an answer being written elsewhere sends many of these.
                 val response = runCatching { JSONObject(text) }.getOrNull() ?: return
                 if (response.opt("id") == -1 && response.optJSONObject("result") != null) {
-                    val events = GatewayProtocol.parseActiveSessions(response.optJSONObject("result") ?: return)
+                    val result = response.optJSONObject("result") ?: return
                     handler.post {
-                        if (gen == this@GatewayMonitorLink.gen) events.forEach {
-                            deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
-                        }
+                        if (gen != this@GatewayMonitorLink.gen) return@post
+                        // The bot's name is for the alert; an older server is not asked for its own bot by name.
+                        val events = GatewayProtocol.parseActiveSessions(result, if (sessionAuthority) ownBot() else null)
+                        events.forEach { deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it))) }
+                        // An older server counts from when a chat was opened, which tells nothing of an answer.
+                        if (sessionAuthority) lookQuick(null, result)
                     }
                     return
                 }
@@ -268,27 +304,8 @@ internal class GatewayMonitorLink(
                         if (gen != this@GatewayMonitorLink.gen) return@post
                         asked.remove(replayId)?.let { reply -> return@post reply(response.optJSONObject("result")) }
                         val (expected, baseline) = replayRequests.remove(replayId) ?: return@post
-                        val result = response.optJSONObject("result") ?: return@post
-                        val epoch = result.optString("replay_epoch").takeIf { it.isNotBlank() }
-                            ?: result.optString("epoch").takeIf { it.isNotBlank() } ?: return@post
-                        val events = result.optJSONArray("events") ?: return@post
-                        if (baseline || result.optBoolean("snapshot_required") || result.optBoolean("truncated")) {
-                            val latest = (result.opt("latest_seq") as? Number)?.toLong() ?: 0L
-                            if (sessionEpochs[expected] != epoch) watermarks.remove(expected)
-                            sessionEpochs[expected] = epoch
-                            if (expected !in watermarks || latest > (watermarks[expected] ?: 0L)) watermarks[expected] = latest
-                            scheduleCursorSave()
-                            return@post
-                        }
-                        if (replayCursors[expected]?.second != epoch) return@post
-                        for (i in 0 until events.length()) {
-                            val params = events.optJSONObject(i) ?: continue
-                            if (params.optString("session_id") != expected) continue
-                            GatewayProtocol.parseInbound(JSONObject().put("method", "event").put("params", params))?.let {
-                                deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
-                            }
-                            recordWatermark(params)
-                        }
+                        response.optJSONObject("result")?.let { replayed(expected, baseline, it) }
+                        deliver(WebappInput.MonitorReceived(gen, MonitorFrame.CaughtUp(expected)))
                     }
                     return
                 }
@@ -336,13 +353,21 @@ internal class GatewayMonitorLink(
                         }
                         is MonitorFrame.Resumed -> {
                             clearDeadline("resume:${frame.requestId}")
-                            frame.snapshot?.let { attached += it.storedId }
+                            val followed = following.remove(frame.requestId)
+                            frame.snapshot?.let { attached += setOfNotNull(followed, it.storedId) }
                         }
                         is MonitorFrame.AnswerAck -> answerDeadlines.remove(frame.rpcId)?.let(handler::removeCallbacks)
                         else -> Unit
                     }
                     deliver(WebappInput.MonitorReceived(gen, frame))
-                    if (frame is MonitorFrame.Resumed && frame.snapshot != null) requestReplay(frame.snapshot.runtimeId)
+                    if (frame is MonitorFrame.Resumed && frame.snapshot != null && !requestReplay(frame.snapshot.runtimeId)) {
+                        deliver(WebappInput.MonitorReceived(gen, MonitorFrame.CaughtUp(frame.snapshot.runtimeId)))
+                    }
+                    if (frame is MonitorFrame.Inbound && frame.event is GatewayEvent.TurnEnded) {
+                        // Told now: the next look must not take its words for news, also over another connection.
+                        quick.heard(frame.event.sessionId)
+                        lookSoon()
+                    }
                 }
             }
 
@@ -362,7 +387,10 @@ internal class GatewayMonitorLink(
      * comes every few seconds, so the look waits its turn.
      */
     private fun chatsChanged(ids: Set<String>?) {
-        if (ids != null && attached.containsAll(ids)) return
+        if (ids == null || !attached.containsAll(ids)) lookSoon()
+    }
+
+    private fun lookSoon() {
         val interactive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
         val wait = (polledAt + changeGapMs(interactive) - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         handler.removeCallbacks(pollActive)
@@ -381,6 +409,31 @@ internal class GatewayMonitorLink(
         answerDeadlines[id] = deadline
         handler.postDelayed(deadline, RESPONSE_TIMEOUT_MS)
         return true
+    }
+
+    /** What the chat [expected] did since its last event that was heard here. [baseline]: none was, this only learns where it stands. */
+    private fun replayed(expected: String, baseline: Boolean, result: JSONObject) {
+        val epoch = result.optString("replay_epoch").takeIf { it.isNotBlank() }
+            ?: result.optString("epoch").takeIf { it.isNotBlank() } ?: return
+        val events = result.optJSONArray("events") ?: return
+        if (baseline || result.optBoolean("snapshot_required") || result.optBoolean("truncated")) {
+            val latest = (result.opt("latest_seq") as? Number)?.toLong() ?: 0L
+            if (sessionEpochs[expected] != epoch) watermarks.remove(expected)
+            sessionEpochs[expected] = epoch
+            if (expected !in watermarks || latest > (watermarks[expected] ?: 0L)) watermarks[expected] = latest
+            scheduleCursorSave()
+            return
+        }
+        if (replayCursors[expected]?.second != epoch) return
+        for (i in 0 until events.length()) {
+            val params = events.optJSONObject(i) ?: continue
+            if (params.optString("session_id") != expected) continue
+            GatewayProtocol.parseInbound(JSONObject().put("method", "event").put("params", params))?.let {
+                deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
+                if (it is GatewayEvent.TurnEnded) quick.heard(expected)
+            }
+            recordWatermark(params)
+        }
     }
 
     private fun recordWatermark(params: JSONObject) {
@@ -455,13 +508,16 @@ internal class GatewayMonitorLink(
         }
     }
 
-    private fun requestReplay(sessionId: String) {
+    /** Asks for what the chat did since it was last heard; false when that cannot be asked. */
+    private fun requestReplay(sessionId: String): Boolean {
         val baseline = sessionId !in replayCursors
-        val (cursor, epoch) = replayCursors[sessionId] ?: (0L to (replayEpoch ?: return))
+        val (cursor, epoch) = replayCursors[sessionId] ?: (0L to (replayEpoch ?: return false))
         val id = nextReplayId--
         val params = JSONObject().put("session_id", sessionId).put("last_seen", cursor).put("replay_epoch", epoch)
         val request = JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", "session.events.since").put("params", params)
-        if (socket?.send(request.toString()) == true) replayRequests[id] = sessionId to baseline
+        if (socket?.send(request.toString()) != true) return false
+        replayRequests[id] = sessionId to baseline
+        return true
     }
 
     /** False when attempt [gen] has no open socket or the frame could not be queued. */
@@ -472,7 +528,10 @@ internal class GatewayMonitorLink(
         if (sessionAuthority) GatewayProtocol.adaptForSessionAuthority(request)
         request.put("hermes_android_quiet_watch", true)
         if (socket?.send(request.toString()) != true) return false
-        (request.opt("id") as? Int)?.let { armDeadline("resume:$it", gen) }
+        (request.opt("id") as? Int)?.let { id ->
+            request.optJSONObject("params")?.optString("session_id")?.let { following[id] = it }
+            armDeadline("resume:$id", gen)
+        }
         return true
     }
 
@@ -524,6 +583,7 @@ internal class GatewayMonitorLink(
         replayRequests.clear()
         asked.clear()
         attached.clear()
+        following.clear()
         val failed = answerDeadlines.keys.toList()
         answerDeadlines.values.forEach(handler::removeCallbacks)
         answerDeadlines.clear()
@@ -570,6 +630,8 @@ internal class GatewayMonitorLink(
         internal const val OTHERS_POLL_MS = 15_000L
         internal const val OTHERS_POLL_IDLE_MS = 45_000L
         internal const val ROUTINES_MS = 60_000L
+        /** Enough to find the last words of a chat behind the tools used for them. */
+        private const val LAST_ROWS = 20
         /**
          * Seldom enough to let the phone's radio rest, often enough for the proxies that end a silent connection
          * after a minute. A server on the open network asks every 20 seconds by itself.

@@ -191,6 +191,12 @@ data class WebappState(
     val shownElsewhere: Set<String> = emptySet(),
     /** The chats that were on screen, newest last. Who opened a routine's run may have asked something there. */
     val looked: List<String> = emptyList(),
+    /**
+     * Stored ids of the chats in which an answer was being written when the monitor did not listen: before it was
+     * attached to them, or when its connection went. The end may have gone by unheard, so it is asked for, over
+     * the next connection again if this one goes before the answer.
+     */
+    val unheard: Set<String> = emptySet(),
 ) {
     fun isShownElsewhere(sessionId: String): Boolean =
         sessionId in shownElsewhere || sessions[sessionId]?.storedId?.let { it in shownElsewhere } == true
@@ -321,6 +327,8 @@ sealed interface WebappEffect {
         override fun toString() = "MonitorDial(gen=$gen)"
     }
     data class MonitorSend(val gen: Int, val frame: String) : WebappEffect
+    /** The answer in this chat ended unheard: read its last words and report them as a [GatewayEvent.TurnEnded]. */
+    data class MonitorTell(val gen: Int, val sessionId: String, val storedId: String, val profile: String?) : WebappEffect
     /** Closes attempt [gen] and cancels anything it still has in flight. */
     data class MonitorClose(val gen: Int) : WebappEffect
     data class MonitorRetryAfter(val gen: Int, val delayMs: Long) : WebappEffect
@@ -341,6 +349,9 @@ sealed interface WebappEffect {
  *    each input, so no path can leave a stale Allow/Deny in the tray.
  *  - One-shot alerts are posted only while hidden and enabled, once per event: by the event's seq
  *    when it has one, else only from the monitor for a session the monitor is attached to.
+ *  - An answer that was being written when the monitor stopped listening, or before it began to, is in
+ *    [WebappState.unheard] until its end is heard, its chat is seen on screen, or the monitor has caught
+ *    up with the chat. If it is over by then and the server could not replay the end, it is told once.
  *  - A send is emitted only for an open prompt that is not already sending, and only for a reply
  *    that matches what the prompt offers: a decision for an approval, a choice or text for a
  *    one-question, single-select clarify (choices for 1-[MAX_CHOICE_ACTIONS] choices, else text).
@@ -368,7 +379,7 @@ object WebappAlertReducer {
     }
 
     fun reduce(state: WebappState, input: WebappInput): Pair<WebappState, List<WebappEffect>> {
-        val (applied, actions) = apply(state, input)
+        val (applied, actions) = apply(state, input).let { (next, effects) -> next.copy(unheard = unheard(next)) to effects }
         val (monitor, monitorEffects) = GatewayMonitorMachine.reconcile(applied.monitor, keepAlive(applied), watchSet(applied),
             allowRotation = applied.prompts.values.none { it.sending },
             profileOf = { stored -> applied.sessions.values.firstOrNull { it.storedId == stored }?.profile })
@@ -382,9 +393,18 @@ object WebappAlertReducer {
     fun keepAlive(state: WebappState): Boolean =
         state.settings.keepAlive && !state.visible && (state.webappActive || state.known)
 
+    /** [WebappState.unheard] as [state] leaves it. What goes on in sight, on the page or on a screen of the app, is no news. */
+    private fun unheard(state: WebappState): Set<String> {
+        if (state.visible) return emptySet()
+        val heard = state.monitor.live?.let { it.attached.keys + it.refused }.orEmpty()
+        val running = state.sessions.values.filter { it.running }.mapNotNull { it.storedId }
+        return (state.unheard + running.filter { it !in heard }).filterTo(mutableSetOf()) { it !in state.shownElsewhere }
+    }
+
     /**
-     * Stored ids the monitor attaches to: the page's current chat, chats with a running turn and chats
-     * with an open prompt, most urgent first. A chat whose stored id the app never learned is left to the page.
+     * Stored ids the monitor attaches to: the page's current chat, chats with a running turn or one that may have
+     * ended unheard, and chats with an open prompt, most urgent first. A chat whose stored id the app never learned
+     * is left to the page.
      */
     fun watchSet(state: WebappState): List<String> {
         val prompted = state.prompts.values.mapTo(mutableSetOf()) { it.request.sessionId }
@@ -394,7 +414,7 @@ object WebappAlertReducer {
             else -> 0
         }
         return state.sessions.entries
-            .filter { (id, facts) -> facts.storedId != null && (id == state.pageSession || facts.running || id in prompted) }
+            .filter { (id, facts) -> facts.storedId != null && (id == state.pageSession || facts.running || id in prompted || facts.storedId in state.unheard) }
             .sortedByDescending { (id, facts) -> urgency(id, facts) }
             .mapNotNull { it.value.storedId }
             .distinct()
@@ -422,7 +442,7 @@ object WebappAlertReducer {
                 webappActive = !state.visible && state.webappActive).dropRoutes { it is PromptRoute.Page }.alone()
             WebappInput.ServerChanged -> state.copy(doc = null, focus = null, open = null, webappActive = false, known = false,
                 sessions = emptyMap(), pageSession = null, seen = emptyList(), settled = emptyList(),
-                oneShots = emptyMap(), prompts = emptyMap()).alone()
+                oneShots = emptyMap(), prompts = emptyMap(), unheard = emptySet()).alone()
             is WebappInput.Hello ->
                 (if (state.doc == input.doc) state
                 else state.copy(doc = input.doc, focus = null, webappActive = true, known = true).dropRoutes { it is PromptRoute.Page }).alone()
@@ -455,6 +475,7 @@ object WebappAlertReducer {
         return when {
             frame is MonitorFrame.Inbound -> if (current) inbound(state, PromptRoute.Monitor, frame.event) else state.alone()
             frame is MonitorFrame.Resumed -> if (current) resumed(state, frame.requestId, frame.snapshot) else state.alone()
+            frame is MonitorFrame.CaughtUp -> if (current) caughtUp(state, frame.sessionId) else state.alone()
             frame is MonitorFrame.AnswerAck -> if (current) apply(state, WebappInput.SendResult(frame.rpcId, frame.accepted, uncertain = !frame.accepted)) else state.alone()
             else -> GatewayMonitorMachine.step(state.monitor, input).let { (monitor, effects) -> state.copy(monitor = monitor) to effects }
         }
@@ -477,7 +498,7 @@ object WebappAlertReducer {
                     profile = event.profile ?: facts.profile, source = event.source ?: facts.source)
             }.let { (next, effects) -> (if (route is PromptRoute.Page) next.copy(pageSession = event.sessionId) else next) to effects }
             is GatewayEvent.TurnEnded -> learn(state, event.sessionId, null) { it.copy(running = false) }
-                .let { (next, _) -> oneShot(next, route, event, event.seq) }
+                .let { (next, _) -> oneShot(next.copy(unheard = next.unheard - setOfNotNull(next.sessions[event.sessionId]?.storedId)), route, event, event.seq) }
             is GatewayEvent.BackgroundCompleted -> oneShot(state, route, event, event.seq)
             is GatewayEvent.GroupMessage -> oneShot(state, route, event, event.seq)
             is GatewayEvent.RoutineEnded -> oneShot(state, route, event, null)
@@ -486,8 +507,12 @@ object WebappAlertReducer {
     /** Applies the monitor's attach snapshot: the session's facts and every request still open in it. */
     private fun resumed(state: WebappState, requestId: Int, snapshot: ResumeSnapshot?): Pair<WebappState, List<WebappEffect>> {
         val (monitor, stored) = GatewayMonitorMachine.resumed(state.monitor, requestId, snapshot)
-        if (stored == null || snapshot == null) return state.copy(monitor = monitor).alone()
-        val (learned, effects) = learn(state.copy(monitor = monitor), snapshot.runtimeId, snapshot.title) {
+        if (stored == null) return state.copy(monitor = monitor).alone()
+        // A chat the server does not give any more has nothing left to tell.
+        if (snapshot == null) return state.copy(monitor = monitor, unheard = state.unheard - stored).alone()
+        // A chat may go on under a new stored id; what was to be asked about it goes with it.
+        val unheard = if (stored in state.unheard) state.unheard - stored + snapshot.storedId else state.unheard
+        val (learned, effects) = learn(state.copy(monitor = monitor, unheard = unheard), snapshot.runtimeId, snapshot.title) {
             it.copy(storedId = snapshot.storedId, running = snapshot.running, profile = snapshot.profile ?: it.profile)
         }
         // Only prompts the monitor alone was keeping are dropped: one the page delivered after the
@@ -506,6 +531,20 @@ object WebappAlertReducer {
             }
         }
         return next to effects
+    }
+
+    /** The monitor hears everything [sessionId] does from now on, and what the server could replay has been told. */
+    private fun caughtUp(state: WebappState, sessionId: String): Pair<WebappState, List<WebappEffect>> {
+        val facts = state.sessions[sessionId] ?: return state.alone()
+        val stored = facts.storedId?.takeIf { it in state.unheard } ?: return state.alone()
+        if (facts.running || isQuiet(state, sessionId)) return state.copy(unheard = state.unheard - stored).alone()
+        return state to listOf(WebappEffect.MonitorTell(state.monitor.gen, sessionId, stored, facts.profile))
+    }
+
+    /** Whether the end of an answer in this chat is told by somebody else: its group, or its routine unless somebody was there. */
+    private fun isQuiet(state: WebappState, sessionId: String): Boolean {
+        val facts = state.sessions[sessionId] ?: return false
+        return facts.inGroup || facts.ofRoutine && sessionId !in state.looked && facts.storedId !in state.looked
     }
 
     /** Updates a session's facts; a new non-blank [title] also retitles its shown one-shot alerts in place. */
@@ -612,7 +651,7 @@ object WebappAlertReducer {
         if (state.visible || !state.settings.isEnabled(kind) || state.isShownElsewhere(event.sessionId)) return null
         val facts = state.sessions[event.sessionId]
         if (event !is GatewayEvent.GroupMessage && facts?.inGroup == true) return null
-        if (event is GatewayEvent.TurnEnded && facts?.ofRoutine == true && event.sessionId !in state.looked && facts.storedId !in state.looked) return null
+        if (event is GatewayEvent.TurnEnded && isQuiet(state, event.sessionId)) return null
         // A file it hands over is told by its name, not by where it lies.
         val alert = alert(state, kind, event.sessionId, event.sessionId, reason, detail?.let(AssistantMedia::named), actions = null)
         // A group is no session: who and where come with the message itself.

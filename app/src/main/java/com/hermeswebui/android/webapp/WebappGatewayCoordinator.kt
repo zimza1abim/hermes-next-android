@@ -76,7 +76,7 @@ class WebappGatewayCoordinator private constructor(
     /** A restarted or boot-started service restores monitoring without an Activity or WebView. */
     fun startHeadless() {
         ensureReceiver()
-        restoreWatch()
+        restoreWatch(ask = true)
         keepAliveRunning = true
         dispatch(WebappInput.KnownWebapp(isKnown()))
         dispatch(WebappInput.Visibility(false))
@@ -91,7 +91,7 @@ class WebappGatewayCoordinator private constructor(
     fun startBesideChats() {
         if (uiOwner != null || WebappAlertReducer.keepAlive(state)) return
         ensureReceiver()
-        if (state.sessions.isEmpty()) restoreWatch()
+        if (state.sessions.isEmpty()) restoreWatch(ask = false)
         dispatch(WebappInput.KnownWebapp(isKnown()))
         dispatch(WebappInput.Visibility(false))
     }
@@ -185,7 +185,7 @@ class WebappGatewayCoordinator private constructor(
     /** When each group last made a sound; a lively one does not ring for every word. */
     private val groupRang = mutableMapOf<String, Long>()
     /** What [persistWatch] last looked at, so an event that changed none of it costs nothing. */
-    private var watchedFrom: Triple<Any, Any, Any?>? = null
+    private var watchedFrom: List<Any?>? = null
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = wakeWaiting()
     }
@@ -238,6 +238,7 @@ class WebappGatewayCoordinator private constructor(
         if (visible) {
             // The monitor has stopped; discard its old cursor before the next background run.
             monitor.clearReplayCursors(serverUrl())
+            forgetWatch()
             groupLines.clear()
             groupRang.clear()
             clearTray()
@@ -268,7 +269,9 @@ class WebappGatewayCoordinator private constructor(
 
     /** The assistant panel shows these chats (runtime and stored ids); empty when it closes. */
     fun setShownElsewhere(ids: Set<String>) {
-        if (ids != state.shownElsewhere) dispatch(WebappInput.ShownElsewhere(ids))
+        if (ids == state.shownElsewhere) return
+        monitor.seen(state.shownElsewhere - ids)
+        dispatch(WebappInput.ShownElsewhere(ids))
     }
 
     fun updateSettings(settings: WebappBackgroundSettings) {
@@ -352,14 +355,17 @@ class WebappGatewayCoordinator private constructor(
 
     private fun persistWatch() {
         if (state.visible || !(state.webappActive || state.known)) return
-        val from = Triple(state.sessions, state.prompts, state.pageSession)
-        if (watchedFrom.let { it != null && it.first === from.first && it.second === from.second && it.third == from.third }) return
+        val from = listOf(state.sessions, state.prompts, state.pageSession, state.unheard)
+        if (watchedFrom?.let { it[0] === from[0] && it[1] === from[1] && it[2] == from[2] && it[3] == from[3] } == true) return
         watchedFrom = from
         val key = watchKey() ?: return
         val ids = WebappAlertReducer.watchSet(state).toSet()
         val rows = JSONArray()
         state.sessions.forEach { (runtime, facts) ->
-            if (facts.storedId in ids) rows.put(JSONObject().put("runtime", runtime).put("stored", facts.storedId))
+            if (facts.storedId in ids) rows.put(
+                JSONObject().put("runtime", runtime).put("stored", facts.storedId).put("profile", facts.profile)
+                    .put("awaited", facts.running || facts.storedId in state.unheard)
+            )
         }
         val data = rows.toString()
         if (lastWatchSnapshot == "$key:$data") return
@@ -367,7 +373,18 @@ class WebappGatewayCoordinator private constructor(
         watchPrefs.edit().putString(key, data).apply()
     }
 
-    private fun restoreWatch() {
+    /** What was awaited until now is on screen; a later process has nothing of it to tell. */
+    private fun forgetWatch() {
+        watchedFrom = null
+        lastWatchSnapshot = null
+        watchKey()?.let { watchPrefs.edit().remove(it).apply() }
+    }
+
+    /**
+     * The chats an earlier process followed. [ask]: an answer that was awaited then and is over by now is told. Who
+     * opened the app by hand finds it in the list instead, perhaps days later.
+     */
+    private fun restoreWatch(ask: Boolean) {
         val data = watchKey()?.let { watchPrefs.getString(it, null) } ?: return
         val rows = runCatching { JSONArray(data) }.getOrNull() ?: return
         val sessions = linkedMapOf<String, SessionFacts>()
@@ -375,7 +392,8 @@ class WebappGatewayCoordinator private constructor(
             val row = rows.optJSONObject(i) ?: continue
             val runtime = row.optString("runtime").takeIf { it.isNotBlank() && it.length <= MAX_SESSION_ID } ?: continue
             val stored = row.optString("stored").takeIf { it.isNotBlank() && it.length <= MAX_SESSION_ID } ?: continue
-            sessions[runtime] = SessionFacts(storedId = stored, running = true)
+            val profile = row.optString("profile").takeIf { it.isNotBlank() && it.length <= MAX_SESSION_ID }
+            sessions[runtime] = SessionFacts(storedId = stored, running = ask && row.optBoolean("awaited"), profile = profile)
         }
         state = state.copy(sessions = sessions)
     }
@@ -407,6 +425,7 @@ class WebappGatewayCoordinator private constructor(
             is WebappEffect.MonitorSend -> if (!monitor.send(effect.gen, effect.frame)) {
                 dispatch(WebappInput.MonitorClosed(effect.gen))
             }
+            is WebappEffect.MonitorTell -> monitor.tellEnd(effect.gen, effect.sessionId, effect.storedId, effect.profile)
             is WebappEffect.MonitorClose -> monitor.close(effect.gen)
             is WebappEffect.MonitorRetryAfter -> {
                 // Without a network there is nobody to ask; its return is told by [networkWatch].
