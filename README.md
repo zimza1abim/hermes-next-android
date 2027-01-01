@@ -39,7 +39,7 @@ you need on a phone.
 | | |
 |---|---|
 | **Package ID** | `dev.hermes.next` |
-| **Current version** | `1.2.5` (version code `10205`) |
+| **Current version** | `1.2.6` (version code `10206`) |
 | **Android support** | Android 8.0 / API 26 or later; target SDK 37 |
 | **Native mode requires** | A signed-in official Hermes Agent Webapp with its gateway enabled |
 | **Gateway endpoints** | `/api/webapp/socket-ticket` and `/api/ws` |
@@ -222,8 +222,8 @@ app data; a different signing key is a different Android app identity.
 
 ### Release metadata
 
-- Version name: `1.2.5`
-- Version code: `10205`
+- Version name: `1.2.6`
+- Version code: `10206`
 
 See [RELEASE.md](RELEASE.md) for how a version is released.
 
