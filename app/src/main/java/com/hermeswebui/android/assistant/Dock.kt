@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,12 +33,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +65,6 @@ internal enum class DockTab(val pane: Pane, val icon: ImageVector, @param:String
     CHATS(Pane.LIST, Icons.Rounded.ChatBubbleOutline, R.string.dock_chats),
     DISCOVER(Pane.READ, Icons.Outlined.Explore, R.string.dock_discover),
     ROUTINES(Pane.CRON, Icons.Rounded.Schedule, R.string.menu_cron_title),
-    MENU(Pane.MENU, Icons.Rounded.MoreHoriz, R.string.menu_title),
 }
 
 /** What a page leaves free at its end, so its last row can be scrolled clear of the dock. */
@@ -73,10 +73,13 @@ internal val DOCK_ROOM = 116.dp
 private val DOCK_HEIGHT = 64.dp
 
 /** What the dock shows and does on every page it stands on. */
-internal class DockModel(val news: Set<DockTab>, val onTab: (DockTab) -> Unit, val onVoice: () -> Unit)
+internal class DockModel(val news: Set<DockTab>, val onTab: (DockTab) -> Unit, val onVoice: () -> Unit, val onMenu: () -> Unit)
+
+/** The dock of the page one is on, for what its title offers; null on a page without one. */
+private val LocalDock = compositionLocalOf<DockModel?> { null }
 
 /**
- * The dock: glass over the lower end of a page, with the places of the app in one piece and the call in another.
+ * The dock: glass over the lower end of a page, with the places of the app and, last, the call.
  * Every page has its own at the same spot, so going from one to the next only the page seems to change. Beside a
  * conversation that goes, it grows with the list.
  */
@@ -84,7 +87,7 @@ internal class DockModel(val news: Set<DockTab>, val onTab: (DockTab) -> Unit, v
 internal fun Dock(at: DockTab, model: DockModel, modifier: Modifier = Modifier) {
     val ground = Ink.Backdrop
     val room = LocalListRoom.current
-    Row(
+    Box(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.55f to ground.copy(alpha = 0.82f), 1f to ground))
             .navigationBarsPadding()
@@ -94,40 +97,40 @@ internal fun Dock(at: DockTab, model: DockModel, modifier: Modifier = Modifier) 
                 layout(limits.maxWidth, placed.height) { placed.place(0, 0) }
             }
             .padding(start = 14.dp, end = 14.dp, top = 24.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.weight(1f).height(DOCK_HEIGHT).glass(CircleShape, 14.dp).gleam().padding(5.dp).selectableGroup()) {
-            DockTab.entries.forEach { tab -> Place(tab, tab == at, tab in model.news, Modifier.weight(1f)) { model.onTab(tab) } }
+        Row(Modifier.fillMaxWidth().height(DOCK_HEIGHT).glass(CircleShape, 14.dp).gleam().padding(5.dp).selectableGroup()) {
+            DockTab.entries.forEach { tab ->
+                val press = remember { MutableInteractionSource() }
+                val label = stringResource(tab.label)
+                Place(tab.icon, label, label, tab == at, tab in model.news, press, Modifier.selectable(tab == at, press, indication = null, role = Role.Tab) { model.onTab(tab) })
+            }
+            // No place to be at: it begins a call from wherever one is.
+            val press = remember { MutableInteractionSource() }
+            Place(
+                Icons.Rounded.Call, stringResource(R.string.dock_call), stringResource(R.string.chat_action_voice_start), selected = false, news = false, press,
+                Modifier.clickable(press, indication = null, role = Role.Button, onClick = model.onVoice),
+            )
         }
-        val press = remember { MutableInteractionSource() }
-        val scale = pressScale(press)
-        val call = stringResource(R.string.chat_action_voice_start)
-        Box(
-            Modifier.size(DOCK_HEIGHT).graphicsLayer { scaleX = scale; scaleY = scale }.glass(CircleShape, 14.dp).gleam()
-                .clickable(press, indication = null, role = Role.Button, onClick = model.onVoice).semantics { contentDescription = call },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Call, null, tint = Ink.Text, modifier = Modifier.size(23.dp)) }
     }
 }
 
+/** One piece of the dock. [tap] says what a touch does; [says] is its name for who cannot see it. */
 @Composable
-private fun Place(tab: DockTab, selected: Boolean, news: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val press = remember { MutableInteractionSource() }
+private fun RowScope.Place(icon: ImageVector, label: String, says: String, selected: Boolean, news: Boolean, press: MutableInteractionSource, tap: Modifier) {
     val scale = pressScale(press)
-    val label = stringResource(tab.label)
     val fresh = stringResource(R.string.dock_news)
     Column(
-        modifier.fillMaxHeight().clip(CircleShape).background(if (selected) Ink.Text.copy(alpha = if (Ink.dark) 0.14f else 0.08f) else Color.Transparent)
-            .selectable(selected, press, indication = null, role = Role.Tab, onClick = onClick)
+        Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(if (selected) Ink.Text.copy(alpha = if (Ink.dark) 0.14f else 0.08f) else Color.Transparent)
+            .then(tap)
             .semantics {
-                contentDescription = label
+                contentDescription = says
                 if (news) stateDescription = fresh
             }
             .graphicsLayer { scaleX = scale; scaleY = scale },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Box {
-            Icon(tab.icon, null, tint = Ink.Text, modifier = Modifier.size(23.dp))
+            Icon(icon, null, tint = Ink.Text, modifier = Modifier.size(23.dp))
             if (news) Box(Modifier.align(Alignment.TopEnd).offset(4.dp, (-2).dp).size(8.dp).clip(CircleShape).background(Ink.Accent))
         }
         // The name is in the description already.
@@ -148,7 +151,9 @@ private fun Modifier.gleam(): Modifier {
 internal fun DockPage(at: DockTab, model: DockModel, content: @Composable ColumnScope.() -> Unit) {
     val backdrop = rememberBackdrop()
     Box(Modifier.fillMaxSize().background(Ink.Backdrop)) {
-        Column(Modifier.fillMaxSize().backdropSource(backdrop).background(Ink.Backdrop).statusBarsPadding().imePadding(), content = content)
+        CompositionLocalProvider(LocalDock provides model) {
+            Column(Modifier.fillMaxSize().backdropSource(backdrop).background(Ink.Backdrop).statusBarsPadding().imePadding(), content = content)
+        }
         CompositionLocalProvider(LocalBackdrop provides backdrop) { Dock(at, model, Modifier.align(Alignment.BottomCenter)) }
     }
 }
@@ -158,11 +163,11 @@ internal fun DockPage(at: DockTab, model: DockModel, content: @Composable Column
 internal fun LeafPage(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxSize().background(Ink.Backdrop).statusBarsPadding().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)), content = content)
 
-/** The name of a page the dock leads to, large, with what can be done there beside it. */
+/** The name of a page the dock leads to, large, with what can be done there ([HeadAction]) and the menu beside it. */
 @Composable
-internal fun DockTitle(title: String, trailing: @Composable () -> Unit = {}) {
+internal fun DockTitle(title: String, actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, top = 10.dp, bottom = 6.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = InkType.Display, maxLines = 1, modifier = Modifier.weight(1f))
-        trailing()
+        LocalDock.current?.let { dock -> HeadActions(dock.onMenu, actions = actions) }
     }
 }

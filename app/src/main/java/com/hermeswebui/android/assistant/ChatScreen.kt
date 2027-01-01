@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
@@ -258,12 +259,14 @@ internal fun ChatScreen(
     CompositionLocalProvider(
         LocalCalmMotion provides calm, LocalMentions provides mentions, LocalBot provides bot, LocalBotPage provides openBotPage, LocalImageLoader provides actions.loadImage, LocalImageSaver provides actions.saveImage, LocalFileSaver provides actions.saveFile, LocalBotFiles provides actions.botFiles,
     ) {
+        // The menu is opened from any page with the dock, and back leads there again.
+        var menuFrom by rememberSaveable { mutableStateOf(Pane.LIST) }
         val goBack = {
             when (view.pane) {
                 Pane.LIST -> chats.onExit()
                 Pane.CHAT -> chats.onBackToList()
                 Pane.ROOM -> room.actions.onBack()
-                Pane.MENU -> menuActions.onPane(Pane.LIST)
+                Pane.MENU -> menuActions.onPane(menuFrom)
                 Pane.BOT -> botActions.onLeave()
                 else -> menuActions.onPane(view.pane.parent)
             }
@@ -295,6 +298,10 @@ internal fun ChatScreen(
         val dock = DockModel(
             news = setOfNotNull(DockTab.CHATS.takeIf { view.waiting.isNotEmpty() || view.chats.any { it.unread } }, DockTab.DISCOVER.takeIf { discover.items.any { !it.seen } }, DockTab.ROUTINES.takeIf { menu.results.any { it.unread } }),
             onTab = { menuActions.onPane(it.pane) }, onVoice = chats.onVoice,
+            onMenu = {
+                menuFrom = view.pane.takeIf { it.docked } ?: Pane.LIST
+                menuActions.onPane(Pane.MENU)
+            },
         )
         // A page over the chats pushes them back a little, so the two do not look like one flat strip.
         val pushed by animateFloatAsState(if (menuPane != null && !menuPane.docked) 1f else 0f, if (calm) snap() else Motion.glide(), 0.001f, label = "pushed")
@@ -326,7 +333,7 @@ internal fun ChatScreen(
         ) }
         MenuLayer(menuPane, onBack = goBack) { page ->
             when (page) {
-                Pane.MENU -> DockPage(DockTab.MENU, dock) { MenuPanes(page, menu, menuActions, link = state.link) }
+                Pane.MENU -> LeafPage { MenuPanes(page, menu, menuActions, link = state.link, onLeave = goBack) }
                 Pane.READ -> {
                     val people = RoutinePeople(state.profiles, avatarOf)
                     val halves = @Composable { DiscoverHalves(later, onLater) }
@@ -440,13 +447,21 @@ private fun ListPane(
             ) { Text(stringResource(R.string.chat_action_cancel), style = InkType.Row.copy(fontSize = 15.sp)) }
         }
     } else {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundIcon(Icons.Rounded.Search, stringResource(R.string.chat_action_search), filled = true) { searching = true }
-            Spacer(Modifier.weight(1f))
-            Row(Modifier.trailing()) {
-                if (bots.isNotEmpty()) RoundIcon(Icons.Rounded.FilterList, stringResource(R.string.chat_action_pick_bot), filled = true) { showBotSheet = true }
-                Spacer(Modifier.width(2.dp))
-                RoundIcon(Icons.Rounded.Add, stringResource(R.string.chat_action_new), filled = true, onClick = chats.onNew)
+        // As high as the titles of the dock's other pages, so the menu stays where it is from one to the next.
+        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 10.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppMark(Modifier.weight(1f).padding(end = 8.dp))
+            HeadActions(dock.onMenu, Modifier.trailing()) {
+                HeadAction(Icons.Rounded.Search, stringResource(R.string.chat_action_search)) { searching = true }
+                if (bots.isNotEmpty()) HeadAction(Icons.Rounded.FilterList, stringResource(R.string.chat_action_pick_bot)) { showBotSheet = true }
+                // With one bot alone there is nothing to choose.
+                if (bots.isEmpty()) HeadAction(Icons.Rounded.Add, stringResource(R.string.chat_action_new), chats.onNew) else Box {
+                    var adding by remember { mutableStateOf(false) }
+                    HeadAction(Icons.Rounded.Add, stringResource(R.string.chat_action_add)) { adding = true }
+                    InkMenu(adding, onDismiss = { adding = false }) {
+                        InkMenuRow(Icons.Rounded.ChatBubbleOutline, stringResource(R.string.chat_action_new)) { adding = false; chats.onNew() }
+                        InkMenuRow(Icons.Rounded.Group, stringResource(R.string.chat_new_group_short)) { adding = false; newGroup = true }
+                    }
+                }
             }
         }
     } }
@@ -573,7 +588,7 @@ private fun ListPane(
     // The keyboard lies over it, and uncovers it as it goes.
     AnimatedVisibility(!WindowInsets.isImeVisible, Modifier.align(Alignment.BottomCenter), enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
         // Already at the chats, their place in the dock leads home: the whole list, from its top.
-        val here = DockModel(dock.news, { tab -> if (tab == DockTab.CHATS) { home++; chats.onHome() } else dock.onTab(tab) }, dock.onVoice)
+        val here = DockModel(dock.news, { tab -> if (tab == DockTab.CHATS) { home++; chats.onHome() } else dock.onTab(tab) }, dock.onVoice, dock.onMenu)
         CompositionLocalProvider(LocalBackdrop provides backdrop) { Dock(DockTab.CHATS, here) }
     }
 }
@@ -1145,6 +1160,10 @@ private fun NewGroupSheet(bots: List<ProfileRow>, avatar: (String) -> ImageBitma
     val ready = picked.size in RoomProtocol.SIZE
     InkSheet(onDismiss) {
         Text(stringResource(R.string.chat_new_group), style = InkType.Title, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        if (bots.size < RoomProtocol.SIZE.first) {
+            Text(stringResource(R.string.chat_new_group_cannot), style = InkType.Body, modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp))
+            return@InkSheet
+        }
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Ink.Fill).padding(horizontal = 16.dp, vertical = 14.dp)) {
             val label = stringResource(R.string.chat_new_group_name)
             if (name.isEmpty()) Text(picked.joinToString(", ") { it.title }.ifEmpty { label }, style = InkType.Body.copy(color = Ink.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)

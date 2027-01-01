@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -46,7 +47,7 @@ class RoutinesPageTest {
     fun theDockLeadsToEachPlaceAndBackLeadsToTheChats() {
         val chats = show(Pane.LIST)
         dock(R.string.dock_chats).assertIsSelected()
-        listOf(R.string.dock_discover to Pane.READ, R.string.menu_cron_title to Pane.CRON, R.string.menu_title to Pane.MENU, R.string.dock_chats to Pane.LIST).forEach { (label, pane) ->
+        listOf(R.string.dock_discover to Pane.READ, R.string.menu_cron_title to Pane.CRON, R.string.dock_chats to Pane.LIST).forEach { (label, pane) ->
             dock(label).performClick()
             compose.waitForIdle()
             assertThat(chats.pane).isEqualTo(pane)
@@ -57,6 +58,28 @@ class RoutinesPageTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertThat(chats.pane).isEqualTo(Pane.LIST)
+    }
+
+    @Test
+    fun theMenuStandsAtTheTopRightOfEachPlaceAndBackLeadsThereAgain() {
+        val chats = show(Pane.LIST) { peek = false }
+        listOf(Pane.LIST, Pane.READ, Pane.CRON).forEach { from ->
+            chats.pane = from
+            compose.waitForIdle()
+            val menu = compose.onNodeWithContentDescription(text(R.string.menu_title))
+            val place = menu.fetchSemanticsNode().boundsInRoot
+            val page = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            assertThat(place.left).isGreaterThan(page.width * 0.8f)
+            assertThat(place.bottom).isLessThan(page.height * 0.2f)
+            menu.performClick()
+            compose.waitForIdle()
+            assertThat(chats.pane).isEqualTo(Pane.MENU)
+            // It has the screen to itself, as the pages it leads to.
+            dock(R.string.dock_chats).assertDoesNotExist()
+            compose.onNodeWithContentDescription(text(R.string.menu_back_cd)).performClick()
+            compose.waitForIdle()
+            assertThat(chats.pane).isEqualTo(from)
+        }
     }
 
     @Test

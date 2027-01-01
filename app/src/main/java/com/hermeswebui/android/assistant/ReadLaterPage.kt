@@ -122,9 +122,8 @@ private fun ColumnScope.ReadList(view: ReadLaterView, actions: ReadLaterActions,
     var spare by rememberSaveable { mutableStateOf(0) }
     DockTitle(stringResource(R.string.dock_discover)) {
         if (view.folder != null) {
-            RoundIcon(Icons.Rounded.Tune, stringResource(R.string.read_setup), filled = true, onClick = onSetup)
-            Box(Modifier.size(2.dp))
-            RoundIcon(Icons.Rounded.Add, stringResource(R.string.read_add), filled = true) { adding = true }
+            HeadAction(Icons.Rounded.Tune, stringResource(R.string.read_setup), onSetup)
+            HeadAction(Icons.Rounded.Add, stringResource(R.string.read_add)) { adding = true }
         }
     }
     halves()

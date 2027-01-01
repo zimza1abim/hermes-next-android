@@ -95,6 +95,10 @@ class AllAtHandTest {
         compose.onNodeWithText(text(R.string.assistant_model_default)).performClick()
         compose.onNodeWithText(text(R.string.assistant_model_all)).performClick()
         compose.waitForIdle()
+        // The makers alone, until one is tapped.
+        assertThat(compose.onAllNodesWithText("made-up-", substring = true).fetchSemanticsNodes()).isEmpty()
+        compose.onNodeWithText("만든 곳 3").performClick()
+        compose.waitForIdle()
         // Only what is in sight was made.
         assertThat(compose.onAllNodesWithText("made-up-", substring = true).fetchSemanticsNodes().size).isLessThan(20)
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("made-up-3-79"))

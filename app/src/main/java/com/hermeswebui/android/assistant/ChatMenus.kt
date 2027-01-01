@@ -90,13 +90,13 @@ internal enum class Pane {
     val ofBot: Boolean get() = this >= BOT
 
     /** Whether the dock leads here. */
-    val docked: Boolean get() = this == LIST || this == READ || this == CRON || this == MENU
+    val docked: Boolean get() = this == LIST || this == READ || this == CRON
 
-    /** Where back leads. A bot's own page goes back to where it was opened, which only its opener knows. */
-    val parent: Pane get() = if (this > BOT) BOT else if (docked) LIST else MENU
+    /** Where back leads. A bot's own page and the menu go back to where they were opened, which only their opener knows. */
+    val parent: Pane get() = if (this > BOT) BOT else if (docked || this == MENU) LIST else MENU
 
     /** How deep the page lies: a deeper one comes in over the one before. */
-    val depth: Int get() = if (this > BOT) 2 else if (this > MENU) 1 else 0
+    val depth: Int get() = if (this > BOT) 3 else if (this > MENU) 2 else if (this == MENU) 1 else 0
 }
 
 /** Whether the app icon opens the native chats instead of the Webapp page. It always does; only the tests of the page turn it off. */
@@ -147,12 +147,12 @@ internal class MenuActions(
 )
 
 @Composable
-internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActions, bot: BotPageModel = BotPageModel(BotView()), botActions: BotActions = BotActions(), work: WorkPages = WorkPages(), link: AssistantLink = AssistantLink.Ready) {
+internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActions, bot: BotPageModel = BotPageModel(BotView()), botActions: BotActions = BotActions(), work: WorkPages = WorkPages(), link: AssistantLink = AssistantLink.Ready, onLeave: () -> Unit = {}) {
     if (pane.ofBot) return BotPanes(pane, bot, view, actions, botActions, work)
     when (pane) {
         Pane.MENU -> {
-            DockTitle(stringResource(R.string.menu_title))
-            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = DOCK_ROOM), modifier = Modifier.fillMaxSize()) {
+            PaneHeader(stringResource(R.string.menu_title), onBack = onLeave)
+            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp), modifier = Modifier.fillMaxSize()) {
                 item(contentType = "group") { Card { ServerRow(link) } }
                 item(contentType = "header") { SectionTitle(stringResource(R.string.menu_section_work), null, Modifier.padding(start = 6.dp, end = 6.dp, top = 16.dp)) }
                 item(contentType = "group") {

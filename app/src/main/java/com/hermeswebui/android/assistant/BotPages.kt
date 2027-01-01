@@ -430,12 +430,8 @@ private fun ColumnScope.BotModels(view: BotView, limits: BotLimits?, actions: Bo
     var query by rememberSaveable(view.profile) { mutableStateOf("") }
     val needle = query.trim()
     val chosen = view.detail?.model
-    val shown = remember(view.models.providers, needle) {
-        view.models.providers.mapNotNull { provider ->
-            val all = needle.isEmpty() || provider.name.contains(needle, true)
-            provider.models.filter { all || it.model.contains(needle, true) || modelName(it.model).contains(needle, true) }.takeIf { it.isNotEmpty() }?.let { provider to it }
-        }
-    }
+    val shown = remember(view.models.providers, needle) { modelsFound(view.models.providers, needle) }
+    val folds = rememberModelFolds(shown, needle.isNotEmpty())
     LazyColumn(contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 28.dp), modifier = Modifier.fillMaxSize()) {
         item(key = "effort-title") { SectionTitle(stringResource(R.string.assistant_menu_thinking), null, Modifier.padding(horizontal = 12.dp)) }
         item(key = "effort") { EffortChips(view.effort, { it?.let(actions.onEffort) }, standard = false) }
@@ -451,10 +447,7 @@ private fun ColumnScope.BotModels(view: BotView, limits: BotLimits?, actions: Bo
         if (chosen != null && needle.isEmpty() && view.models.providers.none { chosen in it.models }) item(key = "chosen") {
             ModelRow(modelName(chosen.model), chosen.provider.ifBlank { chosen.model }, true) {}
         }
-        shown.forEachIndexed { place, (provider, models) ->
-            item(key = "provider-$place") { SectionTitle(provider.name, null, Modifier.padding(horizontal = 12.dp)) }
-            items(models, key = { "$place ${it.key}" }) { entry -> ModelRow(modelName(entry.model), entry.model, entry == chosen) { if (entry != chosen) actions.onModel(entry, false) } }
-        }
+        modelsByProvider(shown, folds, chosen) { entry -> if (entry != chosen) actions.onModel(entry, false) }
         if (shown.isEmpty()) item(key = "state") {
             when {
                 view.models.loading -> Box(Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
@@ -469,13 +462,11 @@ private fun ColumnScope.BotModels(view: BotView, limits: BotLimits?, actions: Bo
     if (adding) InkSheet(onDismiss = { adding = false }) {
         Text(stringResource(R.string.spares_add), style = InkType.Title, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
         val there = view.spares.orEmpty()
-        val free = view.models.providers.map { provider -> provider.name to provider.models.filter { entry -> entry != chosen && there.none { it.provider == entry.provider && it.model == entry.model } } }.filter { it.second.isNotEmpty() }
+        val free = view.models.providers.map { provider -> provider.copy(models = provider.models.filter { entry -> entry != chosen && there.none { it.provider == entry.provider && it.model == entry.model } }) }.filter { it.models.isNotEmpty() }
+        val spareFolds = rememberModelFolds(free, searching = false)
         if (free.isEmpty()) Text(stringResource(R.string.spares_none), style = InkType.Label, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
-            free.forEachIndexed { place, (provider, free) ->
-                item(key = "spare-provider-$place") { SectionTitle(provider, null, Modifier.padding(horizontal = 6.dp)) }
-                items(free, key = { "spare $place ${it.key}" }) { entry -> ModelRow(modelName(entry.model), entry.model, false) { adding = false; actions.onSpares(there + SpareModel.of(entry)) } }
-            }
+            modelsByProvider(free, spareFolds, chosen = null, about = "spare") { entry -> adding = false; actions.onSpares(there + SpareModel.of(entry)) }
         }
     }
 }

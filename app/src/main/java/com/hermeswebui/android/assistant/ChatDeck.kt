@@ -57,8 +57,8 @@ import kotlinx.coroutines.launch
 /** How much of the open conversation stays in sight beside the list, as a share of the width. */
 private const val PEEK = 0.26f
 
-/** What the list needs for the buttons under it; on a narrow phone the conversation leaves it that much. */
-internal val LIST_LEAST = 236.dp
+/** What the list needs for the row above it and the dock under it; on a narrow phone the conversation leaves it that much. */
+internal val LIST_LEAST = 264.dp
 private val CARD_CORNER = 44.dp
 
 /** Within this much of the way the card has taken on its corners and its shadow. */

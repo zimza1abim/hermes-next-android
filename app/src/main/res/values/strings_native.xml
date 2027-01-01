@@ -5,6 +5,9 @@
     <!-- Native Chat Screen (ChatScreen.kt) -->
     <string name="chat_action_voice_start">음성 대화 시작</string>
     <string name="chat_action_new">새 대화</string>
+    <string name="chat_action_add">새로 만들기</string>
+    <string name="model_count">%1$d개</string>
+    <string name="model_in_use">지금 쓰는 모델 · %1$s</string>
     <string name="chat_action_search">대화 검색</string>
     <string name="chat_action_more">더 보기</string>
     <string name="chat_action_pick_bot">봇 고르기</string>
@@ -28,6 +31,7 @@
     <string name="chat_new_group_name">그룹 이름</string>
     <string name="chat_new_group_hint">함께 대화할 봇을 %1$d~%2$d개 골라 주세요</string>
     <string name="chat_new_group_create">만들기</string>
+    <string name="chat_new_group_cannot">지금은 그룹을 만들 수 없어요. 서버에 연결됐는지, 서버의 Hermes가 그룹 대화를 할 수 있는 버전인지 확인해 주세요.</string>
     <string name="chat_groups_less">접기</string>
     <string name="chat_tab_all">전체</string>
     <string name="chat_tab_general">일반</string>
@@ -376,6 +380,7 @@
     <string name="waiting_approval">명령을 실행해도 될까요?</string>
     <string name="waiting_question">봇이 물어볼 것이 있어요</string>
     <string name="dock_chats">대화</string>
+    <string name="dock_call">통화</string>
     <string name="dock_news">새 소식 있음</string>
     <string name="routine_news">새로 온 결과</string>
     <string name="routine_today">오늘 남은 일</string>

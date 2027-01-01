@@ -5,7 +5,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import com.google.common.truth.Truth.assertThat
 import java.time.Instant
@@ -34,6 +36,9 @@ class LimitsPageTest {
         compose.onNodeWithText("알려 주지 않아요").assertIsDisplayed()
         compose.onNodeWithText("예비 모델 추가").performClick()
         compose.waitForIdle()
+        // The last of that name is the one in the sheet, over the page.
+        compose.onAllNodesWithText("Gemini").run { get(fetchSemanticsNodes().size - 1) }.performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("pro-c").performClick()
         compose.waitForIdle()
         assertThat(chats.saved).contains("spares [flash-b, pro-c]")
@@ -41,6 +46,31 @@ class LimitsPageTest {
         compose.onNodeWithText("위로").performClick()
         compose.waitForIdle()
         assertThat(chats.saved.last()).isEqualTo("spares [pro-c, flash-b]")
+    }
+
+    @Test
+    fun theModelsAreUnderTheirProviderOnceItIsTapped() {
+        val chats = MadeUpChats()
+        chats.bot = BotView(profile = "nova", models = Catalog(listOf(CatalogProvider("codex", "ChatGPT", listOf(own)), CatalogProvider("gemini", "Gemini", listOf(other, third)))))
+        compose.setContent { chats.Screen() }
+        compose.runOnIdle { chats.pane = Pane.BOT_MODEL }
+        compose.waitForIdle()
+        compose.onNodeWithText("ChatGPT").assertIsDisplayed()
+        compose.onNodeWithText("2개", substring = true).assertExists()
+        listOf(own, other, third).forEach { compose.onNodeWithText(it.model).assertDoesNotExist() }
+        compose.onNodeWithText("Gemini").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("flash-b").assertIsDisplayed()
+        compose.onNodeWithText("pro-c").assertIsDisplayed()
+        compose.onNodeWithText(own.model).assertDoesNotExist()
+        compose.onNodeWithText("Gemini").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("flash-b").assertDoesNotExist()
+        // A search goes through all of them and shows what it finds at once.
+        compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput(own.model)
+        compose.waitForIdle()
+        compose.onAllNodesWithText(own.model).fetchSemanticsNodes().let { assertThat(it.size).isAtLeast(2) }
+        compose.onNodeWithText("Gemini").assertDoesNotExist()
     }
 
     @Test

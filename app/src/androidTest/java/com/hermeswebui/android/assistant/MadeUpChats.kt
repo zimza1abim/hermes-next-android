@@ -12,6 +12,9 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
     var peek by mutableStateOf(true)
     var tab by mutableStateOf<String?>(ChatsView.ALL)
 
+    /** How many new chats were asked for. */
+    var begun = 0
+
     /** Every tab the screen said it went to. */
     val tabs = mutableStateListOf<String?>()
 
@@ -64,7 +67,7 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
             botFiles = BotFiles({ profile, path, said -> saved += "$profile:$path"; said(SAVING) }, { profile, source, done -> asked += "$profile:$source"; done(null); {} }, { _, _, done -> done(false) }),
         )
         val chats = ChatsActions(
-            onOpen = { pane = Pane.CHAT; peek = true }, onNew = {}, onTab = { tab = it; tabs += it }, onDelete = {}, onRename = { _, _ -> }, onPin = { _, _ -> }, onArchive = {}, onPoll = {},
+            onOpen = { pane = Pane.CHAT; peek = true }, onNew = { begun++ }, onTab = { tab = it; tabs += it }, onDelete = {}, onRename = { _, _ -> }, onPin = { _, _ -> }, onArchive = {}, onPoll = {},
             onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onVoice = {}, onExit = {}, onHome = { peek = false }, onWaiting = { saved += "answer ${it.id}" },
         )
         val menu = MenuActions({ pane = it }, {}, { job, paused -> saved += "${job.id} paused $paused" }, { saved += "${it.id} run" }, {}, {}, { saved += "${it.id} deleted" }, {}, {}, {}, {}, {}, {}, onRefreshChats = { saved += "read again" }, onNoticeShown = {})

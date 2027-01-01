@@ -60,12 +60,13 @@ class HomeMotionTest {
     fun theListGrowsIntoTheRoomTheConversationLeaves() {
         show()
         val peek = peekOf(compose.onRoot().fetchSemanticsNode().size.width.toFloat(), with(compose.density) { LIST_LEAST.toPx() })
-        val search = left(R.string.chat_action_search)
-        val places = frames({ button(R.string.dock_chats).performClick() }) { left(R.string.chat_action_new) }
+        val mark = { compose.onNodeWithContentDescription(APP_MARK).fetchSemanticsNode().boundsInRoot.left }
+        val before = mark()
+        val places = frames({ button(R.string.dock_chats).performClick() }) { left(R.string.chat_action_add) }
         assertThat(places.last() - places.first()).isWithin(2f).of(peek)
         // Never a jump: at its fastest a glide makes a tenth of the way in a frame, and it never turns back.
         places.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("frame $i of $places").that(b - a).isIn(Range.closed(-1f, peek * 0.15f)) }
-        assertThat(left(R.string.chat_action_search)).isWithin(1f).of(search)
+        assertThat(mark()).isWithin(1f).of(before)
     }
 
     @Test

@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -50,8 +51,9 @@ class DeckTest {
         val peek = peekOf(width, least)
         assertThat(card().fetchSemanticsNode().boundsInRoot.left).isWithin(2f).of(width - peek)
         // Everything the list offers is beside the card and not under it, whole and apart.
-        val footer = listOf(R.string.dock_chats, R.string.dock_discover, R.string.menu_cron_title, R.string.menu_title, R.string.chat_action_voice_start).map(::button)
-        val head = listOf(R.string.chat_action_search, R.string.chat_action_new).map(::button)
+        val footer = listOf(R.string.dock_chats, R.string.dock_discover, R.string.menu_cron_title, R.string.chat_action_voice_start).map(::button)
+        val head = listOf(R.string.chat_action_search, R.string.chat_action_add, R.string.menu_title).map(::button)
+        assertThat(compose.onNodeWithContentDescription(APP_MARK).fetchSemanticsNode().boundsInRoot.right).isAtMost(head.first().left)
         listOf(footer, head).forEach { row ->
             assertThat(row.first().left).isAtLeast(0f)
             row.zipWithNext { a, b -> assertThat(b.left).isAtLeast(a.right - 1f) }
@@ -72,5 +74,22 @@ class DeckTest {
         assertThat(chats.pane).isEqualTo(Pane.CHAT)
         // Back in its place it has the whole width, and nothing of the list can be reached.
         assertThat(compose.onAllNodesWithText("가짜 대화 0").fetchSemanticsNodes()).isEmpty()
+    }
+
+    @Test
+    fun aNewChatAndANewGroupAreBothUnderThePlus() {
+        show(Pane.LIST)
+        val add = compose.onNodeWithContentDescription(compose.activity.getString(R.string.chat_action_add))
+        add.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.chat_action_new)).performClick()
+        compose.waitForIdle()
+        assertThat(chats.begun).isEqualTo(1)
+        add.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.chat_new_group_short)).performClick()
+        compose.waitForIdle()
+        // No group can be made with these: it says so instead of showing nothing to pick.
+        compose.onNodeWithText(compose.activity.getString(R.string.chat_new_group_cannot)).assertExists()
     }
 }

@@ -1,5 +1,8 @@
 package com.hermeswebui.android.assistant
 
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -32,18 +36,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hermeswebui.android.R
@@ -166,18 +173,9 @@ private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Un
             }
         },
     )
-    val needle = query.trim().lowercase()
-    val shown = remember(catalog.providers, needle) {
-        catalog.providers.mapNotNull { provider ->
-            val hits = provider.models.mapNotNull { entry ->
-                val label = modelName(entry.model)
-                if (needle.isEmpty() || entry.model.lowercase().contains(needle) || label.lowercase().contains(needle) ||
-                    provider.name.lowercase().contains(needle)
-                ) entry to label else null
-            }
-            if (hits.isEmpty()) null else provider to hits
-        }
-    }
+    val needle = query.trim()
+    val shown = remember(catalog.providers, needle) { modelsFound(catalog.providers, needle) }
+    val folds = rememberModelFolds(shown, needle.isNotEmpty())
     when {
         catalog.failed -> Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.assistant_model_load_failed), fontSize = 13.sp, color = Ink.Muted, modifier = Modifier.weight(1f))
@@ -189,11 +187,65 @@ private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Un
         )
     }
     // Hundreds of them: only those in sight are made. The menu asks its content for a size of its own, so the list has one.
-    if (shown.isNotEmpty()) LazyColumn(Modifier.width(MODELS_WIDTH).height((shown.sumOf { it.second.size } * 50 + shown.size * 34).coerceAtMost(320).dp)) {
-        shown.forEach { (provider, hits) ->
-            item(contentType = "provider") { MenuLabel(provider.name) }
-            items(hits, contentType = { "model" }) { (entry, label) -> ModelRow(label, entry.model, entry == models.setup.model) { onPick(entry) } }
+    if (shown.isNotEmpty()) LazyColumn(Modifier.width(MODELS_WIDTH).height((shown.size * 56 + shown.filter { folds.isOpen(it) }.sumOf { it.models.size } * 50).coerceAtMost(320).dp)) {
+        modelsByProvider(shown, folds, models.setup.model, onPick = onPick)
+    }
+}
+
+/** What [needle] finds among the models of [providers]: by the provider's name all of its models, else by their own. */
+internal fun modelsFound(providers: List<CatalogProvider>, needle: String): List<CatalogProvider> = providers.mapNotNull { provider ->
+    val all = needle.isEmpty() || provider.name.contains(needle, true)
+    provider.models.filter { all || it.model.contains(needle, true) || modelName(it.model).contains(needle, true) }
+        .takeIf { it.isNotEmpty() }?.let { provider.copy(models = it) }
+}
+
+/** Which providers show their models. What a search finds is open, and so is a provider that stands alone. */
+internal class ModelFolds(private val opened: List<String>, private val all: Boolean, private val onOpened: (List<String>) -> Unit) {
+    val fixed: Boolean get() = all
+    fun isOpen(provider: CatalogProvider): Boolean = all || provider.slug in opened
+    fun turn(provider: CatalogProvider) = onOpened(if (provider.slug in opened) opened - provider.slug else opened + provider.slug)
+}
+
+@Composable
+internal fun rememberModelFolds(shown: List<CatalogProvider>, searching: Boolean): ModelFolds {
+    var opened by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    return ModelFolds(opened, searching || shown.size == 1) { opened = it }
+}
+
+/**
+ * The providers by name, each with its models under it once it is tapped. A provider that is folded away says which of
+ * its models is the [chosen] one. [about] keeps the keys of two such lists apart.
+ */
+internal fun LazyListScope.modelsByProvider(shown: List<CatalogProvider>, folds: ModelFolds, chosen: AssistantModel?, about: String = "", onPick: (AssistantModel) -> Unit) {
+    shown.forEachIndexed { place, provider ->
+        val open = folds.isOpen(provider)
+        item(key = "$about provider $place", contentType = "provider") {
+            Box(Modifier.animateItem(Motion.quick(), Motion.glide(IntOffset.VisibilityThreshold), Motion.quick())) {
+                ProviderRow(provider, open, chosen?.takeIf { !open && it in provider.models }, if (folds.fixed) null else ({ folds.turn(provider) }))
+            }
         }
+        if (open) items(provider.models, key = { "$about $place ${it.key}" }, contentType = { "model" }) { entry ->
+            Box(Modifier.animateItem(Motion.quick(), Motion.glide(IntOffset.VisibilityThreshold), Motion.quick()).padding(start = 12.dp)) { ModelRow(modelName(entry.model), entry.model, entry == chosen) { onPick(entry) } }
+        }
+    }
+}
+
+@Composable
+private fun ProviderRow(provider: CatalogProvider, open: Boolean, chosen: AssistantModel?, onFold: (() -> Unit)?) {
+    val turned by animateFloatAsState(if (open) 180f else 0f, if (LocalCalmMotion.current) snap() else Motion.quick(), label = "fold")
+    val fold = stringResource(if (open) R.string.chat_section_fold else R.string.chat_section_unfold)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp))
+            .then(if (onFold != null) Modifier.clickable(onClickLabel = fold, role = Role.Button, onClick = onFold) else Modifier)
+            .heightIn(min = 56.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(provider.name, style = InkType.Row.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (chosen != null) Text(stringResource(R.string.model_in_use, modelName(chosen.model)), style = InkType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(stringResource(R.string.model_count, provider.models.size), style = InkType.Label.copy(fontSize = 13.sp), maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+        if (onFold != null) Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Ink.Faint, modifier = Modifier.padding(start = 6.dp).size(22.dp).graphicsLayer { rotationZ = turned })
     }
 }
 

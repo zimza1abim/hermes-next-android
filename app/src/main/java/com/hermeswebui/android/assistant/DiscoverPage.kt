@@ -129,7 +129,7 @@ internal fun DiscoverPage(view: DiscoverView, actions: DiscoverActions, people: 
 
 @Composable
 private fun ColumnScope.DiscoverList(view: DiscoverView, actions: DiscoverActions, people: RoutinePeople, halves: @Composable () -> Unit, onNew: (String) -> Unit, onOpen: (Discovery) -> Unit) {
-    DockTitle(stringResource(R.string.dock_discover)) { RoundIcon(Icons.Rounded.Add, stringResource(R.string.discover_new), filled = true) { onNew("") } }
+    DockTitle(stringResource(R.string.dock_discover)) { HeadAction(Icons.Rounded.Add, stringResource(R.string.discover_new)) { onNew("") } }
     halves()
     Notice(view.notice, actions.onNoticeShown)
     val list = rememberLazyListState()

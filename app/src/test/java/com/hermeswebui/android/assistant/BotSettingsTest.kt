@@ -303,6 +303,6 @@ class BotSettingsTest {
             Pane.BOT, Pane.BOT_MODEL, Pane.BOT_PROVIDERS, Pane.BOT_SKILLS, Pane.BOT_CHANNELS, Pane.BOT_PLUGINS, Pane.BOT_MCP,
             Pane.BOT_PROJECTS, Pane.BOT_CRON, Pane.BOT_ARTIFACTS, Pane.BOT_KANBAN, Pane.BOT_SOUL, Pane.BOT_MEMORY, Pane.BOT_USAGE, Pane.BOT_TOOLS,
         )
-        assertThat(listOf(Pane.MENU, Pane.BOT, Pane.BOT_SOUL).map { it.depth }).isInStrictOrder()
+        assertThat(listOf(Pane.CRON, Pane.MENU, Pane.BOT, Pane.BOT_SOUL).map { it.depth }).isInStrictOrder()
     }
 }

@@ -134,8 +134,9 @@ private fun ColumnScope.RoutineList(
     view: MenuView, jobs: List<CronJob>, results: List<RoutineResult>, actions: MenuActions, routines: RoutineActions, people: RoutinePeople,
     only: String?, onBack: (() -> Unit)?, onNew: () -> Unit, onOpen: (CronJob) -> Unit,
 ) {
-    val add = @Composable { RoundIcon(Icons.Rounded.Add, stringResource(R.string.menu_cron_action_new), filled = true, onClick = onNew) }
-    if (onBack == null) DockTitle(stringResource(R.string.menu_cron_title), add) else PaneHeader(stringResource(R.string.menu_cron_title), onBack, add)
+    val new = stringResource(R.string.menu_cron_action_new)
+    if (onBack == null) DockTitle(stringResource(R.string.menu_cron_title)) { HeadAction(Icons.Rounded.Add, new, onNew) }
+    else PaneHeader(stringResource(R.string.menu_cron_title), onBack) { RoundIcon(Icons.Rounded.Add, new, filled = true, onClick = onNew) }
     Notice(view.notice, actions.onNoticeShown)
     // What is today and what is next changes while the page is open.
     var now by remember { mutableStateOf(Instant.now()) }
