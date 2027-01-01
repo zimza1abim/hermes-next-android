@@ -324,8 +324,11 @@ class ProxyAuthRedirectInstrumentationTest {
                 compose.onNodeWithText("Primary").performTouchInput { longClick() }
                 compose.onNodeWithText("Server URL").performTextReplacement(server.baseUrl)
                 compose.onNodeWithText("Save").performClick()
+                // The title is there a moment before the page is on screen, which is when the old entry goes.
                 awaitWebView(scenario) {
-                    it.url == "${server.baseUrl}/" && it.title == "Hermes HTTP authenticated"
+                    val history = it.copyBackForwardList()
+                    it.url == "${server.baseUrl}/" && it.title == "Hermes HTTP authenticated" &&
+                        (0 until history.size).none { index -> history.getItemAtIndex(index)?.url == "$credentialed/session/old" }
                 }
                 val oldRequests = server.requests.count { it.path == "/session/old" }
                 evaluateWebView(
@@ -341,8 +344,8 @@ class ProxyAuthRedirectInstrumentationTest {
                     restoredUrl?.contains("/session/old") == true ||
                         evaluateWebView(scenario, "window.__historyCheck === true", false) == "true"
                 }
-                assertThat(restoredUrl).isEqualTo("${server.baseUrl}/")
                 assertThat(server.requests.count { it.path == "/session/old" }).isEqualTo(oldRequests)
+                assertThat(restoredUrl).isEqualTo("${server.baseUrl}/")
             }
         }
     }
