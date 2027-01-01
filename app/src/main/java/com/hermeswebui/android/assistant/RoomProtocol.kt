@@ -173,6 +173,9 @@ object RoomProtocol {
             if (executionGeneration != null) put("execution_generation", executionGeneration)
         })
 
+    /** The shortest allowance among [choices]; null when only one without an end is offered, which nobody asked for here. */
+    fun allowance(choices: List<String>): String? = if (choices.isEmpty()) "once" else listOf("once", "session").firstOrNull { it in choices }
+
     fun approveTask(
         id: Int,
         roomId: String,

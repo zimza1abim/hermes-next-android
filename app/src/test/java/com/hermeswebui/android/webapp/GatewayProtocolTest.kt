@@ -192,6 +192,9 @@ class GatewayProtocolTest {
         assertThat(GatewayProtocol.choiceFor(Decision.ALLOW, ApprovalChoice.entries)).isEqualTo(ApprovalChoice.ONCE)
         assertThat(GatewayProtocol.choiceFor(Decision.ALLOW, listOf(ApprovalChoice.DENY, ApprovalChoice.SESSION)))
             .isEqualTo(ApprovalChoice.SESSION)
+        // Whatever the order, never one without an end that nobody picked.
+        assertThat(GatewayProtocol.choiceFor(Decision.ALLOW, listOf(ApprovalChoice.ALWAYS, ApprovalChoice.SESSION))).isEqualTo(ApprovalChoice.SESSION)
+        assertThat(GatewayProtocol.choiceFor(Decision.ALLOW, listOf(ApprovalChoice.ALWAYS, ApprovalChoice.DENY))).isNull()
         assertThat(GatewayProtocol.choiceFor(Decision.ALLOW, listOf(ApprovalChoice.DENY))).isNull()
         assertThat(GatewayProtocol.choiceFor(Decision.DENY, ApprovalChoice.entries)).isEqualTo(ApprovalChoice.DENY)
         assertThat(GatewayProtocol.choiceFor(Decision.DENY, listOf(ApprovalChoice.ONCE))).isNull()
@@ -273,5 +276,40 @@ class GatewayProtocolTest {
         assertThat((live as GatewayEvent.SessionInfo).profile).isEqualTo("abd2-122")
         val attached = GatewayProtocol.parseMonitorFrame("""{"id":5,"result":{"session_id":"r1","session_key":"k1","running":true,"info":{"profile_name":"nova"}}}""")
         assertThat((attached as MonitorFrame.Resumed).snapshot!!.profile).isEqualTo("nova")
+    }
+
+    /** As `hermes-agent` 1.1.2 sends them: to everybody who follows the chat, and answered with a call. */
+    @Test
+    fun `a prompt that comes as an event is answered with a call and is one wherever it is seen`() {
+        val approval = """{"kind":"approval","prompt_id":"p1","execution_generation":3,"command":"rm -rf x","description":"recursive delete","choices":["once","deny","session","always"],"why":"Manual.","timeout_s":300,"created_at":1.5}"""
+        val event = GatewayProtocol.parseInbound("""{"jsonrpc":"2.0","method":"event","params":{"type":"approval.request","session_id":"s","payload":$approval}}""") as GatewayEvent.ApprovalRequested
+        assertThat(event.requestId).isEqualTo("p1")
+        assertThat(event.choices).containsExactly(ApprovalChoice.ONCE, ApprovalChoice.DENY, ApprovalChoice.SESSION, ApprovalChoice.ALWAYS)
+        assertThat(event.slot!!.endsAt!! - System.currentTimeMillis()).isIn(com.google.common.collect.Range.closed(290_000L, 300_000L))
+        val resumed = GatewayProtocol.parseMonitorFrame("""{"id":4,"result":{"session_id":"s","session_key":"k","running":true,"open_requests":[],"prompts":[${approval.dropLast(1)},"remaining_s":12.5}]}}""") as MonitorFrame.Resumed
+        val again = resumed.snapshot!!.openRequests.single() as GatewayEvent.ApprovalRequested
+        assertThat(again.rpcId).isEqualTo(event.rpcId)
+        assertThat(again.slot!!.endsAt!!).isLessThan(event.slot!!.endsAt!!)
+        val answer = JSONObject(GatewayProtocol.encodeApproval(event, ApprovalChoice.ONCE, "nova"))
+        assertThat(answer.getString("method")).isEqualTo("approval.respond")
+        assertThat(answer.getJSONObject("params").toString()).isEqualTo(JSONObject("""{"session_id":"s","execution_generation":3,"prompt_id":"p1","choice":"once","profile":"nova"}""").toString())
+        // The id the answer's answer comes back with.
+        val id = answer.get("id") as String
+        assertThat(GatewayProtocol.parseMonitorFrame("""{"id":"$id","result":{"status":"already_resolved"}}""")).isEqualTo(MonitorFrame.AnswerAck(event.rpcId, true))
+        assertThat(GatewayProtocol.parseMonitorFrame("""{"id":"$id","error":{"code":1}}""")).isEqualTo(MonitorFrame.AnswerAck(event.rpcId, false))
+        assertThat(GatewayProtocol.parseInbound("""{"method":"event","params":{"type":"approval.settled","session_id":"s","payload":{"prompt_id":"p1","execution_generation":3}}}""")).isEqualTo(GatewayEvent.ApprovalCancelled("s", setOf("p1")))
+    }
+
+    @Test
+    fun `a question that comes as an event is answered with a call too`() {
+        val event = GatewayProtocol.parseInbound("""{"method":"event","params":{"type":"clarify.request","session_id":"s","payload":{"kind":"clarify","prompt_id":"q1","execution_generation":1,"question":"어느 폴더?","choices":["사진","문서"],"multi_select":false,"timeout_s":90}}}""") as GatewayEvent.ClarifyRequested
+        assertThat(event.questions.single().let { it.question to it.choices }).isEqualTo("어느 폴더?" to listOf("사진", "문서"))
+        val answer = JSONObject(GatewayProtocol.encodeClarify(event, mapOf(event.questions.single().qid!! to "문서")))
+        assertThat(answer.getString("method")).isEqualTo("clarify.respond")
+        assertThat(answer.getJSONObject("params").toString()).isEqualTo(JSONObject("""{"session_id":"s","execution_generation":1,"prompt_id":"q1","answer":"문서"}""").toString())
+        assertThat(GatewayProtocol.parseInbound("""{"method":"event","params":{"type":"clarify.settled","session_id":"s","payload":{"prompt_id":"q1"}}}""")).isEqualTo(GatewayEvent.RequestCancelled("s", event.rpcId))
+        // What came as a request is still answered as one.
+        val old = GatewayProtocol.parseInbound("""{"id":"r","method":"approval","params":{"session_id":"s","request_id":"1","command":"ls"}}""") as GatewayEvent.ApprovalRequested
+        assertThat(JSONObject(GatewayProtocol.encodeApproval(old, ApprovalChoice.ONCE, "nova")).has("method")).isFalse()
     }
 }

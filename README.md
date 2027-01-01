@@ -97,7 +97,9 @@ Webapp and other devices.
 | **Chat actions** | Rename, pin, archive, restore, and delete; all are written back to the server |
 | **Conversations** | Streaming answers, instructions while one is written, stop, command approvals, photos, model and reasoning selection |
 | **Output** | Markdown with headings, lists, quotes, tables, and code blocks with line numbers and copy |
-| **Server tools** | Cron run/pause/resume; searchable skills, tools, MCP servers, plugins, and install catalogs |
+| **Routines** | Jobs bots do on their own: made, changed, paused, run and deleted here; what came of them, why one failed, and alerts for each on this phone |
+| **Read later** | Links shared to the app, each a Markdown file in a folder of your choice (an Obsidian vault works), summed up by a bot; what fits the minutes you have |
+| **Server tools** | Searchable skills, tools, MCP servers, plugins, and install catalogs |
 | **Group chats** | Every bot group in a section of its own, pinned or not; `@name` picks who is meant; see who is answering; make and rename groups |
 | **Voice calls** | Live calls with a bot, folded into a strip while you read the chat, with approvals and hand-off to Hermes |
 | **Appearance** | Two color themes, Mono (default) and Rose (the original pink), each in light and dark; a phone font applied before the first native frame |

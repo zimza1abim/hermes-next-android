@@ -34,7 +34,7 @@ own colors or controls.
 - `HermesMark.kt` draws the face of a bot without a picture. It depends on the profile name alone, so a bot
   looks the same everywhere.
 - `ChatDeck.kt` lays the open conversation as a card over the chat list. Pushed to the right it uncovers the list and
-  keeps two fifths of the width, less where the list would not fit (`peekOf`). Both sides stay composed, so neither is
+  keeps about a quarter of the width, less where the list would not fit (`peekOf`). Both sides stay composed, so neither is
   built while it moves; what is hidden gets its last visible state (`kept`) and does not follow a streaming answer.
   Messages come in once the card has nearly arrived (`Arriving`). Corners and shadow grow with the way, and a
   released card keeps the finger's speed: do not bring back a jump in the first frame. When Home puts the card
@@ -48,6 +48,10 @@ own colors or controls.
 - `Glass.kt` lets controls over a conversation show it through, blurred. A conversation records itself with
   `backdropSource`; anything drawn with `glass` must stay outside that recording. Below Android 12 the controls
   are solid.
+- `Dock.kt` is the glass dock with the app's places (chats, discover, routines, menu) and the call. It stands on each of those
+  pages by itself and always at the same spot, over that page's own recording (`DockPage`); going from one to the
+  next is a fade, so the dock seems to stay. A page opened from one of them has none (`LeafPage`). The keyboard
+  covers it, and on the chats their place leads home.
 
 ## Group chats
 
@@ -87,6 +91,50 @@ reads and writes them and is tested on the JVM; `BotProtocol` parses.
 - A text that could not be read is never offered for editing. The plugins the server signs in with have no switch.
 - Keys, sign-ins and MCP servers that run a command are left to the web version. An MCP token typed here goes out
   with that one call and is not kept.
+
+## Routines
+
+Routines are the server's scheduled jobs (`/api/cron/jobs`). `Routines.kt` is what can be tested without a screen:
+`RoutineTime` between the picker and a cron expression, the words for it, whose turn it is, the requests and the
+inbox. `RoutinesPage.kt` draws them, for everybody from the dock and for one bot from its page.
+
+- A schedule the picker cannot show stays word for word, and a change sends only the fields that were changed: a
+  schedule that is sent again starts anew.
+- A new routine names the phone's time zone, so seven is seven where its maker is, and delivers to the inbox
+  (`inbox.list`, `inbox.read`): each result is a chat of its own, and read marks are shared with other devices.
+- A request to run one now may be answered only when the run is over. No answer is not called a failure.
+- A run is not among the live chats the monitor attaches to, so its end comes with no event. `RoutineWatch` reads the
+  inbox of the bot whose chats moved (`sessions.changed`) and tells what is newer than the last it told. It posts as
+  a kind of its own (`GatewayAlertKind.ROUTINE`).
+- The server has no switch for one routine's alerts; `RoutineAlerts` keeps the quiet ones on the phone. One whose
+  result goes elsewhere gets the inbox added when its alert is turned on.
+- What a run is told before its task is for the model alone and is never shown (`FileRefs.task`).
+
+## What waits for an answer
+
+The server asks in two ways, and `GatewayProtocol` makes one `PromptRequest` of both. An older one sends a JSON-RPC
+request that is answered by its id. From 1.1.2 on it is an event to everybody who follows the chat
+(`approval.request`, `clarify.request`), and the answer to `session.resume` lists what still waits (`prompts`): such
+a one has a `PromptSlot` and is answered with a call of its own. Its time is counted from what is left, not from the
+server's clock.
+
+- `WaitingChats` finds the chats that stand still, for the card on top of the list. The server has no list of them:
+  each bot is asked for its live chats (`session.active_list`), also for those the list hides.
+- `session.active_list` and `session.resume` without a profile are about the server's own bot alone. The background
+  monitor asks for each of the others, and regularly, for what moves there is not always announced.
+- `StayAtTop` keeps what comes in above the first row in sight while a list stands at its top.
+
+## Read later
+
+Under discover is what is to be read: one Markdown file each, in a folder on the Hermes machine that the user picks
+(`ReadLater.kt`, `ReadLaterPage.kt`), read and written with `/api/fs/*`. The files are all there is, so an Obsidian
+vault can hold them; the phone only remembers the folder and what the list last looked like, for each server.
+
+- A link becomes a file at once. Then a bot is asked, in a hidden chat, to fill in its title, its summary and what
+  matters in it; the file says when it is done. Nobody waits longer than `PATIENCE_MS`, and the link stays either way.
+- Marking one as read changes the one line `read:` and nothing else. A file that could only be read in part is never
+  written back.
+- Notes other programs made are read as far as they have the same fields under other names.
 
 ## Kanban and artifacts
 

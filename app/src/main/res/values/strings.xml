@@ -109,6 +109,8 @@
     <string name="alert_kind_approval_detail">Hermes asks before running a command; Allow needs an unlocked phone</string>
     <string name="alert_kind_clarify">Questions from Hermes</string>
     <string name="alert_kind_clarify_detail">Hermes needs an answer; tap to open the app</string>
+    <string name="alert_kind_routine">Routines</string>
+    <string name="alert_kind_routine_detail">A scheduled routine finished while Hermes was in the background</string>
     <string name="alert_kind_background">Background tasks</string>
     <string name="alert_kind_background_detail">A background task finished</string>
     <string name="alert_kind_group">Group chats</string>
@@ -279,6 +281,7 @@
     <string name="alerts_sound_cd">Sound and vibration for %1$s</string>
     <string name="server_delete_cd">Delete \"%1$s\"</string>
     <string name="web_reconnecting">Reconnecting…</string>
+    <string name="dashboard_url_invalid">Dashboard URL must be blank or a valid http:// or https:// URL</string>
     <string name="server_url_invalid">Server URL must be a valid http:// or https:// URL</string>
     <string name="server_added_unchecked">Server profile \"%1$s\" added (readiness check skipped)</string>
     <string name="server_added">Server profile \"%1$s\" added</string>

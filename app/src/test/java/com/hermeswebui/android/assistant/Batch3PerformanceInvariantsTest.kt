@@ -20,7 +20,7 @@ class Batch3PerformanceInvariantsTest {
     }
 
     @Test
-    fun `shortTime and ago format consistently using shared regex and date formatter`() {
+    fun `ago formats consistently using a shared date formatter`() {
         val strings = StringResolver { id, args ->
             val raw = when (id) {
                 com.hermeswebui.android.R.string.chat_time_just_now -> "방금"
@@ -32,7 +32,6 @@ class Batch3PerformanceInvariantsTest {
             }
             if (args.isEmpty()) raw else String.format(raw, *args)
         }
-        assertThat(shortTime("2026-11-16T09:05:00+09:00")).isEqualTo("11-16 09:05")
         assertThat(ago(1_700_000_000.0, strings, now = 1_700_000_000_000L)).isEqualTo("방금")
         assertThat(ago(1_700_000_000.0, strings, now = 1_700_000_000_000L + 10L * 86_400_000L)).isNotEmpty()
     }

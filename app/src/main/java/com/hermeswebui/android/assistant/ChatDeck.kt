@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -53,7 +55,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** How much of the open conversation stays in sight beside the list, as a share of the width. */
-private const val PEEK = 0.4f
+private const val PEEK = 0.26f
 
 /** What the list needs for the buttons under it; on a narrow phone the conversation leaves it that much. */
 internal val LIST_LEAST = 236.dp
@@ -155,6 +157,17 @@ internal fun ChatDeck(
                 delay(Motion.GLIDE_MS)
             }
             if (calm || offset.value <= 0f) edge.snapTo(share) else edge.animateTo(share, Motion.glide(0.5f / peek))
+        }
+
+        // The conversation's field keeps the keyboard only while the conversation has the screen: aside or under a page it
+        // would stand over what is there instead.
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(open, covered) {
+            if (open || covered) {
+                focus.clearFocus()
+                keyboard?.hide()
+            }
         }
 
         // The other side is built while nothing moves, not in the first frame of its entrance.

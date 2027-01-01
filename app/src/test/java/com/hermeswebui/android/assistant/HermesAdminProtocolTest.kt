@@ -13,11 +13,10 @@ class HermesAdminProtocolTest {
             {"id":"b","prompt":"check mail\nthen report","enabled":true,"state":"paused"},{"id":"c","name":"Off","enabled":false},{"name":"no id"}]"""))
         assertThat(jobs).containsExactly(
             CronJob("a", "Morning", "every day 09:00", "2026-11-17T09:00:00+09:00", "ok", paused = false, profile = "usage-watch"),
-            CronJob("b", "check mail", null, null, null, paused = true, profile = null),
+            CronJob("b", "check mail", null, null, null, paused = true, profile = null, task = "check mail\nthen report"),
             CronJob("c", "Off", null, null, null, paused = true, profile = null),
         ).inOrder()
         assertThat(HermesAdminProtocol.cronJobs(null)).isNull()
-        assertThat(shortTime("2026-11-17T09:00:00+09:00")).isEqualTo("11-17 09:00")
     }
 
     @Test

@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,13 +62,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
@@ -170,6 +169,8 @@ internal data class ChatsView(
     val groupable: List<ProfileRow> = emptyList(),
     /** Whether the open conversation's edge stays in sight beside the list; going home puts it away. */
     val peek: Boolean = true,
+    /** The chats that stand still until they are answered. */
+    val waiting: List<WaitingChat> = emptyList(),
 ) {
     companion object {
         /** Every chat of every bot, newest first. */
@@ -191,7 +192,6 @@ internal class ChatsActions(
     /** Brings back the conversation whose edge shows beside the list. */
     val onResume: () -> Unit,
     val onRefresh: () -> Unit,
-    val onMenu: () -> Unit,
     /** Starts a voice call from the list header. */
     val onVoice: () -> Unit,
     val onExit: () -> Unit,
@@ -201,6 +201,9 @@ internal class ChatsActions(
     val onNewGroup: (String, List<ProfileRow>) -> Unit = { _, _ -> },
     /** The whole list, without the edge of a conversation beside it. */
     val onHome: () -> Unit = {},
+    val onWaiting: (WaitingChat) -> Unit = {},
+    /** Looks which chats wait; asked for again and again while the list is on screen. */
+    val onLookWaiting: () -> Unit = {},
     /** A new chat with this bot, or a call to it; null is the main bot. */
     val onNewWith: (String?) -> Unit = {},
     val onCall: (String?) -> Unit = {},
@@ -223,6 +226,9 @@ internal fun ChatScreen(
     botView: BotView = BotView(),
     botActions: BotActions = BotActions(),
     work: WorkPages = WorkPages(),
+    routines: RoutineActions = RoutineActions(),
+    reading: ReadLaterView = ReadLaterView(),
+    readingActions: ReadLaterActions = ReadLaterActions(),
 ) = ChatTheme {
     val calm = rememberCalmMotion()
     // The open chat's bot: the profile it belongs to, else the server's own.
@@ -280,8 +286,12 @@ internal fun ChatScreen(
         }
         var lastRoom by remember { mutableStateOf(room) }
         if (under == Pane.ROOM) lastRoom = room
+        val dock = DockModel(
+            news = setOfNotNull(DockTab.CHATS.takeIf { view.waiting.isNotEmpty() || view.chats.any { it.unread } }, DockTab.ROUTINES.takeIf { menu.results.any { it.unread } }),
+            onTab = { menuActions.onPane(it.pane) }, onVoice = chats.onVoice,
+        )
         // A page over the chats pushes them back a little, so the two do not look like one flat strip.
-        val pushed by animateFloatAsState(if (menuPane != null) 1f else 0f, if (calm) snap() else Motion.glide(), 0.001f, label = "pushed")
+        val pushed by animateFloatAsState(if (menuPane != null && !menuPane.docked) 1f else 0f, if (calm) snap() else Motion.glide(), 0.001f, label = "pushed")
         val dim = Ink.Backdrop
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = -pushed * size.width * Motion.ASIDE }.drawWithContent {
             if (pushed >= 1f) return@drawWithContent
@@ -296,7 +306,7 @@ internal fun ChatScreen(
             covered = menuPane != null,
             list = {
                 stateHolder.SaveableStateProvider("list") {
-                    ListPane(listState, actions, listView, chats, listSeen, openId = (state.openedId ?: state.storedId).takeIf { chatOpen }, onBot = botActions.onOpen, onRefresh = menuActions.onRefreshChats) { menuActions.onPane(Pane.INSTALL) }
+                    ListPane(listState, actions, listView, chats, listSeen, openId = (state.openedId ?: state.storedId).takeIf { chatOpen }, onBot = botActions.onOpen, onRefresh = menuActions.onRefreshChats, dock = dock)
                 }
             },
             card = {
@@ -309,14 +319,23 @@ internal fun ChatScreen(
             },
         ) }
         MenuLayer(menuPane, onBack = goBack) { page ->
-            Column(Modifier.fillMaxSize().background(Ink.Canvas).statusBarsPadding().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-                MenuPanes(page, menu, menuActions, BotPageModel(botView, state.profiles, avatarOf), botActions, work)
+            when (page) {
+                Pane.MENU -> DockPage(DockTab.MENU, dock) { MenuPanes(page, menu, menuActions, link = state.link) }
+                Pane.READ -> ReadLaterPage(reading, readingActions, RoutinePeople(state.profiles, avatarOf)) { DockPage(DockTab.DISCOVER, dock, it) }
+                Pane.CRON -> RoutinesPage(menu, menuActions, routines, RoutinePeople(state.profiles, avatarOf), only = null, home = { DockPage(DockTab.ROUTINES, dock, it) }, onBack = null)
+                Pane.BOT_CRON -> RoutinesPage(menu, menuActions, routines, RoutinePeople(state.profiles, avatarOf), only = botView.profile, home = { LeafPage(it) }, onBack = goBack)
+                else -> Column(Modifier.fillMaxSize().background(Ink.Canvas).statusBarsPadding().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
+                    MenuPanes(page, menu, menuActions, BotPageModel(botView, state.profiles, avatarOf), botActions, work)
+                }
             }
         }
     }
 }
 
-/** The menu and its pages over the chats: each comes in from the right over the one before, and goes back the same way. */
+/**
+ * The pages over the chats. A page of the dock takes the place of the one before; any other comes in from the right
+ * over it, and goes back the same way.
+ */
 @Composable
 private fun MenuLayer(pane: Pane?, onBack: () -> Unit, page: @Composable (Pane) -> Unit) {
     val calm = LocalCalmMotion.current
@@ -339,8 +358,8 @@ private fun MenuLayer(pane: Pane?, onBack: () -> Unit, page: @Composable (Pane) 
     val glide = Motion.glide(IntOffset.VisibilityThreshold)
     AnimatedVisibility(
         visible = pane != null,
-        enter = if (calm) EnterTransition.None else slideInHorizontally(glide) { it },
-        exit = if (calm) ExitTransition.None else slideOutHorizontally(glide) { it },
+        enter = if (calm) EnterTransition.None else if (shown.docked) fadeIn(Motion.quick()) else slideInHorizontally(glide) { it },
+        exit = if (calm) ExitTransition.None else if (shown.docked) fadeOut(Motion.quick()) else slideOutHorizontally(glide) { it },
         modifier = Modifier.graphicsLayer {
             if (back <= 0f) return@graphicsLayer
             transformOrigin = TransformOrigin(1f, 0.5f)
@@ -352,48 +371,9 @@ private fun MenuLayer(pane: Pane?, onBack: () -> Unit, page: @Composable (Pane) 
     ) {
         AnimatedContent(
             shown,
-            transitionSpec = { Motion.page(deeper = targetState.depth >= initialState.depth, calm) },
+            transitionSpec = { if (initialState.docked && targetState.docked) Motion.swap(calm) else Motion.page(deeper = targetState.depth >= initialState.depth, calm) },
             label = "menu",
         ) { page(it) }
-    }
-}
-
-/** Along the list's bottom edge: whose app this is and how its link is doing, which opens the menu; beside it, tools and a call. */
-@Composable
-private fun ListFooter(link: AssistantLink, loading: Boolean, onMenu: () -> Unit, onTools: () -> Unit, onHome: () -> Unit, onVoice: () -> Unit, modifier: Modifier = Modifier) {
-    val (label, color) = linkLabel(link)
-    val status = stringResource(label)
-    val description = stringResource(R.string.chat_action_menu_status, status)
-    val connecting = AssistantCommon.isLinkConnecting(link)
-    val ground = Ink.Backdrop
-    Row(
-        modifier.fillMaxWidth()
-            .background(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.3f to ground.copy(alpha = 0.97f), 0.4f to ground, 1f to ground))
-            .navigationBarsPadding().padding(start = 10.dp, end = 14.dp, top = 28.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.weight(1f).growing().clip(BlockShape).clickable(role = Role.Button, onClick = onMenu).clearAndSetSemantics { contentDescription = description }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box {
-                AssistantAvatar(working = connecting || loading, size = 42.dp)
-                BadgeDot(color, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp), blinking = connecting, size = 9.dp)
-            }
-            // Beside a conversation there is room for the picture and its dot, not for the words.
-            Column(Modifier.layout { words, room ->
-                if (room.maxWidth < 72.dp.roundToPx()) layout(0, 0) { } else words.measure(room).run { layout(width, height) { place(0, 0) } }
-            }.padding(start = 12.dp)) {
-                Text("Hermes", style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(status, style = InkType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Row(Modifier.trailing().floating(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundIcon(Icons.Rounded.Extension, stringResource(R.string.menu_install_title), onClick = onTools)
-            RoundIcon(Icons.Rounded.Home, stringResource(R.string.chat_action_home), onClick = onHome)
-            RoundIcon(Icons.Rounded.Call, stringResource(R.string.chat_action_voice_start), onClick = onVoice)
-        }
     }
 }
 
@@ -408,12 +388,13 @@ private fun BadgeDot(color: Color, modifier: Modifier = Modifier, blinking: Bool
 @Composable
 private fun ListPane(
     state: AssistantState, actions: AssistantActions, view: ChatsView, chats: ChatsActions,
-    active: Boolean, openId: String?, onBot: (String?) -> Unit, onRefresh: () -> Unit, onTools: () -> Unit,
+    active: Boolean, openId: String?, onBot: (String?) -> Unit, onRefresh: () -> Unit, dock: DockModel,
 ) = Box(Modifier.fillMaxSize().background(Ink.Backdrop)) {
+    val backdrop = rememberBackdrop()
     // Counts the ways home; each one brings the whole list to its top.
     var home by remember { mutableIntStateOf(0) }
     val calm = LocalCalmMotion.current
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().backdropSource(backdrop).background(Ink.Backdrop).statusBarsPadding().imePadding()) {
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var showBotSheet by remember { mutableStateOf(false) }
@@ -475,6 +456,14 @@ private fun ListPane(
         while (anyRunning && active) {
             delay(6_000)
             chats.onPoll()
+        }
+    }
+    // A bot that asks something does so while it is at work, so then it is looked for more often.
+    val anybody = state.profiles.isNotEmpty()
+    WhileShown(anyRunning || view.waiting.isNotEmpty(), anybody, active) {
+        while (active && anybody) {
+            chats.onLookWaiting()
+            delay(if (anyRunning || view.waiting.isNotEmpty()) 4_000 else 12_000)
         }
     }
     val activeTab = tabs.getOrNull(pager.targetPage)
@@ -566,13 +555,15 @@ private fun ListPane(
     HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), flingBehavior = Motion.paging(pager), key = { tabs.getOrNull(it) ?: "" }) { page ->
         val tab = tabs.getOrNull(page)
         listStateHolder.SaveableStateProvider("tab-${tab ?: "main"}") {
-            ChatList(tab, state.profiles, view, own, needle, openId, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
+            ChatList(tab, state.profiles, view, own, needle, openId, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onWaiting = chats.onWaiting, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
         }
     }
 }
     // The keyboard lies over it, and uncovers it as it goes.
     AnimatedVisibility(!WindowInsets.isImeVisible, Modifier.align(Alignment.BottomCenter), enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
-        ListFooter(state.link, view.loading, chats.onMenu, onTools, { home++; chats.onHome() }, chats.onVoice)
+        // Already at the chats, their place in the dock leads home: the whole list, from its top.
+        val here = DockModel(dock.news, { tab -> if (tab == DockTab.CHATS) { home++; chats.onHome() } else dock.onTab(tab) }, dock.onVoice)
+        CompositionLocalProvider(LocalBackdrop provides backdrop) { Dock(DockTab.CHATS, here) }
     }
 }
 
@@ -833,7 +824,7 @@ private const val GROUPS_SHOWN = 4
 /** Pulled down from its top, the list is read again; the sign of it stays until that is done, and does not come up for reading nobody asked for. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Pulled(loading: Boolean, onRefresh: () -> Unit, content: @Composable () -> Unit) {
+internal fun Pulled(loading: Boolean, onRefresh: () -> Unit, content: @Composable () -> Unit) {
     var pulled by remember { mutableStateOf(false) }
     val busy by rememberUpdatedState(loading)
     LaunchedEffect(pulled) {
@@ -862,6 +853,7 @@ private fun ChatList(
     onNew: () -> Unit,
     onShowAll: () -> Unit,
     onNewGroup: () -> Unit,
+    onWaiting: (WaitingChat) -> Unit,
     onRefresh: () -> Unit,
     listState: LazyListState,
 ) {
@@ -904,7 +896,13 @@ private fun ChatList(
         }
         rows.isEmpty() -> EmptyState(stringResource(R.string.chat_search_empty))
         else -> {
-            Pulled(view.loading, onRefresh) { LazyColumn(state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 116.dp), modifier = Modifier.fillMaxSize()) {
+            // Above everything: nothing goes on there before it is answered. A search is for something else.
+            val waiting = if (needle.isNotEmpty()) emptyList() else view.waiting.filter { tab == ChatsView.ALL || it.profile == (tab ?: own) }
+            StayAtTop(listState, waiting.isNotEmpty())
+            Pulled(view.loading, onRefresh) { LazyColumn(state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = DOCK_ROOM), modifier = Modifier.fillMaxSize()) {
+                if (waiting.isNotEmpty()) item(key = "waiting", contentType = "waiting") {
+                    WaitingCard(waiting, profiles, { view.avatars[view.avatarKey(it)] }, own, Modifier.animateItem(Motion.quick(), Motion.glide(IntOffset.VisibilityThreshold), Motion.quick()), onWaiting)
+                }
                 sections.forEachIndexed { index, (title, all) ->
                     val shut = title in folded && needle.isEmpty()
                     // Many groups do not push the chats off the screen: the latest few, and the rest on request.
@@ -946,6 +944,36 @@ private fun ChatList(
                     }
                 }
             } }
+        }
+    }
+}
+
+/** The chats that wait for an answer, on top of the list. */
+@Composable
+private fun WaitingCard(waiting: List<WaitingChat>, profiles: List<ProfileRow>, avatar: (String) -> ImageBitmap?, own: String?, modifier: Modifier, onOpen: (WaitingChat) -> Unit) {
+    Column(modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 10.dp)) {
+        Row(Modifier.padding(start = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(Ink.Accent, blinking = false)
+            Text(stringResource(R.string.waiting_title), style = InkType.Label.copy(color = Ink.Accent, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 7.dp))
+        }
+        Card {
+            waiting.forEachIndexed { index, chat ->
+                if (index > 0) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Ink.Hairline))
+                Row(
+                    Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(chat) }.padding(start = 12.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BotAvatar(avatar(chat.profile), 42.dp, seed = chat.profile.takeUnless { it == own })
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(stringResource(if (chat.approval) R.string.waiting_approval else R.string.waiting_question), style = InkType.Row, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(profiles.firstOrNull { it.name == chat.profile }?.title ?: chat.profile, chat.title).joinToString(" · "),
+                            style = InkType.Label.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Chevron()
+                }
+            }
         }
     }
 }
@@ -1082,10 +1110,12 @@ private fun BotPickerSheet(
 
 /** Something was shared from another app: which bot is it for? */
 @Composable
-internal fun ShareSheet(what: String, bots: List<ProfileRow>, avatar: (String) -> ImageBitmap?, onDismiss: () -> Unit, onPick: (ProfileRow) -> Unit) {
+internal fun ShareSheet(what: String, bots: List<ProfileRow>, avatar: (String) -> ImageBitmap?, onDismiss: () -> Unit, onKeep: (() -> Unit)? = null, onPick: (ProfileRow) -> Unit) {
     InkSheet(onDismiss) {
         Text(stringResource(R.string.share_title), style = InkType.Title, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         Text(what, style = InkType.Meta, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        // A link need not go to a bot at once: it can wait to be read.
+        if (onKeep != null) InkGroup(Modifier.padding(bottom = 10.dp)) { InkRow(Icons.Rounded.BookmarkAdd, stringResource(R.string.read_keep), stringResource(R.string.read_keep_detail), onClick = onKeep) }
         if (bots.isEmpty()) Text(stringResource(R.string.share_no_bots), style = InkType.Body, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 16.dp))
         LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
             items(bots, key = { it.name }) { bot ->

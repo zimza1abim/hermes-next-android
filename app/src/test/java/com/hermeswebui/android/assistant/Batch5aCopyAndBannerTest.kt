@@ -16,9 +16,9 @@ class Batch5aCopyAndBannerTest {
             R.string.chat_section_bot -> "봇 대화"
             R.string.chat_section_room -> "그룹 대화"
             R.string.chat_section_app -> "앱 대화"
-            R.string.chat_section_cron -> "예약 작업"
+            R.string.chat_section_cron -> "루틴"
             R.string.chat_tag_bot -> "봇"
-            R.string.chat_tag_cron -> "예약"
+            R.string.chat_tag_cron -> "루틴"
             R.string.chat_tag_room -> "그룹"
             R.string.chat_platform_telegram -> "텔레그램"
             R.string.chat_platform_discord -> "디스코드"
@@ -54,11 +54,11 @@ class Batch5aCopyAndBannerTest {
         )
 
         val titles = chatSections(rows, tab = null, strings = testStrings).map { it.first }
-        assertEquals(listOf("봇 대화", "그룹 대화", "앱 대화", "예약 작업"), titles)
+        assertEquals(listOf("봇 대화", "그룹 대화", "앱 대화", "루틴"), titles)
         assertEquals("봇", kindTag(rows[0], testStrings))
         assertEquals("그룹", kindTag(rows[1], testStrings))
         assertNull(kindTag(rows[2], testStrings))
-        assertEquals("예약", kindTag(rows[3], testStrings))
+        assertEquals("루틴", kindTag(rows[3], testStrings))
     }
 
     @Test

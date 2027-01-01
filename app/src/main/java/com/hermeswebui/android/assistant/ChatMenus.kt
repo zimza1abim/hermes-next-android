@@ -83,14 +83,17 @@ import kotlinx.coroutines.withContext
 
 /** The screens of the native app. Back goes from a menu's own screen to the menu, then to the chats. */
 internal enum class Pane {
-    LIST, CHAT, ROOM, MENU, THEME, FONT, CRON, INSTALL, ARCHIVE, KANBAN, ARTIFACTS,
+    LIST, CHAT, ROOM, READ, CRON, MENU, THEME, FONT, INSTALL, ARCHIVE, KANBAN, ARTIFACTS,
     BOT, BOT_MODEL, BOT_PROVIDERS, BOT_SKILLS, BOT_CHANNELS, BOT_PLUGINS, BOT_MCP, BOT_PROJECTS, BOT_CRON, BOT_ARTIFACTS, BOT_KANBAN, BOT_SOUL, BOT_MEMORY, BOT_USAGE, BOT_TOOLS;
 
     /** Whether it is a bot's page or one under it. */
     val ofBot: Boolean get() = this >= BOT
 
+    /** Whether the dock leads here. */
+    val docked: Boolean get() = this == LIST || this == READ || this == CRON || this == MENU
+
     /** Where back leads. A bot's own page goes back to where it was opened, which only its opener knows. */
-    val parent: Pane get() = if (this > BOT) BOT else if (this == MENU) LIST else MENU
+    val parent: Pane get() = if (this > BOT) BOT else if (docked) LIST else MENU
 
     /** How deep the page lies: a deeper one comes in over the one before. */
     val depth: Int get() = if (this > BOT) 2 else if (this > MENU) 1 else 0
@@ -119,6 +122,8 @@ internal data class MenuView(
     val installing: Set<String>,
     val archived: Listing<ChatRow>,
     val notice: String?,
+    /** What came of the routines, newest first. */
+    val results: List<RoutineResult> = emptyList(),
 )
 
 internal class MenuActions(
@@ -129,7 +134,6 @@ internal class MenuActions(
     val onCronRuns: (CronJob) -> Unit,
     val onCronRunsClose: () -> Unit,
     val onCronDelete: (CronJob) -> Unit,
-    val onCronEditSchedule: (CronJob, String) -> Unit,
     val onInstall: (Installable) -> Unit,
     val onUnarchive: (ChatRow) -> Unit,
     val onRefresh: (Pane) -> Unit,
@@ -143,18 +147,18 @@ internal class MenuActions(
 )
 
 @Composable
-internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActions, bot: BotPageModel = BotPageModel(BotView()), botActions: BotActions = BotActions(), work: WorkPages = WorkPages()) {
+internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActions, bot: BotPageModel = BotPageModel(BotView()), botActions: BotActions = BotActions(), work: WorkPages = WorkPages(), link: AssistantLink = AssistantLink.Ready) {
     if (pane.ofBot) return BotPanes(pane, bot, view, actions, botActions, work)
     when (pane) {
         Pane.MENU -> {
-            PaneHeader(stringResource(R.string.menu_title), onBack = { actions.onPane(Pane.LIST) })
-            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp), modifier = Modifier.fillMaxSize()) {
-                item(contentType = "header") { SectionTitle("Hermes", null, Modifier.padding(horizontal = 6.dp)) }
+            DockTitle(stringResource(R.string.menu_title))
+            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = DOCK_ROOM), modifier = Modifier.fillMaxSize()) {
+                item(contentType = "group") { Card { ServerRow(link) } }
+                item(contentType = "header") { SectionTitle(stringResource(R.string.menu_section_work), null, Modifier.padding(start = 6.dp, end = 6.dp, top = 16.dp)) }
                 item(contentType = "group") {
-                    InkGroup {
+                    Card {
                         InkRow(Icons.Rounded.ViewKanban, stringResource(R.string.kanban_title), stringResource(R.string.kanban_detail), onClick = { actions.onPane(Pane.KANBAN) }) { Chevron() }
                         InkRow(Icons.Rounded.PhotoLibrary, stringResource(R.string.artifacts_title), stringResource(R.string.artifacts_detail), onClick = { actions.onPane(Pane.ARTIFACTS) }) { Chevron() }
-                        InkRow(Icons.Rounded.Schedule, stringResource(R.string.menu_cron_title), stringResource(R.string.menu_cron_detail), onClick = { actions.onPane(Pane.CRON) }) { Chevron() }
                         InkRow(Icons.Rounded.SmartToy, stringResource(R.string.bot_settings), stringResource(R.string.bot_settings_detail), onClick = { botActions.onOpen(null) }) { Chevron() }
                         InkRow(Icons.Rounded.Download, stringResource(R.string.menu_install_title), stringResource(R.string.menu_install_detail), onClick = { actions.onPane(Pane.INSTALL) }) { Chevron() }
                         InkRow(Icons.Rounded.Archive, stringResource(R.string.menu_archive_title), stringResource(R.string.menu_archive_detail), onClick = { actions.onPane(Pane.ARCHIVE) }) { Chevron() }
@@ -163,7 +167,7 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
                 }
                 item(contentType = "header") { SectionTitle(stringResource(R.string.menu_section_app), null, Modifier.padding(start = 6.dp, end = 6.dp, top = 16.dp)) }
                 item(contentType = "group") {
-                    InkGroup {
+                    Card {
                         InkRow(Icons.Rounded.Palette, stringResource(R.string.menu_theme_title), stringResource(HermesThemes.current.label) + " · " + stringResource(HermesThemes.brightness.label), onClick = { actions.onPane(Pane.THEME) }) { Chevron() }
                         InkRow(Icons.Rounded.TextFields, stringResource(R.string.menu_font_title), HermesFonts.pickedLabel(LocalContext.current) ?: stringResource(R.string.menu_font_default), onClick = { actions.onPane(Pane.FONT) }) { Chevron() }
                         InkRow(Icons.Rounded.Mic, stringResource(R.string.menu_voice_title), stringResource(R.string.menu_voice_detail), onClick = actions.onVoiceSettings) { Chevron() }
@@ -201,7 +205,6 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
         }
         Pane.KANBAN -> KanbanPage(work.kanban, KanbanPeople(bot.bots, bot.avatar), only = null, onBack = { actions.onPane(Pane.MENU) }, work.kanbanActions)
         Pane.ARTIFACTS -> ArtifactsPage(work.artifacts, only = null, onBack = { actions.onPane(Pane.MENU) }, work.artifactActions)
-        Pane.CRON -> CronPane(view.cron, view, actions, onBack = { actions.onPane(Pane.MENU) })
         Pane.INSTALL -> {
             PaneHeader(stringResource(R.string.menu_install_title), onBack = { actions.onPane(Pane.MENU) }) {
                 RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd)) { actions.onRefresh(Pane.INSTALL) }
@@ -273,73 +276,19 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
     }
 }
 
-/** The scheduled jobs in [cron]: every bot's, or one bot's. */
+/** The server the app talks to, and how the link to it is. */
 @Composable
-internal fun ColumnScope.CronPane(cron: Listing<CronJob>, view: MenuView, actions: MenuActions, onBack: () -> Unit) {
-    PaneHeader(stringResource(R.string.menu_cron_title), onBack = onBack) { RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd)) { actions.onRefresh(Pane.CRON) } }
-    Notice(view.notice, actions.onNoticeShown)
-    var historyJob by remember { mutableStateOf<CronJob?>(null) }
-    var editingJob by remember { mutableStateOf<CronJob?>(null) }
-    var deletingJob by remember { mutableStateOf<CronJob?>(null) }
-    when {
-        cron.loading && cron.rows.isEmpty() -> Loading()
-        cron.failed && cron.rows.isEmpty() -> EmptyState(stringResource(R.string.menu_cron_load_failed), actionLabel = stringResource(R.string.assistant_action_retry_short), onAction = { actions.onRefresh(Pane.CRON) })
-        cron.rows.isEmpty() -> EmptyState(
-            text = stringResource(R.string.menu_cron_empty_title),
-            description = stringResource(R.string.menu_cron_empty_description),
-            actionLabel = stringResource(R.string.menu_cron_action_new),
-            onAction = actions.onWebapp,
-        )
-        else -> {
-            RefreshStatusBanner(cron.loading, cron.failed, stringResource(R.string.menu_cron_refresh_failed))
-            LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()) {
-                items(cron.rows, key = { "${it.profile}/${it.id}" }) { job ->
-                    CronRow(
-                        job = job,
-                        actions = actions,
-                        onHistory = {
-                            historyJob = job
-                            actions.onCronRuns(job)
-                        },
-                        onEditSchedule = { editingJob = job },
-                        onDelete = { deletingJob = job },
-                    )
-                }
+private fun ServerRow(link: AssistantLink) {
+    val (label, color) = linkLabel(link)
+    val connecting = AssistantCommon.isLinkConnecting(link)
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        AssistantAvatar(working = connecting, size = 52.dp)
+        Column(Modifier.padding(start = 14.dp)) {
+            Text("Hermes", style = InkType.Title)
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(color, blinking = connecting)
+                Text(stringResource(label), style = InkType.Label, modifier = Modifier.padding(start = 7.dp))
             }
-        }
-    }
-    historyJob?.let { job ->
-        CronRunsDialog(
-            job = job,
-            runs = view.cronRuns,
-            onRefresh = { actions.onCronRuns(job) },
-            onDismiss = {
-                historyJob = null
-                actions.onCronRunsClose()
-            },
-        )
-    }
-    editingJob?.let { job ->
-        CronScheduleDialog(
-            job = job,
-            onDismiss = { editingJob = null },
-            onSave = { schedule ->
-                editingJob = null
-                actions.onCronEditSchedule(job, schedule)
-            },
-        )
-    }
-    deletingJob?.let { job ->
-        ConfirmDialog(
-            title = stringResource(R.string.menu_cron_delete_title),
-            body = stringResource(R.string.menu_cron_delete_body, job.name),
-            confirm = stringResource(R.string.menu_cron_delete_confirm),
-            danger = true,
-            onDismiss = { deletingJob = null },
-        ) {
-            deletingJob = null
-            actions.onCronDelete(job)
         }
     }
 }
@@ -429,51 +378,7 @@ internal fun ConfirmDialog(title: String, body: String, confirm: String, onDismi
     }
 }
 
-@Composable
-private fun CronRow(
-    job: CronJob,
-    actions: MenuActions,
-    onHistory: () -> Unit,
-    onEditSchedule: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().clip(BlockShape).background(Ink.Fill).padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 10.dp)) {
-        val pauseLabel = stringResource(if (job.paused) R.string.menu_cron_resume else R.string.menu_cron_pause)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(job.name, style = InkType.Row.copy(color = if (job.paused) Ink.Muted else Ink.Text), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                listOfNotNull(job.schedule, job.profile?.let { "@$it" }).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { Text(it, style = InkType.Label, modifier = Modifier.padding(top = 1.dp)) }
-            }
-            Box(
-                Modifier.padding(start = 10.dp).heightIn(min = 48.dp).clip(CircleShape)
-                    .toggleable(!job.paused, role = androidx.compose.ui.semantics.Role.Switch) { actions.onCronPaused(job, !job.paused) }
-                    .semantics { contentDescription = pauseLabel }.padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) { InkToggle(!job.paused) }
-        }
-        val facts = listOfNotNull(
-            stringResource(R.string.menu_cron_paused).takeIf { job.paused },
-            job.nextRun?.let { stringResource(R.string.menu_cron_next_run, shortTime(it)) }.takeUnless { job.paused },
-            job.lastRun?.let { stringResource(R.string.menu_cron_last_run, shortTime(it)) },
-            job.lastStatus?.let { stringResource(R.string.menu_cron_last_status, it) },
-        )
-        if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = InkType.Meta, modifier = Modifier.padding(top = 4.dp, end = 6.dp))
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            RowPill(stringResource(R.string.menu_cron_run_now)) { actions.onCronRun(job) }
-            RowPill(stringResource(R.string.menu_cron_history), onClick = onHistory)
-            Spacer(Modifier.weight(1f))
-            Box {
-                var more by remember { mutableStateOf(false) }
-                RoundIcon(Icons.Rounded.MoreHoriz, stringResource(R.string.chat_action_more)) { more = true }
-                InkMenu(more, onDismiss = { more = false }) {
-                    InkMenuRow(Icons.Rounded.Edit, stringResource(R.string.menu_cron_edit_schedule)) { more = false; onEditSchedule() }
-                    InkMenuRow(Icons.Rounded.DeleteOutline, stringResource(R.string.menu_cron_delete), danger = true) { more = false; onDelete() }
-                }
-            }
-        }
-    }
-}
-
+/** How a run ended; the server says it at the start of its title. */
 internal fun cronRunStatusRes(run: CronRun): Int {
     if (run.active) return R.string.menu_cron_run_status_running
     val upper = run.title?.trim()?.uppercase().orEmpty()
@@ -484,118 +389,6 @@ internal fun cronRunStatusRes(run: CronRun): Int {
         else -> R.string.menu_cron_run_status_completed
     }
 }
-
-internal fun formatEpochRunTime(epochSeconds: Double?): String? {
-    if (epochSeconds == null || epochSeconds <= 0.0) return null
-    val millis = (epochSeconds * 1000.0).toLong()
-    return java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(millis))
-}
-
-@Composable
-private fun CronRunsDialog(
-    job: CronJob,
-    runs: Listing<CronRun>,
-    onRefresh: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    InkDialog(onDismiss, Modifier.heightIn(max = 520.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    stringResource(R.string.menu_cron_history_title, job.name),
-                    style = InkType.Title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                RoundIcon(Icons.Rounded.Refresh, stringResource(R.string.menu_refresh_cd), onClick = onRefresh)
-            }
-            when {
-                runs.loading && runs.rows.isEmpty() -> {
-                    Text(stringResource(R.string.menu_loading), style = InkType.Label)
-                }
-                runs.failed && runs.rows.isEmpty() -> {
-                    Text(stringResource(R.string.menu_cron_history_load_failed), style = InkType.Label)
-                }
-                runs.rows.isEmpty() -> {
-                    Text(stringResource(R.string.menu_cron_history_empty), style = InkType.Label)
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(runs.rows, key = { it.id }) { run ->
-                            val statusText = stringResource(cronRunStatusRes(run))
-                            val timeText = formatEpochRunTime(run.startedAt)
-                            val summary = run.preview ?: run.title
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(if (Ink.dark) Ink.Raised else Ink.Fill)
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    listOfNotNull(statusText, timeText).joinToString(" · "),
-                                    style = InkType.Label.copy(fontWeight = FontWeight.Medium, color = Ink.Text),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                summary?.let {
-                                    Text(
-                                        it,
-                                        style = InkType.Meta,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            PillButton(
-                stringResource(R.string.menu_cron_history_close),
-                filled = false,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onDismiss,
-            )
-    }
-}
-
-@Composable
-private fun CronScheduleDialog(
-    job: CronJob,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit,
-) {
-    var value by remember(job.id) { mutableStateOf(job.scheduleExpr ?: job.schedule.orEmpty()) }
-    InkDialog(onDismiss) {
-        Column {
-            Text(stringResource(R.string.menu_cron_edit_schedule_title), style = InkType.Title)
-            Text(job.name, style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-        }
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (Ink.dark) Ink.Raised else Ink.Fill).padding(horizontal = 16.dp, vertical = 14.dp)) {
-            val hint = stringResource(R.string.menu_cron_edit_schedule_hint)
-            if (value.isEmpty()) Text(hint, style = InkType.Body.copy(color = Ink.Muted))
-            BasicTextField(value, { value = it }, singleLine = true, textStyle = InkType.Body, cursorBrush = SolidColor(Ink.Accent), modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint })
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillButton(stringResource(R.string.chat_action_cancel), filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
-            PillButton(stringResource(R.string.menu_cron_edit_schedule_save), filled = true, modifier = Modifier.weight(1f)) {
-                val trimmed = value.trim()
-                if (trimmed.isNotEmpty()) onSave(trimmed)
-            }
-        }
-    }
-}
-
-private val SHORT_TIME_REGEX = Regex("^\\d{4}-(\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})")
-
-/** `2026-11-16T09:00:00+09:00` as `11-16 09:00`. */
-internal fun shortTime(iso: String): String =
-    SHORT_TIME_REGEX.find(iso)?.let { "${it.groupValues[1]} ${it.groupValues[2]}" } ?: iso.take(16)
 
 @Composable
 private fun FontRow(font: FontChoice?, selected: Boolean, onClick: () -> Unit) {

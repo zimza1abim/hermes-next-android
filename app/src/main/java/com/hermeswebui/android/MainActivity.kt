@@ -498,7 +498,8 @@ class MainActivity : ComponentActivity() {
             runOnUiThread = { action -> runOnUiThread(action) }
         )
         webappGateway = WebappGatewayCoordinator.obtain(applicationContext)
-        webappGateway.onWebappConnected { if (signInOnly && !isFinishing) goNative() }
+        // What was shared before the app knew this server waited for that; it goes along now.
+        webappGateway.onWebappConnected { if (signInOnly && !isFinishing) goNative(nativeShare(intent) ?: Intent(this, ChatActivity::class.java)) }
         webappGateway.attachUi(
             owner = this,
             trusted = ::isTrustedNotificationBridgeSource,
@@ -2738,7 +2739,7 @@ class MainActivity : ComponentActivity() {
 
     private fun saveSettings(serverUrl: String, profileName: String?, serverType: ServerType?) {
         if (!serverUrlValidator.isValid(serverUrl)) {
-            Toast.makeText(this, "Server URL must be a valid http:// or https:// URL", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.server_url_invalid), Toast.LENGTH_LONG).show()
             return
         }
         if (profileName != null && serverType != null &&
@@ -2750,7 +2751,7 @@ class MainActivity : ComponentActivity() {
         }
         val dashboardUrl = viewModel.uiState.value.settings.dashboardUrl
         if (dashboardUrl.isNotBlank() && !serverUrlValidator.isValid(dashboardUrl)) {
-            Toast.makeText(this, "Dashboard URL must be blank or a valid http:// or https:// URL", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.dashboard_url_invalid), Toast.LENGTH_LONG).show()
             return
         }
         val persist = {

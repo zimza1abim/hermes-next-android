@@ -76,3 +76,20 @@ Nothing open.
 | UX-030 | 2027-01-01 | Performance | Calls, floating controls, mentions and the row of bots are worked out once and not with every frame or word, and a picture picked for a bot is made small without large copies. |
 | BUG-089 | 2027-01-01 | Safety | The client certificate is offered to the server's own host only, no longer to every host under it. |
 | UX-031 | 2027-01-01 | Native chats | A conversation is pushed to the right to get to the list, no longer to the left, and two fifths of it stay in sight there (`ChatDeck`). |
+| BUG-090 | 2027-01-01 | Native chats | The keyboard stayed up over the list when a chat was left with the button at the top left. It goes with the chat (`ChatDeck`). |
+| UX-032 | 2027-01-01 | Native chats | About a quarter of the open conversation stays beside the list instead of two fifths. |
+| UX-033 | 2027-01-01 | Approvals | A command can be allowed for the whole chat or, after a second question, for good, where the server offers that; the card says why it asks. |
+| BUG-091 | 2027-01-01 | Approvals | "Once" was shown, and a longer allowance sent, when the server offered no single one; in groups, alerts and calls it could even be one without an end. That one is now only given by name. |
+| UX-034 | 2027-01-01 | Native chats | The button that starts a call shows sound waves; the microphone looked like dictation. |
+| UX-035 | 2027-01-01 | Native chats | A glass dock leads to the chats, the routines and the menu, with the call beside it. It takes the place of the row with the server's picture, the plugins and Home; the chats' own place in it leads home. |
+| UX-036 | 2027-01-01 | Routines | Scheduled jobs are called routines and have a page of their own: made and changed here instead of in the web version, with their results, the reason of a failure and alerts that can be turned off for each. |
+| BUG-092 | 2027-01-01 | Routines | A job run by hand was said to have failed when the server took longer than a request waits. |
+| UX-037 | 2027-01-01 | Read later | Links can be kept to be read: shared to the app or added there, each a file in a folder on the Hermes machine, with a summary by a bot. It stands under Discover in the dock. |
+| BUG-093 | 2027-01-01 | Alerts | What a scheduled job brought raised no alert: its run is not among the live chats the app watches. Its bot's inbox is read instead (`RoutineWatch`). |
+| BUG-094 | 2027-01-01 | Native chats | A scheduled job's chat began with the server's instructions to the model as if the user had said them. |
+| BUG-095 | 2027-01-01 | Groups | A connection that was refused once stayed away until the app was started anew; what needs it now tries again. |
+| BUG-096 | 2027-01-01 | Approvals, questions | Hermes 1.1.2 asks with events the app did not know, so a command that waited for permission had no buttons, in the chat or in an alert. Both ways are understood now, also for what was asked before the chat was opened. |
+| BUG-097 | 2027-01-01 | Alerts | With the app away, only the server's own bot raised alerts for finished tasks, approvals and questions. Every bot's chats are followed now. |
+| UX-038 | 2027-01-01 | Native chats | Chats that stand still until they are answered are on a card on top of the list, and what is asked says how long somebody waits for it. |
+| BUG-098 | 2027-01-01 | Sharing | What was shared before the app had been connected to its server once was lost on the way to the chats. |
+| BUG-099 | 2027-01-01 | Native chats | Something new above the first row of a list came in out of sight. |

@@ -181,11 +181,6 @@ internal fun ColumnScope.BotPanes(pane: Pane, model: BotPageModel, menu: MenuVie
                 item { WebNote(stringResource(R.string.bot_projects_note), menuActions.onWebapp) }
             }
         }
-        Pane.BOT_CRON -> CronPane(
-            // A job without a bot's name is the server's own bot's.
-            menu.cron.copy(rows = menu.cron.rows.filter { it.profile == view.profile || (it.profile == null && model.bot?.own == true) }),
-            menu, menuActions, onBack = up,
-        )
         Pane.BOT_KANBAN -> KanbanPage(work.kanban, KanbanPeople(model.bots, model.avatar), view.profile, up, work.kanbanActions)
         Pane.BOT_ARTIFACTS -> ArtifactsPage(work.artifacts, view.profile, up, work.artifactActions)
         Pane.BOT_SOUL -> SoulPage(view, up, actions)

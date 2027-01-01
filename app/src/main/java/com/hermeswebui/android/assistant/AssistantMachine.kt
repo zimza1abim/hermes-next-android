@@ -1,5 +1,6 @@
 package com.hermeswebui.android.assistant
 
+import com.hermeswebui.android.webapp.ApprovalChoice
 import com.hermeswebui.android.webapp.GatewayEvent
 import com.hermeswebui.android.webapp.GatewayMonitorMachine
 import com.hermeswebui.android.webapp.RpcId
@@ -314,7 +315,8 @@ sealed interface AssistantInput {
     data object RefreshProfiles : AssistantInput
     /** Starts a new chat with [name] (null: the server's own profile); ignored while a turn runs unless [leave]. */
     data class SelectProfile(val name: String?, val leave: Boolean = false) : AssistantInput
-    data class Approve(val rpcId: RpcId, val allow: Boolean) : AssistantInput
+    /** [choice] says how far an allowance goes; without one it is for this once. */
+    data class Approve(val rpcId: RpcId, val allow: Boolean, val choice: ApprovalChoice? = null) : AssistantInput
     data class AnswerClarify(val rpcId: RpcId, val answers: Map<String, String>) : AssistantInput
     /** The slash menu opened: its commands are read once per profile. */
     data object LoadSlash : AssistantInput
@@ -665,14 +667,14 @@ object AssistantMachine {
     private fun approve(state: AssistantState, input: AssistantInput.Approve): Pair<AssistantState, List<AssistantEffect>> {
         val request = state.requests.firstOrNull { it.rpcId == input.rpcId } as? GatewayEvent.ApprovalRequested ?: return state to emptyList()
         if (state.link != AssistantLink.Ready) return state to emptyList()
-        val frame = AssistantProtocol.approval(request, input.allow) ?: return state to emptyList()
+        val frame = AssistantProtocol.approval(request, input.allow, input.choice, state.profile) ?: return state to emptyList()
         return state.copy(requests = state.requests - request) to listOf(AssistantEffect.Send(state.gen, frame))
     }
 
     private fun answerClarify(state: AssistantState, input: AssistantInput.AnswerClarify): Pair<AssistantState, List<AssistantEffect>> {
         val request = state.requests.firstOrNull { it.rpcId == input.rpcId } as? GatewayEvent.ClarifyRequested ?: return state to emptyList()
         if (state.link != AssistantLink.Ready) return state to emptyList()
-        val frame = AssistantProtocol.clarifyAnswer(request, input.answers) ?: return state to emptyList()
+        val frame = AssistantProtocol.clarifyAnswer(request, input.answers, state.profile) ?: return state to emptyList()
         return state.copy(requests = state.requests - request) to listOf(AssistantEffect.Send(state.gen, frame))
     }
 

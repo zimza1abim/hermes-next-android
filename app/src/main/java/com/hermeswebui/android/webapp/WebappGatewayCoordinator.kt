@@ -33,6 +33,7 @@ import com.hermeswebui.android.assistant.BotDirectory
 import com.hermeswebui.android.assistant.ListPrefs
 import com.hermeswebui.android.assistant.RoomController
 import com.hermeswebui.android.assistant.RoomRoster
+import com.hermeswebui.android.assistant.RoutineAlerts
 import com.hermeswebui.android.notification.BotIdentity
 import com.hermeswebui.android.notification.BotLine
 import com.hermeswebui.android.notification.BotNotifications
@@ -172,6 +173,9 @@ class WebappGatewayCoordinator private constructor(
         roomsRead = { RoomController.read },
         roomText = { room, text -> RoomRoster.of(room.members, BotDirectory.known(context), context.getString(R.string.room_mention_all)).toReader(text) },
         roomSpoke = { said -> said.member?.let { ListPrefs.noteSpeaker(context, said.sessionId, it) } },
+        bots = { BotDirectory.known(context).map { it.name } },
+        ownBot = { BotDirectory.known(context).firstOrNull { it.own }?.name },
+        quietRoutine = { job, profile -> RoutineAlerts.isQuiet(context, job, profile) },
         deliver = ::dispatch,
     )
     /** The last words of each group in the tray, so its notification reads like the conversation. */
@@ -465,7 +469,7 @@ class WebappGatewayCoordinator private constructor(
             .put("doc", via.doc.value)
             .put("sock", via.sock)
             .put("key", effect.rpcId.json)
-            .put("frame", JSONObject(effect.frame).put("hermes_android_ack", true).toString())
+            .put("frame", JSONObject(effect.frame).apply { if (!has("method")) put("hermes_android_ack", true) }.toString())
             .toString()
         val sent = proxy != null && runCatching { proxy.postMessage(message) }.isSuccess
         if (!sent) dispatch(WebappInput.SendResult(effect.rpcId, ok = false))
@@ -606,7 +610,7 @@ class WebappGatewayCoordinator private constructor(
      * A bot's hidden session of a group posts nothing: the group tells what it wrote.
      */
     private fun post(alert: Alert, update: Boolean) {
-        if (update || alert.kind.isPrompt || alert.kind == GatewayAlertKind.GROUP_MESSAGE) return notify(alert, update)
+        if (update || alert.kind.isPrompt || alert.kind == GatewayAlertKind.GROUP_MESSAGE || alert.kind == GatewayAlertKind.ROUTINE) return notify(alert, update)
         val facts = state.sessions[alert.sessionId]
         val stored = facts?.storedId ?: alert.sessionId
         // A chat of another bot is only found under that bot.
@@ -681,7 +685,7 @@ class WebappGatewayCoordinator private constructor(
             .setOnlyAlertOnce(update)
             .setContentIntent(
                 HermesKeepAliveService.openAppIntent(context, alert.sessionId, alert.kind.notificationId(alert.key),
-                    storedId = state.sessions[alert.sessionId]?.storedId, profile = bot?.profile, room = alert.sessionId.takeIf { group })
+                    storedId = state.sessions[alert.sessionId]?.storedId ?: alert.sessionId.takeIf { alert.kind == GatewayAlertKind.ROUTINE }, profile = bot?.profile, room = alert.sessionId.takeIf { group })
             )
             .setAutoCancel(true)
             .setCategory(if (alert.kind.isPrompt) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
@@ -706,7 +710,7 @@ class WebappGatewayCoordinator private constructor(
         } else if (bot != null) {
             // The bot's name takes the title's place, so the chat's goes beside the reason. With previews off
             // the bot is still named, but nothing it wrote is.
-            val chat = state.sessions[alert.sessionId]?.title?.takeIf { alert.title == it }
+            val chat = if (alert.kind == GatewayAlertKind.ROUTINE) alert.title else state.sessions[alert.sessionId]?.title?.takeIf { alert.title == it }
             builder.setSubText(listOfNotNull(chat, subText).joinToString(" · "))
             if (!alert.kind.isPrompt) builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
             // What a bot says is written with marks for bold and code; a command is shown as it would run.
@@ -957,6 +961,7 @@ class WebappGatewayCoordinator private constructor(
                 AlertReason.QUESTION -> R.string.webapp_alert_question
                 AlertReason.BACKGROUND -> R.string.webapp_alert_background
                 AlertReason.GROUP -> R.string.webapp_alert_group
+                AlertReason.ROUTINE -> R.string.alert_kind_routine
             }
 
         /** One channel per [GatewayAlertKind] and per [AlertOrigin], plus the keep-alive channel, grouped as "Hermes Agent". */

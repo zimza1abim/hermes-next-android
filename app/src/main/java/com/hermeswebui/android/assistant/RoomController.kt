@@ -233,7 +233,12 @@ class RoomController private constructor(private val context: Context) {
         handler.postDelayed({ answer(ask, null) }, SEND_TIMEOUT_MS)
         when (_state.value.link) {
             AssistantLink.Ready -> put(ask)
-            AssistantLink.SignedOut, AssistantLink.Unsupported -> handler.post { answer(ask, null) }
+            // Nothing would ever come over this link again by itself. Somebody wants something now, so it is tried
+            // once more; refused again, whoever waits is told.
+            AssistantLink.SignedOut, AssistantLink.Unsupported, AssistantLink.Idle -> if (shown) {
+                waiting += ask
+                connect()
+            } else handler.post { answer(ask, null) }
             else -> waiting += ask
         }
     }
@@ -320,7 +325,7 @@ class RoomController private constructor(private val context: Context) {
             return
         }
         val choice = if (allow) {
-            action.choices.firstOrNull { it == "once" } ?: action.choices.firstOrNull { it != "deny" } ?: "once"
+            RoomProtocol.allowance(action.choices) ?: return update { it.copy(notice = "이 승인은 데스크톱 앱에서 답해 주세요") }
         } else {
             action.choices.firstOrNull { it == "deny" } ?: "deny"
         }
@@ -476,6 +481,7 @@ class RoomController private constructor(private val context: Context) {
 
     /** There will be no socket until the user does something: whoever waits for one is told now. */
     private fun refused(link: AssistantLink) {
+        android.util.Log.w("HermesAssistant", "groups: the server refused the connection ($link), try $attempt")
         update { it.copy(link = link) }
         waiting.toList().forEach { answer(it, null) }
     }

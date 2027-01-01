@@ -91,6 +91,7 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
                     onNewChat = controller::newChat,
                     onRetry = controller::retry,
                     onApprove = controller::approve,
+                    onAllow = controller::allow,
                     onAnswerClarify = controller::answerClarify,
                     onOpenApp = ::openApp,
                     onReplace = ::replace,

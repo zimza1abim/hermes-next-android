@@ -94,9 +94,9 @@ class Batch4bUxTest {
     }
 
     @Test
-    fun `two fifths of a conversation stay beside the list, less where the list would not fit`() {
-        assertEquals(400f, peekOf(1_000f, 500f), 0.01f)
-        assertEquals(300f, peekOf(1_000f, 700f), 0.01f)
+    fun `a quarter of a conversation stays beside the list, less where the list would not fit`() {
+        assertEquals(260f, peekOf(1_000f, 500f), 0.01f)
+        assertEquals(200f, peekOf(1_000f, 800f), 0.01f)
         // In a sliver of a window there is still something to bring the conversation back by.
         assertEquals(30f, peekOf(200f, 236f), 0.01f)
     }

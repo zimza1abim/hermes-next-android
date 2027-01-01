@@ -18,8 +18,23 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
     /** Every file that was asked for. */
     val saved = mutableStateListOf<String>()
 
+    /** Every allowance that was given for longer than once. */
+    val allowed = mutableStateListOf<com.hermeswebui.android.webapp.ApprovalChoice>()
+
     /** Every picture that was asked for in a group, after the profile it was asked of. */
     val asked = mutableStateListOf<String>()
+
+    /** The routines, what they brought, and what is said when one is saved; null is that it worked. */
+    var jobs by mutableStateOf(emptyList<CronJob>())
+    var runs by mutableStateOf(emptyList<CronRun>())
+    var results by mutableStateOf(emptyList<RoutineResult>())
+    var refusal by mutableStateOf<String?>(null)
+    val drafts = mutableStateListOf<RoutineDraft>()
+
+    var waiting by mutableStateOf(emptyList<WaitingChat>())
+
+    /** What is to be read, and what was done with it. */
+    var reading by mutableStateOf(ReadLaterView())
 
     private val rows = List(60) { i ->
         ChatRow("c$i", "가짜 대화 $i", "마지막으로 나눈 이야기의 첫 줄이 여기에 길게 보입니다 $i", lastActiveAt = 1_700_000_000.0 - i * 600, profile = if (i % 6 == 0) "main" else bots[i % 6 - 1].name, defaultProfile = i % 6 == 0, running = news && i == 0, unread = news && i == 1)
@@ -30,20 +45,31 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
         val actions = AssistantActions(
             onDraft = {}, onMode = {}, onModel = {}, onEffort = {}, onBrowseModels = {}, onSend = {}, onStop = {}, onAgain = {}, onClose = {},
             onNewChat = {}, onRetry = {}, onApprove = { _, _ -> }, onOpenApp = {}, onReplace = {}, onPickPhotos = {}, onTakePhoto = {}, onRemovePhoto = { saved += "without $it" }, thumbnail = { null },
+            onAllow = { _, choice -> allowed += choice },
             saveFile = { path, said -> saved += path; said(SAVING) },
             botFiles = BotFiles({ profile, path, said -> saved += "$profile:$path"; said(SAVING) }, { profile, source, done -> asked += "$profile:$source"; done(null); {} }, { _, _, done -> done(false) }),
         )
         val chats = ChatsActions(
             onOpen = { pane = Pane.CHAT; peek = true }, onNew = {}, onTab = { tab = it; tabs += it }, onDelete = {}, onRename = { _, _ -> }, onPin = { _, _ -> }, onArchive = {}, onPoll = {},
-            onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onMenu = { pane = Pane.MENU }, onVoice = {}, onExit = {}, onHome = { peek = false },
+            onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onVoice = {}, onExit = {}, onHome = { peek = false }, onWaiting = { saved += "answer ${it.id}" },
         )
-        val menu = MenuActions({ pane = it }, {}, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, onRefreshChats = { saved += "read again" }, onNoticeShown = {})
+        val menu = MenuActions({ pane = it }, {}, { job, paused -> saved += "${job.id} paused $paused" }, { saved += "${it.id} run" }, {}, {}, { saved += "${it.id} deleted" }, {}, {}, {}, {}, {}, {}, onRefreshChats = { saved += "read again" }, onNoticeShown = {})
         val room = RoomScreenModel(RoomState(link = AssistantLink.Ready, driver = true, open = group), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}, onFile = { message, file, said -> saved += "${message.eventId}:${file.name}"; said(SAVING) }))
         HermesTheme {
             ChatScreen(
                 state, "", AssistantMode.ASK, photos, 0, ModelChoice(emptyList(), ChatSetup(), Catalog()), actions,
-                ChatsView(rows, false, emptyMap(), { it }, tab, pane, peek = peek), chats,
-                MenuView(Listing(), Listing(), plugins = Listing(), mcpCatalog = Listing(), installing = emptySet(), archived = Listing(), notice = null), menu, room,
+                ChatsView(rows, false, emptyMap(), { it }, tab, pane, peek = peek, waiting = waiting), chats,
+                MenuView(Listing(), Listing(jobs), Listing(runs), plugins = Listing(), mcpCatalog = Listing(), installing = emptySet(), archived = Listing(), notice = null, results = results), menu, room,
+                reading = reading,
+                readingActions = ReadLaterActions(
+                    onOpen = { saved += "open ${it.path}" }, onRead = { item, read -> saved += "${item.path} read $read" }, onSave = { link, title -> saved += "save $link $title" }, onSum = { saved += "sum ${it.path}" },
+                    onSource = { saved += "source ${it.source}" }, onFile = { saved += "file ${it.path}" }, onTalk = { saved += "talk ${it.path}" }, onPick = { reading = reading.copy(folder = it, looking = null) },
+                    onLook = { reading = reading.copy(looking = ReadFolder(if (it == "~") "/home" else it, listOf("/home/책", "/home/글"), 3)) }, onLookedAway = { reading = reading.copy(looking = null) },
+                ),
+                routines = RoutineActions(
+                    onSave = { draft, job, done -> drafts += draft; saved += "save ${job?.id}"; done(refusal) }, onRing = { job, rings -> saved += "${job.id} rings $rings" },
+                    onResult = { saved += "result ${it.chat}" }, onRun = { _, run -> saved += "run ${run.id}" }, onRepair = { saved += "${it.id} repair" },
+                ),
             )
         }
     }

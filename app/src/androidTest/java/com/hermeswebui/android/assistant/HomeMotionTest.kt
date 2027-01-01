@@ -61,7 +61,7 @@ class HomeMotionTest {
         show()
         val peek = peekOf(compose.onRoot().fetchSemanticsNode().size.width.toFloat(), with(compose.density) { LIST_LEAST.toPx() })
         val search = left(R.string.chat_action_search)
-        val places = frames({ button(R.string.chat_action_home).performClick() }) { left(R.string.chat_action_new) }
+        val places = frames({ button(R.string.dock_chats).performClick() }) { left(R.string.chat_action_new) }
         assertThat(places.last() - places.first()).isWithin(2f).of(peek)
         // Never a jump: at its fastest a glide makes a tenth of the way in a frame, and it never turns back.
         places.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("frame $i of $places").that(b - a).isIn(Range.closed(-1f, peek * 0.15f)) }
@@ -74,7 +74,7 @@ class HomeMotionTest {
         repeat(4) { compose.onRoot().performTouchInput { swipeUp(durationMillis = 120) } }
         compose.waitForIdle()
         assertThat(shows("가짜 대화 0")).isFalse()
-        button(R.string.chat_action_home).performClick()
+        button(R.string.dock_chats).performClick()
         compose.waitForIdle()
         assertThat(shows("가짜 대화 0") && shows("가짜 대화 1")).isTrue()
     }
@@ -87,7 +87,7 @@ class HomeMotionTest {
         compose.onNodeWithText("솔").performScrollTo().performClick()
         compose.waitForIdle()
         assertThat(chats.tabs).containsExactly("sol")
-        button(R.string.chat_action_home).performClick()
+        button(R.string.dock_chats).performClick()
         compose.waitForIdle()
         assertThat(chats.tabs).containsExactly("sol", ChatsView.ALL).inOrder()
         assertThat(shows("가짜 대화 0") && shows("가짜 대화 1")).isTrue()
@@ -99,7 +99,7 @@ class HomeMotionTest {
         show()
         // A row built ahead has no place yet, and bounds are cut at the screen's edge.
         val place = { compose.onAllNodesWithText("가짜 대화 0").fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }.minOf { it.positionInRoot.x } }
-        button(R.string.chat_action_home).performClick()
+        button(R.string.dock_chats).performClick()
         compose.waitForIdle()
         val whole = place()
         compose.onNodeWithText("솔").performScrollTo().performClick()
@@ -108,7 +108,7 @@ class HomeMotionTest {
         compose.waitForIdle()
         compose.runOnUiThread { chats.pane = Pane.LIST }
         compose.waitForIdle()
-        button(R.string.chat_action_home).performClick()
+        button(R.string.dock_chats).performClick()
         compose.waitForIdle()
         assertThat(abs(place() - whole)).isLessThan(1f)
         assertThat(chats.tabs.last()).isEqualTo(ChatsView.ALL)

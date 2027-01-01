@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.IntOffset
@@ -106,6 +108,18 @@ internal suspend fun LazyListState.glideToStart(calm: Boolean) {
     // What is far off is not passed row by row: building all of it on the way would make the way stutter.
     if (firstVisibleItemIndex > FAR) scrollToItem(FAR)
     scroll { glideAlong { -toStart() } }
+}
+
+/**
+ * A list that stands at its top stays there when something new comes before its [first] item. By itself it would keep
+ * the item it showed in its place, and what came would be out of sight above it. Further down nothing is moved.
+ */
+@Composable
+internal fun StayAtTop(list: LazyListState, first: Any?) {
+    val before = remember { arrayOf(first) }
+    if (before[0] == first) return
+    before[0] = first
+    if (Snapshot.withoutReadObservation { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 }) list.requestScrollToItem(0)
 }
 
 /** Sends the list to its end. A last item taller than the view stops at its beginning when [reading] starts there. */

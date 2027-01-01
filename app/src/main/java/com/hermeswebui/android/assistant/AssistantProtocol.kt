@@ -1,5 +1,6 @@
 package com.hermeswebui.android.assistant
 
+import com.hermeswebui.android.webapp.ApprovalChoice
 import com.hermeswebui.android.webapp.Decision
 import com.hermeswebui.android.webapp.GatewayEvent
 import com.hermeswebui.android.webapp.GatewayProtocol
@@ -294,12 +295,13 @@ object AssistantProtocol {
     fun avatar(id: Int, profile: String): String =
         call(id, "profiles.get_asset", JSONObject().put("asset", "avatar").put("name", profile))
 
-    fun approval(request: GatewayEvent.ApprovalRequested, allow: Boolean): String? =
-        GatewayProtocol.choiceFor(if (allow) Decision.ALLOW else Decision.DENY, request.choices)
-            ?.let { GatewayProtocol.encodeApprovalAnswer(request.rpcId, it) }
+    /** A [choice] the server did not offer is no answer: it must not turn into another one. */
+    fun approval(request: GatewayEvent.ApprovalRequested, allow: Boolean, choice: ApprovalChoice? = null, profile: String? = null): String? =
+        (if (choice != null) choice.takeIf { it in request.choices } else GatewayProtocol.choiceFor(if (allow) Decision.ALLOW else Decision.DENY, request.choices))
+            ?.let { GatewayProtocol.encodeApproval(request, it, profile) }
 
     /** Encodes a clarify response for [request]; returns null if no question carries a valid qid or answer. */
-    fun clarifyAnswer(request: GatewayEvent.ClarifyRequested, answers: Map<String, String>): String? {
+    fun clarifyAnswer(request: GatewayEvent.ClarifyRequested, answers: Map<String, String>, profile: String? = null): String? {
         val validQids = request.questions.mapNotNull { it.qid }.toSet()
         if (validQids.isEmpty()) return null
         val filtered = linkedMapOf<String, String>()
@@ -308,7 +310,7 @@ object AssistantProtocol {
             if (!value.isNullOrEmpty()) filtered[qid] = value
         }
         if (filtered.isEmpty()) return null
-        return GatewayProtocol.encodeClarifyAnswers(request.rpcId, filtered)
+        return GatewayProtocol.encodeClarify(request, filtered, profile)
     }
 
     fun notShown(rpcId: RpcId): String = GatewayProtocol.encodeNotShown(rpcId)
@@ -380,7 +382,7 @@ object AssistantProtocol {
             status = text(result, "status") ?: text(info, "status"),
             openRequests = result.optJSONArray("open_requests")?.let { open ->
                 (0 until open.length()).mapNotNull { index -> open.optJSONObject(index)?.let(GatewayProtocol::parseInbound) as? GatewayEvent.PromptRequest }
-            },
+            }.let { open -> if (result.has("prompts")) open.orEmpty() + text(result, "session_id")?.let { GatewayProtocol.parsePrompts(result, it) }.orEmpty() else open },
             generation = int(result, "execution_generation"),
             epoch = text(result, "replay_epoch"),
             inflight = result.optJSONObject("inflight")?.let { text(it, "assistant") },

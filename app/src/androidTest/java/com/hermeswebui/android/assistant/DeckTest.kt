@@ -44,13 +44,13 @@ class DeckTest {
     }
 
     @Test
-    fun twoFifthsOfTheConversationStayAtTheRightAndTheListFitsBesideThem() {
+    fun aQuarterOfTheConversationStaysAtTheRightAndTheListFitsBesideIt() {
         show(Pane.LIST)
         val least = with(compose.density) { LIST_LEAST.toPx() }
         val peek = peekOf(width, least)
         assertThat(card().fetchSemanticsNode().boundsInRoot.left).isWithin(2f).of(width - peek)
         // Everything the list offers is beside the card and not under it, whole and apart.
-        val footer = listOf(R.string.menu_install_title, R.string.chat_action_home, R.string.chat_action_voice_start).map(::button)
+        val footer = listOf(R.string.dock_chats, R.string.dock_discover, R.string.menu_cron_title, R.string.menu_title, R.string.chat_action_voice_start).map(::button)
         val head = listOf(R.string.chat_action_search, R.string.chat_action_new).map(::button)
         listOf(footer, head).forEach { row ->
             assertThat(row.first().left).isAtLeast(0f)

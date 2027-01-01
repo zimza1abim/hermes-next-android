@@ -269,6 +269,8 @@ class BotSettingsTest {
         assertThat(Pane.BOT_MCP.parent).isEqualTo(Pane.BOT)
         assertThat(Pane.THEME.parent).isEqualTo(Pane.MENU)
         assertThat(Pane.MENU.parent).isEqualTo(Pane.LIST)
+        assertThat(Pane.CRON.parent).isEqualTo(Pane.LIST)
+        assertThat(DockTab.entries.map { it.pane }).containsExactlyElementsIn(Pane.entries.filter { it.docked })
         assertThat(Pane.entries.filter { it.ofBot }).containsExactly(
             Pane.BOT, Pane.BOT_MODEL, Pane.BOT_PROVIDERS, Pane.BOT_SKILLS, Pane.BOT_CHANNELS, Pane.BOT_PLUGINS, Pane.BOT_MCP,
             Pane.BOT_PROJECTS, Pane.BOT_CRON, Pane.BOT_ARTIFACTS, Pane.BOT_KANBAN, Pane.BOT_SOUL, Pane.BOT_MEMORY, Pane.BOT_USAGE, Pane.BOT_TOOLS,

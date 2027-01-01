@@ -279,4 +279,14 @@ class GatewayMonitorTest {
         assertThat(stateAfter(*live, refused, refused, refused).monitor.phase).isInstanceOf(MonitorPhase.Live::class.java)
         assertThat(last(*live, refused, refused, TicketMinted(1, "t2"), refused)).isEmpty()
     }
+
+    @Test
+    fun `another bot's chat is asked for under that bot`() {
+        val live = MonitorState(gen = 1, phase = MonitorPhase.Live())
+        val (_, effects) = GatewayMonitorMachine.reconcile(live, want = true, watch = listOf("k1", "k2"), profileOf = { if (it == "k2") "nova" else null })
+        val params = effects.map { org.json.JSONObject((it as MonitorSend).frame).getJSONObject("params") }
+        assertThat(params.map { it.optString("session_id") to it.optString("profile") }).containsExactly("k1" to "", "k2" to "nova").inOrder()
+        val seen = GatewayProtocol.parseActiveSessions(org.json.JSONObject("""{"sessions":[{"id":"a","session_key":"a","status":"waiting"}]}"""), "nova").single()
+        assertThat(seen.profile to seen.running).isEqualTo("nova" to true)
+    }
 }

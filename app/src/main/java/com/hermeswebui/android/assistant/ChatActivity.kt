@@ -76,6 +76,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         super.onCreate(savedInstanceState)
         HermesFonts.preload(applicationContext)
         ListPrefs.preload(applicationContext)
+        RoutineAlerts.preload(applicationContext)
         captureUri = savedInstanceState?.getString(STATE_CAPTURE)?.let(Uri::parse)
         val restored = savedInstanceState?.getString(STATE_PANE)?.let { name -> Pane.entries.firstOrNull { it.name == name } } ?: Pane.LIST
         // After the process was killed the chat itself is gone, so its screen would open blank: the list shows instead.
@@ -114,6 +115,9 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val fontList by fonts.collectAsState()
             val cron by admin.cron.collectAsState()
             val cronRuns by admin.cronRuns.collectAsState()
+            val results by inbox.results.collectAsState()
+            val readingView by reading.view.collectAsState()
+            val waitingChats by waiting.chats.collectAsState()
             val botView by bots.view.collectAsState()
             val kanbanView by kanban.view.collectAsState()
             val artifactsView by artifacts.view.collectAsState()
@@ -132,6 +136,20 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val listed = remember(chats, roomState.rooms, state.profiles, pinnedRooms, roomsRead, speakers) {
                 chats + roomState.rooms.map { room -> RoomProtocol.row(room, roster(room, state.profiles).faces, room.id in pinnedRooms, roomUnread(room, roomsRead), speakers[room.id]) }
             }
+            // Once the bots are known, what their routines brought shows as a dot on the dock.
+            val botNames = remember(state.profiles) { state.profiles.map { it.name } }
+            // A routine that ran since then may have brought something.
+            val ran = remember(cron.rows) { cron.rows.mapNotNull { it.lastRun }.maxOrNull() }
+            LaunchedEffect(botNames, ran) {
+                inbox.refresh(botNames)
+                // The server notes the end of a run a moment before it files what came of it.
+                if (ran != null) {
+                    kotlinx.coroutines.delay(2_500)
+                    inbox.refresh(botNames)
+                }
+            }
+            // The chats got through to the server, so it was not the sign-in that kept the groups from it.
+            LaunchedEffect(state.link) { if (state.link == AssistantLink.Ready && (rooms.state.value.link == AssistantLink.SignedOut || rooms.state.value.link == AssistantLink.Unsupported)) rooms.retry() }
             LaunchedEffect(state.profiles) { rooms.setProfiles(state.profiles.filterNot { it.own }.map { it.name }) }
             LaunchedEffect(roomState.rooms, roomState.open?.lastAt, roomState.open?.room?.id) { ListPrefs.noteRooms(applicationContext, roomState.rooms, roomState.open) }
             val currentTab = tab.value
@@ -147,11 +165,11 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val shownNotice = currentListNotice ?: roomState.notice?.takeIf { currentPane == Pane.LIST }
             LaunchedEffect(currentPane) { if (currentPane == Pane.CHAT) peek.value = true }
             val work = remember(kanbanView, artifactsView, notice) { WorkPages(kanbanView, kanbanActions, artifactsView.copy(notice = artifactsView.notice ?: notice), artifactActions) }
-            val chatsView = remember(listed, loading, avatars, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek) {
-                ChatsView(listed, loading, avatars, controller::avatarKey, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek)
+            val chatsView = remember(listed, loading, avatars, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek, waitingChats) {
+                ChatsView(listed, loading, avatars, controller::avatarKey, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek, waitingChats)
             }
-            val menuView = remember(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice) {
-                MenuView(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice)
+            val menuView = remember(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, results) {
+                MenuView(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, results)
             }
             val roomModel = remember(roomState, roomDraft) { RoomScreenModel(roomState, roomDraft, roomActions) }
             Box {
@@ -171,6 +189,9 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 botView = botView,
                 botActions = botActions,
                 work = work,
+                routines = routineActions,
+                reading = readingView,
+                readingActions = readingActions,
                 )
                 shared.value?.let { share ->
                     ChatTheme {
@@ -179,6 +200,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                             bots = sortBotsByRecentActivity(state.profiles.ifEmpty { BotDirectory.known(applicationContext) }, chats),
                             avatar = { avatars[controller.avatarKey(it)] },
                             onDismiss = { shared.value = null },
+                            onKeep = remember(share) { share.sharedText?.takeIf { share.fileUris.isEmpty() }?.let(ReadNote::linkIn) }?.let { (link, title) -> { keepForLater(link, title) } },
                             onPick = { bot -> shareWith(bot, share) },
                         )
                     }
@@ -231,6 +253,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 shownRow = null
                 leftRow = read
                 // An answer that came while the chat was open was read here; the list is read after that is stored.
+                inbox.refresh(controller.state.value.profiles.map { it.name })
                 if (read != null && !controller.state.value.busy) markRead(read) { controller.refreshChats() } else controller.refreshChats()
             },
             onResume = {
@@ -245,8 +268,14 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             },
             // A picked bot is who gets the call; over the full list it is the open conversation's.
             onVoice = { VoiceActivity.start(this, if (tab.value == ChatsView.ALL) controller.state.value.profile else tabProfile) },
-            onMenu = { pane.value = Pane.MENU },
             onHome = { peek.value = false },
+            onLookWaiting = { waiting.look(controller.state.value.profiles.map { it.name }) },
+            onWaiting = { chat ->
+                open(
+                    controller.chats.value.firstOrNull { it.id == chat.id && (it.profile == null || it.profile == chat.profile) }
+                        ?: ChatRow(chat.id, chat.title, null, null, profile = chat.profile, defaultProfile = BotDirectory.isOwn(applicationContext, chat.profile)),
+                )
+            },
             onNewWith = { name -> if (controller.selectProfile(name, leave = true)) pane.value = Pane.CHAT else listNotice.value = NOT_NOW_CALL },
             onCall = { name -> VoiceActivity.start(this, name) },
             onExit = ::finish,
@@ -413,7 +442,6 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             onCronRuns = admin::loadCronRuns,
             onCronRunsClose = admin::clearCronRuns,
             onCronDelete = admin::deleteCron,
-            onCronEditSchedule = admin::updateCronSchedule,
             onInstall = { admin.install(it, tabProfile) },
             onUnarchive = { row ->
                 admin.archived.value = admin.archived.value.let { list -> list.copy(rows = list.rows.filterNot { it.id == row.id && it.profile == row.profile }) }
@@ -442,7 +470,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     /** Reads what [next] shows; each list keeps its last rows while it refreshes. */
     private fun load(next: Pane) {
         when (next) {
-            Pane.CRON -> admin.refreshCron()
+            Pane.CRON, Pane.BOT_CRON -> readRoutines()
             Pane.INSTALL -> admin.refreshCatalogs(tabProfile)
             Pane.ARCHIVE -> admin.refreshArchived()
             Pane.FONT -> {
@@ -455,7 +483,6 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                     }
                 }
             }
-            Pane.BOT_CRON -> admin.refreshCron()
             Pane.KANBAN, Pane.BOT_KANBAN -> {
                 kanban.closeCard()
                 kanban.open()
@@ -463,6 +490,76 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             Pane.ARTIFACTS, Pane.BOT_ARTIFACTS -> readArtifacts(next)
             else -> if (next.ofBot) bots.refresh(next)
         }
+    }
+
+    /** What is to be read is this server's own; its folder is one on its machine. */
+    private val reading by lazy { ReadLaterController(http, rooms::ask, ReadLaterPrefs(applicationContext)) }
+
+    private val readingActions by lazy {
+        ReadLaterActions(
+            onRefresh = reading::refresh, onStop = reading::stop, onLookAgain = reading::lookAgain, onOpen = reading::open, onRead = reading::setRead,
+            onSave = { link, title -> reading.save(link, title) }, onSum = reading::ask,
+            onSource = { item ->
+                val opened = item.source?.let { url -> AssistantMarkdown.isSafeWebUrl(url) && runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess }
+                if (opened != true) reading.say("이 주소를 열 수 없어요")
+            },
+            onFile = { item -> admin.download(applicationContext, item.path, item.path.substringAfterLast('/'), null, null) { reading.say(it) } },
+            onTalk = { item ->
+                if (controller.selectProfile(reading.view.value.bot, leave = true)) {
+                    shownRow = null
+                    pane.value = Pane.CHAT
+                    controller.setDraft(getString(com.hermeswebui.android.R.string.read_talk_about, item.title, item.path) + "\n\n")
+                } else reading.say(NOT_NOW_CALL)
+            },
+            onLook = reading::look, onLookedAway = reading::lookedAway, onPick = reading::pick, onSums = reading::setSums, onBot = reading::setBot, onNoticeShown = reading::noticeShown,
+        )
+    }
+
+    /** A link that was shared is kept where the user sees it; without a folder yet it waits until there is one. */
+    private fun keepForLater(link: String, title: String?) {
+        shared.value = null
+        reading.save(link, title)
+        pane.value = Pane.READ
+    }
+
+    private var waitingFrom: String? = null
+    private val waiting by lazy { WaitingChats(rooms::ask) }
+
+    private val inbox by lazy { RoutineInbox(rooms::ask) }
+
+    private fun readRoutines() {
+        admin.refreshCron()
+        inbox.refresh(controller.state.value.profiles.map { it.name })
+    }
+
+    private val routineActions by lazy {
+        RoutineActions(
+            onSave = { draft, job, done -> admin.saveRoutine(draft, job, done) },
+            onRing = admin::ring,
+            onResult = { result ->
+                openRun(result.chat, result.name, result.profile)
+                // Opening it reads it; one that was marked unread by hand is only put right by the inbox itself.
+                if (pane.value == Pane.CHAT) inbox.read(result)
+            },
+            onRun = { job, run -> openRun(run.id, job.name, job.profile) },
+            onRepair = { job ->
+                if (controller.selectProfile(job.profile?.takeUnless { BotDirectory.isOwn(applicationContext, it) }, leave = true)) {
+                    shownRow = null
+                    pane.value = Pane.CHAT
+                    controller.setDraft(listOfNotNull(getString(com.hermeswebui.android.R.string.routine_repair_ask, job.name), job.lastError?.take(600)).joinToString("\n\n"))
+                } else admin.notice.value = NOT_NOW_CALL
+            },
+        )
+    }
+
+    /** Opens the chat a routine's run left. */
+    private fun openRun(chat: String, title: String, profile: String?) {
+        open(
+            controller.chats.value.firstOrNull { it.id == chat && (profile == null || it.profile == null || it.profile == profile) }
+                ?: ChatRow(chat, title, null, null, profile = profile, defaultProfile = profile == null || BotDirectory.isOwn(applicationContext, profile), kind = ChatKind.CRON),
+        )
+        // A call keeps its chat; that is said over the list, where the user is not.
+        if (pane.value != Pane.CHAT) admin.notice.value = listNotice.value.also { listNotice.value = null }
     }
 
     /** The settings of the bot whose page is open. */
@@ -584,6 +681,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             },
             onRetry = controller::retry,
             onApprove = controller::approve,
+            onAllow = controller::allow,
             onAnswerClarify = controller::answerClarify,
             onOpenApp = ::openApp,
             onReplace = {},
@@ -620,6 +718,9 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         rooms.show(true)
         controller.refreshChats()
         controller.refreshProfiles()
+        inbox.refresh(controller.state.value.profiles.map { it.name })
+        reading.serverMayHaveChanged()
+        ServerMark.current(this).let { if (it != waitingFrom) { waitingFrom = it; waiting.clear() } }
     }
 
     override fun onStop() {

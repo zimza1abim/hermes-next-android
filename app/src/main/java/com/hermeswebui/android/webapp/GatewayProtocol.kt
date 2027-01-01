@@ -74,15 +74,23 @@ sealed interface GatewayEvent {
         val seq: Long,
     ) : GatewayEvent
 
+    /** A routine ended and left its result. [sessionId] is the stored id of the chat the run was; [profile] is its bot. */
+    data class RoutineEnded(override val sessionId: String, val name: String, val profile: String, val text: String?) : GatewayEvent
+
     /** The server withdrew one open request (`request.cancel`): timed out, interrupted, resolved elsewhere. */
     data class RequestCancelled(override val sessionId: String, val rpcId: RpcId) : GatewayEvent
 
     /** Matches the `request_id` of each approval it withdraws; empty withdraws every approval in the session. */
     data class ApprovalCancelled(override val sessionId: String, val requestIds: Set<String>) : GatewayEvent
 
-    /** A server-to-client JSON-RPC request; its answer must echo [rpcId]. */
+    /**
+     * Something the server waits for. It comes as a JSON-RPC request, whose answer must echo [rpcId]; or, with a
+     * [slot], as an event everybody who follows the chat gets, which is answered with a call of its own. Such a one
+     * has an [rpcId] made from its slot, the same wherever it is seen.
+     */
     sealed interface PromptRequest : GatewayEvent {
         val rpcId: RpcId
+        val slot: PromptSlot?
     }
 
     data class ApprovalRequested(
@@ -93,14 +101,21 @@ sealed interface GatewayEvent {
         val description: String?,
         val toolName: String?,
         val choices: List<ApprovalChoice>,
+        /** One line of the server on which rule asked, and what answers given before already cover. */
+        val why: String? = null,
+        override val slot: PromptSlot? = null,
     ) : PromptRequest
 
     data class ClarifyRequested(
         override val sessionId: String,
         override val rpcId: RpcId,
         val questions: List<ClarifyQuestion>,
+        override val slot: PromptSlot? = null,
     ) : PromptRequest
 }
+
+/** Where an answer goes that is no reply: the prompt [id] of the turn [generation]. [endsAt] is when nobody waits any more, by this phone's clock. */
+data class PromptSlot(val id: String, val generation: Int, val endsAt: Long? = null)
 
 /** One question of a clarify request. Its answer is keyed by [qid]; without one it cannot be answered. */
 data class ClarifyQuestion(
@@ -150,6 +165,12 @@ object GatewayProtocol {
         "message.complete", "approval", "clarify", "background.complete", "session.title", "session.info", "request.cancel", "hermes.android.answer_ack",
     )
 
+    /** How the ids begin that are made for prompts with a slot; they pass [WATCHED_MARKERS]. */
+    private const val APPROVAL = "approval:"
+    private const val CLARIFY = "clarify:"
+    /** A prompt with a slot has one question and no id for it. */
+    private const val SLOT_QUESTION = "answer"
+
     /** Server requests only the window showing the session answers; every other client declines them. */
     private val WINDOW_OWNED = setOf("preview.read", "preview.act", "terminal.read", "window.read", "tour")
 
@@ -176,6 +197,10 @@ object GatewayProtocol {
     internal fun parseMonitorFrame(frame: JSONObject): MonitorFrame? {
         val method = string(frame, "method")
         if (method == null) {
+            // The answer to an answer: taken, or the prompt was settled before, which is as good.
+            (frame.opt("id") as? String)?.takeIf { it.startsWith(APPROVAL) || it.startsWith(CLARIFY) }?.let { slot ->
+                return RpcId.of(slot)?.let { MonitorFrame.AnswerAck(it, accepted = frame.optJSONObject("result") != null) }
+            }
             val id = frame.opt("id") as? Int ?: return null
             val result = frame.optJSONObject("result")
             return when {
@@ -208,18 +233,18 @@ object GatewayProtocol {
         val requests = if (open == null) emptyList() else (0 until open.length()).mapNotNull { index ->
             open.optJSONObject(index)?.let(::parseFrame) as? GatewayEvent.PromptRequest
         }
-        return ResumeSnapshot(runtimeId, storedId, result.opt("running") == true, string(info, "title")?.trim(), requests, string(info, "profile_name"))
+        return ResumeSnapshot(runtimeId, storedId, result.opt("running") == true, string(info, "title")?.trim(), requests + parsePrompts(result, runtimeId), string(info, "profile_name"))
     }
 
-    /** Converts a live-list snapshot into facts for the monitor; malformed rows are ignored. */
-    fun parseActiveSessions(result: JSONObject): List<GatewayEvent.SessionInfo> {
+    /** Converts a live-list snapshot into facts for the monitor; malformed rows are ignored. [profile] is the bot it was asked of. */
+    fun parseActiveSessions(result: JSONObject, profile: String? = null): List<GatewayEvent.SessionInfo> {
         val rows = result.optJSONArray("sessions") ?: return emptyList()
         return (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val id = string(row, "id") ?: return@mapNotNull null
             val stored = string(row, "session_key") ?: return@mapNotNull null
             val status = string(row, "status") ?: return@mapNotNull null
-            GatewayEvent.SessionInfo(id, stored, status != "idle", string(row, "title"), source = string(row, "source"))
+            GatewayEvent.SessionInfo(id, stored, status != "idle", string(row, "title"), profile = profile, source = string(row, "source"))
         }
     }
 
@@ -227,8 +252,10 @@ object GatewayProtocol {
         """{"jsonrpc":"2.0","id":$requestId,"method":"client.capabilities","params":{"server_requests":true}}"""
 
     /** Attaches the monitor to a stored session as a viewer without loading its transcript. */
-    fun encodeResume(requestId: Int, storedId: String): String {
+    fun encodeResume(requestId: Int, storedId: String, profile: String? = null): String {
         val params = JSONObject().put("session_id", storedId).put("lazy", true).put("omit_messages", true).put("inline_images", false)
+        // Another bot's chat is only found under that bot.
+        if (!profile.isNullOrEmpty()) params.put("profile", profile)
         return """{"jsonrpc":"2.0","id":$requestId,"method":"session.resume","params":$params}"""
     }
 
@@ -250,6 +277,20 @@ object GatewayProtocol {
         return RpcId.of(frame.opt("id"))
     }
 
+    /** [choice] for [request], the way it has to be answered; [profile] is the bot the chat belongs to, when it is known. */
+    fun encodeApproval(request: GatewayEvent.ApprovalRequested, choice: ApprovalChoice, profile: String? = null): String =
+        request.slot?.let { respond("approval.respond", request, it, profile, "choice", choice.wire) } ?: encodeApprovalAnswer(request.rpcId, choice)
+
+    /** The [answers] to [request] by the id of each question. */
+    fun encodeClarify(request: GatewayEvent.ClarifyRequested, answers: Map<String, String>, profile: String? = null): String =
+        request.slot?.let { respond("clarify.respond", request, it, profile, "answer", answers.values.first()) } ?: encodeClarifyAnswers(request.rpcId, answers)
+
+    private fun respond(method: String, request: GatewayEvent.PromptRequest, slot: PromptSlot, profile: String?, name: String, value: String): String {
+        val params = JSONObject().put("session_id", request.sessionId).put("execution_generation", slot.generation).put("prompt_id", slot.id).put(name, value)
+        if (!profile.isNullOrEmpty()) params.put("profile", profile)
+        return """{"jsonrpc":"2.0","id":${request.rpcId.json},"method":"$method","params":$params}"""
+    }
+
     fun encodeApprovalAnswer(rpcId: RpcId, choice: ApprovalChoice): String =
         """{"jsonrpc":"2.0","id":${rpcId.json},"result":${JSONObject().put("choice", choice.wire)}}"""
 
@@ -267,8 +308,8 @@ object GatewayProtocol {
     /** Allow picks `once` when offered, else the first non-deny choice. Null when nothing fits. */
     fun choiceFor(decision: Decision, offered: List<ApprovalChoice>): ApprovalChoice? = when (decision) {
         Decision.DENY -> ApprovalChoice.DENY.takeIf { it in offered }
-        Decision.ALLOW -> ApprovalChoice.ONCE.takeIf { it in offered }
-            ?: offered.firstOrNull { it != ApprovalChoice.DENY }
+        // The shortest one there is. One without an end is only ever given where it is asked for by name.
+        Decision.ALLOW -> listOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION).firstOrNull { it in offered }
     }
 
     private fun parseEvent(params: JSONObject): GatewayEvent? {
@@ -301,6 +342,9 @@ object GatewayProtocol {
                 profile = string(payload, "profile_name"),
             ).takeIf { it.storedId != null || it.running != null || it.title != null }
             "request.cancel" -> RpcId.of(payload.opt("id"))?.let { GatewayEvent.RequestCancelled(sessionId, it) }
+            "approval.request", "clarify.request" -> parsePrompt(sessionId, payload)
+            "approval.settled" -> string(payload, "prompt_id")?.let { GatewayEvent.ApprovalCancelled(sessionId, setOf(it)) }
+            "clarify.settled" -> string(payload, "prompt_id")?.let { slotId(CLARIFY, it) }?.let { GatewayEvent.RequestCancelled(sessionId, it) }
             "approval.cancelled" -> GatewayEvent.ApprovalCancelled(
                 sessionId,
                 strings(payload.optJSONArray("request_ids")).toSet(),
@@ -309,7 +353,31 @@ object GatewayProtocol {
         }
     }
 
-    private fun parseApproval(rpcId: RpcId, params: JSONObject): GatewayEvent? {
+    /** What the turn of [sessionId] waits for, as the answer to `session.resume` has it. */
+    internal fun parsePrompts(result: JSONObject, sessionId: String): List<GatewayEvent.PromptRequest> {
+        val prompts = result.optJSONArray("prompts") ?: return emptyList()
+        return (0 until prompts.length()).mapNotNull { index -> prompts.optJSONObject(index)?.let { parsePrompt(sessionId, it) } }
+    }
+
+    private fun parsePrompt(sessionId: String, prompt: JSONObject): GatewayEvent.PromptRequest? {
+        val id = string(prompt, "prompt_id") ?: return null
+        val generation = (prompt.opt("execution_generation") as? Number)?.toInt() ?: return null
+        // The time that is left, and not the hour: the phone's clock need not be the server's.
+        val left = (prompt.opt("remaining_s") ?: prompt.opt("timeout_s")) as? Number
+        val slot = PromptSlot(id, generation, left?.let { System.currentTimeMillis() + (it.toDouble() * 1_000).toLong() })
+        return when (string(prompt, "kind")) {
+            "approval" -> parseApproval(slotId(APPROVAL, id) ?: return null, JSONObject(prompt.toString()).put("session_id", sessionId).put("request_id", id))?.copy(slot = slot)
+            "clarify" -> GatewayEvent.ClarifyRequested(
+                sessionId, slotId(CLARIFY, id) ?: return null,
+                listOf(ClarifyQuestion(SLOT_QUESTION, string(prompt, "question"), strings(prompt.optJSONArray("choices")).filter { it.isNotBlank() }, prompt.opt("multi_select") == true)), slot,
+            )
+            else -> null
+        }
+    }
+
+    private fun slotId(kind: String, id: String): RpcId? = RpcId.of(kind + id)
+
+    private fun parseApproval(rpcId: RpcId, params: JSONObject): GatewayEvent.ApprovalRequested? {
         val sessionId = string(params, "session_id") ?: return null
         val offered = strings(params.optJSONArray("choices"))
             .mapNotNull { wire -> ApprovalChoice.entries.firstOrNull { it.wire == wire } }
@@ -321,6 +389,7 @@ object GatewayProtocol {
             description = string(params, "description"),
             toolName = string(params, "tool_name"),
             choices = offered.ifEmpty { listOf(ApprovalChoice.ONCE, ApprovalChoice.DENY) },
+            why = string(params, "why")?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 

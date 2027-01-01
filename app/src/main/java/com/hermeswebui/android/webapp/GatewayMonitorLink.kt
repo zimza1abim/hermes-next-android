@@ -47,6 +47,11 @@ internal class GatewayMonitorLink(
     roomsRead: () -> Map<String, Long> = { emptyMap() },
     roomText: (com.hermeswebui.android.assistant.RoomRow, String) -> String = { _, text -> text },
     private val roomSpoke: (GatewayEvent.GroupMessage) -> Unit = {},
+    /** The server's bots, and the routines that are to end without a sound. */
+    bots: () -> List<String> = { emptyList() },
+    /** The server's own bot among them; its chats are what an unnamed question is about. */
+    private val ownBot: () -> String? = { null },
+    quietRoutine: (job: String, profile: String) -> Boolean = { _, _ -> false },
     private val deliver: (WebappInput) -> Unit,
 ) {
     private val sockets = SignInGate.socketClient(PING_INTERVAL_S)
@@ -73,12 +78,13 @@ internal class GatewayMonitorLink(
     private val replayRequests = mutableMapOf<Int, Pair<String, Boolean>>()
     /** Calls of [rooms] on their way, by request id. */
     private val asked = mutableMapOf<Int, (JSONObject?) -> Unit>()
+    private fun call(method: String, params: JSONObject, reply: (JSONObject?) -> Unit) {
+        val id = nextReplayId--
+        val request = JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params)
+        if (socket?.send(request.toString()) == true) asked[id] = reply
+    }
     private val rooms = RoomWatch(
-        send = { method, params, reply ->
-            val id = nextReplayId--
-            val request = JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params)
-            if (socket?.send(request.toString()) == true) asked[id] = reply
-        },
+        send = ::call,
         later = { delay, run -> handler.postDelayed(run, delay) },
         read = roomsRead,
         readable = roomText,
@@ -88,9 +94,21 @@ internal class GatewayMonitorLink(
             scheduleCursorSave()
         },
     )
+    private val everyBot = bots
+    private val routines = RoutineWatch(
+        send = ::call,
+        later = { delay, run -> handler.postDelayed(run, delay) },
+        bots = bots, quiet = quietRoutine,
+        gather = { changeGapMs(runCatching { powerManager?.isInteractive != false }.getOrDefault(true)) },
+        deliver = {
+            deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it)))
+            scheduleCursorSave()
+        },
+    )
     /** The server says when a chat or a group moved, so looking for running chats is only a backstop. */
     private var changeEvents = false
     private var polledAt = 0L
+    private var routinesAt = 0L
     /** The stored ids of the chats this socket is attached to: their news comes by itself. */
     private val attached = mutableSetOf<String>()
     private val pollActive = object : Runnable {
@@ -102,9 +120,22 @@ internal class GatewayMonitorLink(
                 deliver(WebappInput.MonitorClosed(gen))
                 return
             }
+            // Without a name the server tells of its own bot's chats alone.
+            val own = ownBot()
+            val others = if (own != null) everyBot().filter { it != own } else emptyList()
+            others.forEach { bot ->
+                call("session.active_list", JSONObject().put("profile", bot)) { result ->
+                    result?.let { GatewayProtocol.parseActiveSessions(it, bot) }?.forEach { deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it))) }
+                }
+            }
             val interactive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
             handler.removeCallbacks(this)
-            handler.postDelayed(this, activePollIntervalMs(interactive, changeEvents))
+            handler.postDelayed(this, activePollIntervalMs(interactive, changeEvents, others.isNotEmpty()))
+            // What the other bots' routines bring is announced no better than their chats.
+            if (others.isNotEmpty() && polledAt - routinesAt >= ROUTINES_MS) {
+                routinesAt = polledAt
+                routines.changed(others.toSet())
+            }
         }
     }
     private val deadlines = mutableMapOf<String, Runnable>()
@@ -134,6 +165,7 @@ internal class GatewayMonitorLink(
             sessionEpochs.clear()
             replayEpoch = null
             rooms.clear()
+            routines.clear()
             loadCursors()
         }
         this.cookie = cookie
@@ -254,7 +286,10 @@ internal class GatewayMonitorLink(
                         handler.post {
                             if (gen != this@GatewayMonitorLink.gen) return@post
                             when (params.optString("type")) {
-                                "sessions.changed" -> chatsChanged(changedChats(params.optJSONObject("payload")))
+                                "sessions.changed" -> {
+                                    chatsChanged(changedChats(params.optJSONObject("payload")))
+                                    routines.changed(changedBots(params.optJSONObject("payload")))
+                                }
                                 "groups.changed" -> rooms.changed(changedRooms(params.optJSONObject("payload")))
                                 else -> recordWatermark(params)
                             }
@@ -284,6 +319,7 @@ internal class GatewayMonitorLink(
                             handler.removeCallbacks(pollActive)
                             handler.post(pollActive)
                             rooms.connected()
+                            routines.connected()
                         }
                         is MonitorFrame.Resumed -> {
                             clearDeadline("resume:${frame.requestId}")
@@ -322,7 +358,7 @@ internal class GatewayMonitorLink(
 
     fun sendAnswer(gen: Int, id: RpcId, frame: String): Boolean {
         if (gen != this.gen) return false
-        val body = runCatching { JSONObject(frame).put("hermes_android_ack", true).toString() }.getOrNull() ?: return false
+        val body = runCatching { JSONObject(frame).apply { if (!has("method")) put("hermes_android_ack", true) }.toString() }.getOrNull() ?: return false
         if (socket?.send(body) != true) return false
         answerDeadlines.remove(id)?.let(handler::removeCallbacks)
         val deadline = Runnable {
@@ -361,6 +397,7 @@ internal class GatewayMonitorLink(
         replayCursors = emptyMap()
         replayRequests.clear()
         rooms.clear()
+        routines.clear()
         replayEpoch = null
         val editor = preferences.edit()
         cursorKey?.let(editor::remove)
@@ -377,7 +414,7 @@ internal class GatewayMonitorLink(
         val key = cursorKey ?: return
         val marks = JSONObject()
         watermarks.forEach { (sid, seq) -> marks.put(sid, JSONObject().put("seq", seq).put("epoch", sessionEpochs[sid])) }
-        preferences.edit().putString(key, JSONObject().put("epoch", replayEpoch).put("marks", marks).put("rooms", JSONObject(rooms.saved())).toString()).apply()
+        preferences.edit().putString(key, JSONObject().put("epoch", replayEpoch).put("marks", marks).put("rooms", JSONObject(rooms.saved())).put("routines", JSONObject(routines.saved())).toString()).apply()
     }
 
     private fun loadCursors() {
@@ -386,6 +423,9 @@ internal class GatewayMonitorLink(
         replayEpoch = root.optString("epoch").takeIf { it.isNotBlank() && it != "null" }
         root.optJSONObject("rooms")?.let { saved ->
             rooms.restore(saved.keys().asSequence().take(500).mapNotNull { id -> (saved.opt(id) as? Number)?.let { id to it.toLong() } }.toMap())
+        }
+        root.optJSONObject("routines")?.let { saved ->
+            routines.restore(saved.keys().asSequence().take(200).mapNotNull { bot -> (saved.opt(bot) as? Number)?.let { bot to it.toDouble() } }.toMap())
         }
         val marks = root.optJSONObject("marks") ?: return
         val keys = marks.keys()
@@ -509,6 +549,14 @@ internal class GatewayMonitorLink(
         internal const val BACKSTOP_POLL_MS = 2 * 60_000L
         internal const val BACKSTOP_POLL_IDLE_MS = 10 * 60_000L
         /**
+         * The server announces what moves in its own bot's chats and not always in those of the others. A question
+         * waits a minute and a half, so they are looked at by themselves; no more often than the connection is kept
+         * awake anyway while nobody looks at the phone.
+         */
+        internal const val OTHERS_POLL_MS = 15_000L
+        internal const val OTHERS_POLL_IDLE_MS = 45_000L
+        internal const val ROUTINES_MS = 60_000L
+        /**
          * Seldom enough to let the phone's radio rest, often enough for the proxies that end a silent connection
          * after a minute. A server on the open network asks every 20 seconds by itself.
          */
@@ -521,7 +569,8 @@ internal class GatewayMonitorLink(
             (now - refreshedAt >= SIGN_IN_REFRESH_MS) &&
                 (lastAttemptAt == 0L || now - lastAttemptAt >= SIGN_IN_RETRY_BACKOFF_MS)
 
-        internal fun activePollIntervalMs(interactive: Boolean, changeEvents: Boolean = false): Long = when {
+        internal fun activePollIntervalMs(interactive: Boolean, changeEvents: Boolean = false, others: Boolean = false): Long = when {
+            changeEvents && others -> if (interactive) OTHERS_POLL_MS else OTHERS_POLL_IDLE_MS
             changeEvents -> if (interactive) BACKSTOP_POLL_MS else BACKSTOP_POLL_IDLE_MS
             interactive -> ACTIVE_POLL_MS
             else -> ACTIVE_POLL_IDLE_MS
@@ -542,6 +591,10 @@ internal class GatewayMonitorLink(
             }
             return ids
         }
+
+        /** The bots whose chats a `sessions.changed` is about, by profile; null when it does not say. */
+        internal fun changedBots(payload: JSONObject?): Set<String>? =
+            payload?.optJSONArray("profiles")?.let { names -> (0 until names.length()).mapNotNull { names.opt(it) as? String }.toSet() }
 
         /** The groups a `groups.changed` names; null when any may have moved. */
         internal fun changedRooms(payload: JSONObject?): Set<String>? =

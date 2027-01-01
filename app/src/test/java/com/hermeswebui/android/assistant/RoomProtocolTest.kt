@@ -194,4 +194,12 @@ class RoomProtocolTest {
         assertThat(RoomProtocol.driver(result("""{"driver":false}"""))).isFalse()
         assertThat(RoomProtocol.driver(null)).isFalse()
     }
+
+    @Test
+    fun `a group's approval is never given for good on its own`() {
+        assertThat(RoomProtocol.allowance(emptyList())).isEqualTo("once")
+        assertThat(RoomProtocol.allowance(listOf("always", "session", "once", "deny"))).isEqualTo("once")
+        assertThat(RoomProtocol.allowance(listOf("always", "session", "deny"))).isEqualTo("session")
+        assertThat(RoomProtocol.allowance(listOf("always", "deny"))).isNull()
+    }
 }

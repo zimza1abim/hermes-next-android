@@ -56,7 +56,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
@@ -118,6 +118,7 @@ import androidx.compose.ui.unit.sp
 import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.voice.CallRecord
 import com.hermeswebui.android.assistant.voice.Speaker
+import com.hermeswebui.android.webapp.ApprovalChoice
 import com.hermeswebui.android.webapp.GatewayEvent
 import com.hermeswebui.android.webapp.RpcId
 import kotlin.math.roundToInt
@@ -166,6 +167,8 @@ internal class AssistantActions(
     val botFiles: BotFiles? = null,
     /** Starts a voice call in this conversation; null offers no voice button. */
     val onVoice: (() -> Unit)? = null,
+    /** Allows a command for longer than this once; null where that is not offered. */
+    val onAllow: ((RpcId, ApprovalChoice) -> Unit)? = null,
     /** Sends the draft into the answer that is being written; null always sends it as the next question. */
     val onSendNow: (() -> Unit)? = null,
     /** Puts the waiting question with this id into the running answer. */
@@ -745,6 +748,62 @@ internal fun CommandBox(text: String, modifier: Modifier = Modifier, ink: Color 
     }
 }
 
+/** Why the server asks, folded away until somebody wants to know. */
+@Composable
+private fun WhyAsked(why: String) {
+    var open by rememberSaveable(why) { mutableStateOf(false) }
+    Column {
+        Text(
+            stringResource(if (open) R.string.approval_why_hide else R.string.approval_why), style = InkType.Label.copy(color = Ink.Text, fontWeight = FontWeight.Medium),
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { open = !open }.heightIn(min = 44.dp).padding(vertical = 12.dp),
+        )
+        if (open) Text(why, style = InkType.Label)
+    }
+}
+
+/** The longer allowances, only those the server offers for this command. The one without an end is asked about once more. */
+@Composable
+private fun AllowLonger(request: GatewayEvent.ApprovalRequested, onAllow: (ApprovalChoice) -> Unit) {
+    val session = ApprovalChoice.SESSION in request.choices
+    val always = ApprovalChoice.ALWAYS in request.choices
+    if (!session && !always) return
+    var asking by rememberSaveable(request.rpcId.json) { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (session) PillButton(stringResource(R.string.approval_allow_session), filled = false, modifier = Modifier.weight(1f)) { onAllow(ApprovalChoice.SESSION) }
+        if (always) PillButton(stringResource(R.string.approval_allow_always), filled = false, modifier = Modifier.weight(1f)) { asking = true }
+    }
+    if (asking) ConfirmDialog(
+        title = stringResource(R.string.approval_always_title),
+        body = stringResource(R.string.approval_always_body),
+        confirm = stringResource(R.string.approval_allow_always),
+        danger = true,
+        onDismiss = { asking = false },
+    ) {
+        asking = false
+        onAllow(ApprovalChoice.ALWAYS)
+    }
+}
+
+/** What is asked for, and how long somebody waits for it. */
+@Composable
+private fun RequestHead(title: Int, endsAt: Long?) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(title), style = InkType.Row.copy(fontWeight = FontWeight.SemiBold, color = Ink.Strong), modifier = Modifier.weight(1f))
+        if (endsAt == null) return@Row
+        var left by remember(endsAt) { mutableStateOf(endsAt - System.currentTimeMillis()) }
+        LaunchedEffect(endsAt) {
+            while (left > 0) {
+                kotlinx.coroutines.delay(1_000)
+                left = endsAt - System.currentTimeMillis()
+            }
+        }
+        if (left > 0) Text(
+            if (left >= 120_000) stringResource(R.string.request_minutes_left, ((left + 59_999) / 60_000).toInt()) else stringResource(R.string.request_seconds_left, ((left + 999) / 1_000).toInt()),
+            style = InkType.Label, modifier = Modifier.padding(start = 10.dp),
+        )
+    }
+}
+
 @Composable
 internal fun RequestCard(request: GatewayEvent.PromptRequest, actions: AssistantActions) {
     Column(
@@ -753,16 +812,20 @@ internal fun RequestCard(request: GatewayEvent.PromptRequest, actions: Assistant
     ) {
         when (request) {
             is GatewayEvent.ApprovalRequested -> {
-                Text(stringResource(R.string.assistant_approval_title), style = InkType.Row.copy(fontWeight = FontWeight.SemiBold, color = Ink.Strong))
+                RequestHead(R.string.assistant_approval_title, request.slot?.endsAt)
                 if (request.command != null) request.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = InkType.Label) }
                 (request.command ?: request.description ?: request.toolName)?.let { CommandBox(it) }
+                request.why?.let { WhyAsked(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton(stringResource(R.string.assistant_approval_deny), filled = false, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, false) }
-                    PillButton(stringResource(R.string.assistant_approval_allow_once), filled = true, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, true) }
+                    // Said only where it is so: a server that offers no single allowance would take it for a longer one.
+                    if (actions.onAllow == null || ApprovalChoice.ONCE in request.choices || request.choices.all { it == ApprovalChoice.DENY })
+                        PillButton(stringResource(R.string.assistant_approval_allow_once), filled = true, modifier = Modifier.weight(1f)) { actions.onApprove(request.rpcId, true) }
                 }
+                actions.onAllow?.let { allow -> AllowLonger(request) { allow(request.rpcId, it) } }
             }
             is GatewayEvent.ClarifyRequested -> {
-                Text(stringResource(R.string.assistant_clarify_title), style = InkType.Row.copy(fontWeight = FontWeight.SemiBold, color = Ink.Strong))
+                RequestHead(R.string.assistant_clarify_title, request.slot?.endsAt)
                 val answerable = request.questions.filter { it.qid != null }
                 if (answerable.isEmpty()) {
                     request.questions.mapNotNull { it.question }.joinToString("\n").takeIf { it.isNotBlank() }?.let { Text(it, style = InkType.Body) }
@@ -1095,7 +1158,7 @@ private fun InputPill(
                     keyboard?.hide()
                     focus.clearFocus()
                     actions.onVoice.invoke()
-                }) { Icon(Icons.Rounded.Mic, null, tint = Ink.Text, modifier = Modifier.size(24.dp)) }
+                }) { Icon(Icons.Rounded.GraphicEq, null, tint = Ink.Text, modifier = Modifier.size(24.dp)) }
                 else -> InputAction(stringResource(R.string.room_send_cd), if (enabled) Ink.Primary else Ink.FillStrong, enabled, onClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     if (!keepsKeyboard) {

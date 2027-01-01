@@ -44,6 +44,10 @@ enum class GatewayAlertKind(
     GROUP_MESSAGE(
         "group_message", "hermes_webapp_group", R.string.alert_kind_group,
         R.string.alert_kind_group_detail, NotificationManager.IMPORTANCE_DEFAULT, false,
+    ),
+    ROUTINE(
+        "routine", "hermes_webapp_routine", R.string.alert_kind_routine,
+        R.string.alert_kind_routine_detail, NotificationManager.IMPORTANCE_DEFAULT, false,
     );
 
     /** Unique within [ALERT_TAG]: the kind picks the top byte, the key hash the low 24 bits. */
@@ -223,7 +227,7 @@ sealed interface TrayReply {
 }
 
 /** Why an alert was posted; the shell shows it as the notification's short subtext. */
-enum class AlertReason { COMPLETE, ERROR, INTERRUPTED, APPROVAL, QUESTION, BACKGROUND, GROUP }
+enum class AlertReason { COMPLETE, ERROR, INTERRUPTED, APPROVAL, QUESTION, BACKGROUND, GROUP, ROUTINE }
 
 /** What happened to a tray answer; the shell shows it beside the reason and leaves the body alone. */
 enum class AlertNote { NOT_SENT, UNCERTAIN }
@@ -356,7 +360,8 @@ object WebappAlertReducer {
     fun reduce(state: WebappState, input: WebappInput): Pair<WebappState, List<WebappEffect>> {
         val (applied, actions) = apply(state, input)
         val (monitor, monitorEffects) = GatewayMonitorMachine.reconcile(applied.monitor, keepAlive(applied), watchSet(applied),
-            allowRotation = applied.prompts.values.none { it.sending })
+            allowRotation = applied.prompts.values.none { it.sending },
+            profileOf = { stored -> applied.sessions.values.firstOrNull { it.storedId == stored }?.profile })
         val stopped = monitor.phase == MonitorPhase.Idle && applied.monitor.phase != MonitorPhase.Idle
         val reconciled = applied.copy(monitor = monitor).let { if (stopped) it.dropRoutes { route -> route == PromptRoute.Monitor } else it }
         val (focused, focus) = deliverFocus(reconciled)
@@ -465,6 +470,7 @@ object WebappAlertReducer {
                 .let { (next, _) -> oneShot(next, route, event, event.seq) }
             is GatewayEvent.BackgroundCompleted -> oneShot(state, route, event, event.seq)
             is GatewayEvent.GroupMessage -> oneShot(state, route, event, event.seq)
+            is GatewayEvent.RoutineEnded -> oneShot(state, route, event, null)
         }
 
     /** Applies the monitor's attach snapshot: the session's facts and every request still open in it. */
@@ -528,7 +534,7 @@ object WebappAlertReducer {
     private fun trayAnswer(state: WebappState, input: WebappInput.TrayAnswer): Pair<WebappState, List<WebappEffect>> {
         val rpcId = input.target.rpcId
         val prompt = state.prompts[rpcId]?.takeUnless { it.sending || it.answerUncertain } ?: return state.alone()
-        val frame = answerFrame(prompt.request, input.reply) ?: return state.alone()
+        val frame = answerFrame(prompt.request, input.reply, state.sessions[prompt.request.sessionId]?.profile) ?: return state.alone()
         val route = answerRoute(state, prompt)
             ?: return state.copy(prompts = state.prompts + (rpcId to prompt.copy(answerFailed = true))).alone()
         return state.copy(prompts = state.prompts + (rpcId to prompt.copy(sending = true, answerFailed = false, answerUncertain = false))) to
@@ -542,17 +548,17 @@ object WebappAlertReducer {
             ?.let { AnswerRoute.Page(doc, it.sock) }
     }
 
-    private fun answerFrame(request: GatewayEvent.PromptRequest, reply: TrayReply): String? = when (request) {
+    private fun answerFrame(request: GatewayEvent.PromptRequest, reply: TrayReply, profile: String?): String? = when (request) {
         is GatewayEvent.ApprovalRequested -> (reply as? TrayReply.Decide)
             ?.let { GatewayProtocol.choiceFor(it.decision, request.choices) }
-            ?.let { GatewayProtocol.encodeApprovalAnswer(request.rpcId, it) }
+            ?.let { GatewayProtocol.encodeApproval(request, it, profile) }
         is GatewayEvent.ClarifyRequested -> answerable(request)?.let { question ->
             val text = when {
                 reply is TrayReply.Choose && question.offersChoices -> question.choices.getOrNull(reply.index)
                 reply is TrayReply.Reply && !question.offersChoices -> reply.text.trim().take(MAX_REPLY).ifEmpty { null }
                 else -> null
             }
-            text?.let { GatewayProtocol.encodeClarifyAnswer(request.rpcId, question.qid, it) }
+            text?.let { GatewayProtocol.encodeClarify(request, mapOf(question.qid to it), profile) }
         }
     }
 
@@ -590,6 +596,7 @@ object WebappAlertReducer {
             is GatewayEvent.BackgroundCompleted ->
                 Triple(GatewayAlertKind.BACKGROUND_COMPLETE, AlertReason.BACKGROUND, event.text)
             is GatewayEvent.GroupMessage -> Triple(GatewayAlertKind.GROUP_MESSAGE, AlertReason.GROUP, event.text)
+            is GatewayEvent.RoutineEnded -> Triple(GatewayAlertKind.ROUTINE, AlertReason.ROUTINE, event.text)
             else -> return null
         }
         if (state.visible || !state.settings.isEnabled(kind) || state.isShownElsewhere(event.sessionId)) return null
@@ -597,7 +604,11 @@ object WebappAlertReducer {
         // A file it hands over is told by its name, not by where it lies.
         val alert = alert(state, kind, event.sessionId, event.sessionId, reason, detail?.let(AssistantMedia::named), actions = null)
         // A group is no session: who and where come with the message itself.
-        return if (event is GatewayEvent.GroupMessage) alert.copy(title = event.room.takeIf { state.settings.showPreview }, bot = event.bot, author = event.author) else alert
+        return when (event) {
+            is GatewayEvent.GroupMessage -> alert.copy(title = event.room.takeIf { state.settings.showPreview }, bot = event.bot, author = event.author)
+            is GatewayEvent.RoutineEnded -> alert.copy(title = event.name.takeIf { state.settings.showPreview }, bot = event.profile)
+            else -> alert
+        }
     }
 
     private fun promptAlert(state: WebappState, prompt: OpenPrompt): Alert {
@@ -606,7 +617,9 @@ object WebappAlertReducer {
         val result = when (request) {
             is GatewayEvent.ApprovalRequested -> alert(
                 state, GatewayAlertKind.APPROVAL, request.rpcId.json, request.sessionId, AlertReason.APPROVAL,
-                request.command ?: request.description ?: request.toolName, AlertActions.Decide(target),
+                request.command ?: request.description ?: request.toolName,
+                // Without an allowance that ends there is nothing to offer here: the app asks about it.
+                AlertActions.Decide(target).takeIf { GatewayProtocol.choiceFor(Decision.ALLOW, request.choices) != null },
             )
             is GatewayEvent.ClarifyRequested -> alert(
                 state, GatewayAlertKind.CLARIFY, request.rpcId.json, request.sessionId, AlertReason.QUESTION,

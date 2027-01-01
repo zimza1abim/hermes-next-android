@@ -1039,6 +1039,21 @@ class AssistantMachineTest {
     }
 
     @Test
+    fun `an allowance goes as far as was picked, and never further than was offered`() {
+        cutOff()
+        resumed(""","open_requests":[{"id":"q-1","method":"approval","params":{"session_id":"live-1","command":"git push","request_id":"r1","why":"A rule asks","choices":["once","session","deny"]}}]""")
+        val request = state.requests.single() as com.hermeswebui.android.webapp.GatewayEvent.ApprovalRequested
+        assertThat(request.why).isEqualTo("A rule asks")
+        val before = sent.size
+        feed(AssistantInput.Approve(request.rpcId, allow = true, com.hermeswebui.android.webapp.ApprovalChoice.ALWAYS))
+        assertThat(sent).hasSize(before)
+        assertThat(state.requests).containsExactly(request)
+        feed(AssistantInput.Approve(request.rpcId, allow = true, com.hermeswebui.android.webapp.ApprovalChoice.SESSION))
+        assertThat(sent.last().getJSONObject("result").getString("choice")).isEqualTo("session")
+        assertThat(state.requests).isEmpty()
+    }
+
+    @Test
     fun `an approval that waits is still there after a reconnect`() {
         cutOff()
         assertThat(state.requests).isEmpty()

@@ -22,7 +22,20 @@ data class CronJob(
     val profile: String?,
     val lastRun: String? = null,
     val scheduleExpr: String? = null,
-)
+    /** What the bot is told to do. */
+    val task: String? = null,
+    /** Why the last run failed; null when it did not. */
+    val lastError: String? = null,
+    /** It ran as often as it was meant to and does not run again. */
+    val done: Boolean = false,
+    /** Where its result goes, as the server has it: places with commas between them. */
+    val deliver: String? = null,
+) {
+    /** Whether its result is filed in the inbox, where the app finds it. */
+    val filed: Boolean get() = deliver?.split(",")?.any { it.trim() == "inbox" } == true
+    /** Whether the last run came to nothing. A result that could not be handed on is no failure of the run. */
+    val failed: Boolean get() = lastError != null || lastStatus == "error"
+}
 
 /** One execution entry from `GET /api/cron/jobs/{id}/runs`. */
 data class CronRun(
@@ -31,7 +44,10 @@ data class CronRun(
     val preview: String?,
     val startedAt: Double?,
     val active: Boolean,
-)
+) {
+    /** Whether there is a chat of it to open: a script leaves only what it printed, under an id with a colon. */
+    val chat: Boolean get() = ':' !in id && !id.startsWith("run-")
+}
 
 /** Something the server can install: a catalog plugin or a catalog MCP server. */
 data class Installable(
@@ -76,6 +92,10 @@ object HermesAdminProtocol {
                 profile = text(row, "profile") ?: text(row, "profile_name"),
                 lastRun = text(row, "last_run_at"),
                 scheduleExpr = scheduleExpr,
+                task = text(row, "prompt"),
+                lastError = text(row, "last_error"),
+                done = row.opt("state") == "completed",
+                deliver = text(row, "deliver"),
             )
         }
     }
@@ -89,9 +109,6 @@ object HermesAdminProtocol {
     fun cronRunsPath(id: String, profile: String?, limit: Int = 20): String =
         "/api/cron/jobs/${encPath(id)}/runs?limit=${limit.coerceIn(1, 100)}" + scope(profile, '&')
 
-    fun cronScheduleUpdateBody(schedule: String): JSONObject =
-        JSONObject().put("updates", JSONObject().put("schedule", schedule.trim()))
-
     fun cronRuns(reply: Any?): List<CronRun>? {
         val rows = (reply as? JSONObject)?.optJSONArray("runs") ?: reply as? JSONArray ?: return null
         return (0 until rows.length()).mapNotNull { index ->
@@ -102,11 +119,21 @@ object HermesAdminProtocol {
             CronRun(
                 id = id,
                 title = text(row, "title"),
-                preview = text(row, "preview"),
+                // What came of it, where the server filed that; else how its chat begins, which is what the bot was told.
+                preview = result(row) ?: text(row, "preview")?.let(FileRefs::task)?.takeIf { it.isNotBlank() },
                 startedAt = started,
                 active = row.opt("is_active") == true,
             )
         }
+    }
+
+    private fun result(run: JSONObject): String? {
+        val config = when (val value = run.opt("model_config")) {
+            is JSONObject -> value
+            is String -> runCatching { JSONObject(value) }.getOrNull()
+            else -> null
+        }
+        return config?.optJSONObject("cron_inbox")?.let { text(it, "preview") }
     }
 
     /** `/api/dashboard/plugins/catalog`: the curated plugins, with what each one is granted. */
@@ -178,6 +205,7 @@ object HermesAdminProtocol {
 
 /** Reads and changes the menu's lists. Main thread only. */
 class HermesAdmin(context: Context) {
+    private val context = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private val repository = SettingsRepository(context.applicationContext)
     val cron = MutableStateFlow(Listing<CronJob>())
@@ -253,9 +281,18 @@ class HermesAdmin(context: Context) {
     fun refreshCron() = read(cron, "/api/cron/jobs?profile=all", HermesAdminProtocol::cronJobs)
 
     fun setCronPaused(job: CronJob, paused: Boolean) =
-        act(job, if (paused) "pause" else "resume", if (paused) "작업을 멈췄어요" else "작업을 다시 켰어요")
+        act(job, if (paused) "pause" else "resume", if (paused) "루틴을 멈췄어요" else "루틴을 다시 켰어요")
 
-    fun runCron(job: CronJob) = act(job, "trigger", "실행을 요청했어요")
+    /** The server may answer only when the run is over, which can take longer than a request waits. */
+    fun runCron(job: CronJob) = send("POST", HermesAdminProtocol.cronActionPath(job.id, "trigger", job.profile), null) { answer ->
+        notice.value = when {
+            answer.ok -> "실행을 요청했어요"
+            answer.code == 0 -> "요청은 보냈는데 아직 답이 없어요. 잠시 뒤 결과를 확인해 주세요"
+            answer.code == 409 -> "이미 실행 중이에요"
+            else -> "실행하지 못했어요"
+        }
+        refreshCron()
+    }
 
     fun loadCronRuns(job: CronJob) =
         read(cronRuns, HermesAdminProtocol.cronRunsPath(job.id, job.profile, limit = 20), HermesAdminProtocol::cronRuns)
@@ -266,18 +303,48 @@ class HermesAdmin(context: Context) {
 
     fun deleteCron(job: CronJob) {
         call("DELETE", HermesAdminProtocol.cronJobPath(job.id, job.profile)) { reply ->
-            notice.value = if (reply == null) "작업을 지우지 못했어요" else "작업을 지웠어요"
+            notice.value = if (reply == null) "루틴을 지우지 못했어요" else "루틴을 지웠어요"
+            // Nothing is left to be quiet about.
+            if (reply != null) RoutineAlerts.set(context, job.id, job.profile, rings = true)
             refreshCron()
         } ?: run { notice.value = "서버가 설정되지 않았어요" }
     }
 
-    fun updateCronSchedule(job: CronJob, schedule: String) {
-        val trimmed = schedule.trim()
-        if (trimmed.isEmpty()) return
-        call("PUT", HermesAdminProtocol.cronJobPath(job.id, job.profile), HermesAdminProtocol.cronScheduleUpdateBody(trimmed)) { reply ->
-            notice.value = if (reply == null) "일정을 바꾸지 못했어요. 형식을 확인해 주세요" else "일정을 바꿨어요"
+    /** Has [job] tell of its end on this phone, or not. One whose result went elsewhere is filed in the inbox from now on too. */
+    internal fun ring(job: CronJob, rings: Boolean) {
+        if (!rings || job.filed) return RoutineAlerts.set(context, job.id, job.profile, rings)
+        send("PUT", HermesAdminProtocol.cronJobPath(job.id, job.profile), JSONObject().put("updates", JSONObject().put("deliver", RoutineProtocol.filed(job.deliver)))) { answer ->
+            if (answer.ok) RoutineAlerts.set(context, job.id, job.profile, rings = true) else notice.value = "이 루틴은 결과를 앱으로 받을 수 없어요"
             refreshCron()
-        } ?: run { notice.value = "서버가 설정되지 않았어요" }
+        }
+    }
+
+    /**
+     * Makes the routine in [draft], or changes [job] to it. [done] gets null when it is there, else why not.
+     * A request that got no answer may have been carried out, so nobody is told to simply do it again.
+     */
+    internal fun saveRoutine(draft: RoutineDraft, job: CronJob?, done: (String?) -> Unit) {
+        val zone = java.util.TimeZone.getDefault().id
+        val body = if (job == null) RoutineProtocol.createBody(draft, zone) else RoutineProtocol.changeBody(job, draft, zone)
+        fun settled(id: String?, profile: String?, said: String) {
+            if (id != null) RoutineAlerts.set(context, id, profile, draft.rings)
+            notice.value = said
+            done(null)
+            refreshCron()
+        }
+        if (body == null) return settled(job?.id, job?.profile, "저장했어요")
+        send(if (job == null) "POST" else "PUT", if (job == null) RoutineProtocol.createPath(draft.profile) else HermesAdminProtocol.cronJobPath(job.id, job.profile), body) { answer ->
+            val made = (answer.body as? JSONObject)?.let { HermesAdminProtocol.cronJobs(JSONArray().put(it)) }?.firstOrNull()
+            when {
+                answer.ok -> settled(job?.id ?: made?.id, job?.profile ?: made?.profile ?: draft.profile, if (job == null) "루틴을 만들었어요" else "저장했어요")
+                answer.code == 0 -> {
+                    done("서버에서 답이 오지 않았어요. 목록에 생겼는지 먼저 확인해 주세요")
+                    refreshCron()
+                }
+                answer.code == 400 || answer.code == 422 -> done("서버가 받지 않았어요. 언제 할지 다시 확인해 주세요")
+                else -> done("저장하지 못했어요")
+            }
+        }
     }
 
     private fun act(job: CronJob, verb: String, done: String) {

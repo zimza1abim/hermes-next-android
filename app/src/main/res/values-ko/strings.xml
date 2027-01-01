@@ -13,6 +13,8 @@
     <string name="alert_kind_approval_detail">명령을 실행하기 전에 물어봐요. 허용하려면 휴대폰 잠금을 풀어야 해요</string>
     <string name="alert_kind_clarify">봇의 질문</string>
     <string name="alert_kind_clarify_detail">봇이 답을 기다려요. 누르면 앱이 열려요</string>
+    <string name="alert_kind_routine">루틴</string>
+    <string name="alert_kind_routine_detail">앱을 보고 있지 않을 때 루틴이 끝났어요</string>
     <string name="alert_kind_background">백그라운드 작업</string>
     <string name="alert_kind_background_detail">백그라운드 작업이 끝났어요</string>
     <string name="alert_kind_group">그룹 대화</string>
@@ -260,6 +262,7 @@
     <string name="alerts_sound_cd">%1$s 소리와 진동</string>
     <string name="server_delete_cd">%1$s 서버 지우기</string>
     <string name="web_reconnecting">다시 연결하는 중…</string>
+    <string name="dashboard_url_invalid">대시보드 주소는 비워 두거나 http:// 또는 https://로 시작해야 해요</string>
     <string name="server_url_invalid">서버 주소는 http:// 또는 https://로 시작해야 해요</string>
     <string name="server_added_unchecked">확인하지 않고 서버를 추가했어요: %1$s</string>
     <string name="server_added">서버를 추가했어요: %1$s</string>

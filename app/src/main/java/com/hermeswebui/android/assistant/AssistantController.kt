@@ -707,6 +707,8 @@ class AssistantController private constructor(private val context: Context, priv
     }
 
     fun approve(request: com.hermeswebui.android.webapp.RpcId, allow: Boolean) = dispatch(AssistantInput.Approve(request, allow))
+    /** Allows it for as long as [choice] says. */
+    fun allow(request: com.hermeswebui.android.webapp.RpcId, choice: com.hermeswebui.android.webapp.ApprovalChoice) = dispatch(AssistantInput.Approve(request, allow = true, choice))
 
     fun answerClarify(request: com.hermeswebui.android.webapp.RpcId, answers: Map<String, String>) =
         dispatch(AssistantInput.AnswerClarify(request, answers))

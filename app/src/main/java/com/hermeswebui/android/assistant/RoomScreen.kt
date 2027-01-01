@@ -241,7 +241,7 @@ private fun RoomApprovalCard(memberName: String, approval: RoomApprovalAction, o
         (approval.command ?: approval.description ?: approval.toolName)?.let { CommandBox(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(stringResource(R.string.assistant_approval_deny), filled = false, modifier = Modifier.weight(1f)) { onApprove(approval, false) }
-            PillButton(stringResource(R.string.assistant_approval_allow_once), filled = true, modifier = Modifier.weight(1f)) { onApprove(approval, true) }
+            PillButton(stringResource(if (RoomProtocol.allowance(approval.choices) == "session") R.string.approval_allow_session else R.string.assistant_approval_allow_once), filled = true, modifier = Modifier.weight(1f)) { onApprove(approval, true) }
         }
     }
 }

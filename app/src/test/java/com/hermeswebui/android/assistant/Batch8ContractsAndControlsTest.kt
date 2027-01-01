@@ -48,9 +48,6 @@ class Batch8ContractsAndControlsTest {
         assertThat(HermesAdminProtocol.cronJobPath("job-1", null))
             .isEqualTo("/api/cron/jobs/job-1")
 
-        val body = HermesAdminProtocol.cronScheduleUpdateBody("  every 30m  ")
-        assertThat(body.getJSONObject("updates").getString("schedule")).isEqualTo("every 30m")
-
         val runs = HermesAdminProtocol.cronRuns(
             JSONObject(
                 """
@@ -88,8 +85,6 @@ class Batch8ContractsAndControlsTest {
         assertThat(cronRunStatusRes(runs[0])).isEqualTo(R.string.menu_cron_run_status_running)
         assertThat(cronRunStatusRes(runs[1])).isEqualTo(R.string.menu_cron_run_status_failed)
         assertThat(cronRunStatusRes(runs[2])).isEqualTo(R.string.menu_cron_run_status_cancelled)
-        assertThat(formatEpochRunTime(runs[0].startedAt)).isNotNull()
-        assertThat(formatEpochRunTime(null)).isNull()
     }
 
     @Test

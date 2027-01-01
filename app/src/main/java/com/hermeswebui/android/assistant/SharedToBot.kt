@@ -63,8 +63,19 @@ internal object FileRefs {
     /** [prompt] without the files [add] put there: asked again, they are uploaded again. */
     fun strip(prompt: String): String = prompt.replace(atEnd, "")
 
+    /** What a routine's run is told before its task, and what time it is; that is for the model alone. */
+    private const val ROUTINE = "[IMPORTANT: You are running as a scheduled cron job."
+    private val runTime = Regex("^\\[CURRENT RUN TIME: [^\\]]*]\\s*")
+
+    /** A routine's [text] without that: the task as it was written, or nothing when all there is of it is cut off before the task. */
+    fun task(text: String): String {
+        if (!text.startsWith(ROUTINE)) return text
+        return text.substringAfter("]\n\n", "").trimStart().replace(runTime, "")
+    }
+
     /** The question as it was asked, without what the server read for it. */
-    fun typed(text: String): String {
+    fun typed(stored: String): String {
+        val text = task(stored)
         val at = added.find(text)?.range?.first ?: return text
         // Only something referred to can have been read.
         return if (reference.containsMatchIn(text.substring(0, at))) text.substring(0, at).trimEnd() else text

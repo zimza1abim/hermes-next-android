@@ -71,7 +71,7 @@ object GatewayMonitorMachine {
 
     /** Brings the connection to [want], then attaches every session in [watch] not yet attached or refused. */
     fun reconcile(state: MonitorState, want: Boolean, watch: List<String>,
-                  allowRotation: Boolean = true): Pair<MonitorState, List<WebappEffect>> {
+                  allowRotation: Boolean = true, profileOf: (String) -> String? = { null }): Pair<MonitorState, List<WebappEffect>> {
         if (!want) {
             // Showing the app may refresh the sign-in, so the next background run starts afresh.
             return if (state.phase == MonitorPhase.Idle) state.copy(authFailures = 0) to emptyList()
@@ -91,7 +91,7 @@ object GatewayMonitorMachine {
         val missing = watch.filter { it !in live.attached && it !in live.resuming.values && it !in live.refused }
         if (missing.isEmpty()) return state to emptyList()
         val ids = missing.indices.map { state.nextRequestId + it }
-        val sends = missing.zip(ids) { stored, id -> WebappEffect.MonitorSend(state.gen, GatewayProtocol.encodeResume(id, stored)) }
+        val sends = missing.zip(ids) { stored, id -> WebappEffect.MonitorSend(state.gen, GatewayProtocol.encodeResume(id, stored, profileOf(stored))) }
         val next = state.copy(
             phase = live.copy(resuming = live.resuming + ids.zip(missing)),
             nextRequestId = state.nextRequestId + missing.size,
