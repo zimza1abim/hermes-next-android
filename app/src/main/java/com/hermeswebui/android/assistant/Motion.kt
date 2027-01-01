@@ -15,6 +15,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerDefaults
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 
 /**
@@ -86,15 +88,24 @@ internal object Motion {
     fun paging(state: PagerState): TargetedFlingBehavior = PagerDefaults.flingBehavior(state, snapAnimationSpec = glide(1f))
 }
 
-/** Goes to [page] at the app's own pace. */
-internal suspend fun PagerState.glideTo(page: Int, calm: Boolean) = if (calm) scrollToPage(page) else animateScrollToPage(page, animationSpec = Motion.glide())
+/** Goes to [page] at the app's own pace. The pages may become wider or narrower on the way: it still ends at [page] and not beside it. */
+internal suspend fun PagerState.glideTo(page: Int, calm: Boolean) {
+    if (calm) return scrollToPage(page)
+    scroll {
+        updateTargetPage(page)
+        // Pages that are only passed are not built.
+        if (abs(page - currentPage) > 2) updateCurrentPage(if (page > currentPage) page - 1 else page + 1)
+        glideAlong { (page - currentPage - currentPageOffsetFraction) * (layoutInfo.pageSize + layoutInfo.pageSpacing) }
+        updateCurrentPage(page)
+    }
+}
 
 /** Sends the list to its start as one movement that slows down into place, from however far. */
 internal suspend fun LazyListState.glideToStart(calm: Boolean) {
     if (calm) return scrollToItem(0)
     // What is far off is not passed row by row: building all of it on the way would make the way stutter.
     if (firstVisibleItemIndex > FAR) scrollToItem(FAR)
-    glideAlong { -toStart() }
+    scroll { glideAlong { -toStart() } }
 }
 
 /** Sends the list to its end. A last item taller than the view stops at its beginning when [reading] starts there. */
@@ -103,7 +114,7 @@ internal suspend fun LazyListState.glideToEnd(calm: Boolean, reading: Boolean = 
     if (last < 0) return
     if (calm) return scrollToItem(last, if (reading) 0 else Int.MAX_VALUE / 2)
     if (last - (layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: last) > FAR) scrollToItem(last - FAR)
-    glideAlong { toEnd(reading) }
+    scroll { glideAlong { toEnd(reading) } }
 }
 
 /** More items than this are not worth passing one by one. */
@@ -116,16 +127,16 @@ private fun stiffness(response: Float): Float = (2 * PI / response).let { (it * 
 
 /**
  * What is left of a way of [left] at [now], when that much was left at [before]; both in seconds since a glide set
- * off. The length of the way is only guessed until the end of the list is in sight, so it is asked for anew
- * with every frame and a better guess bends the movement instead of breaking it.
+ * off. The length of a way can change under way, for a list is only guessed until its end is in sight, so it is
+ * asked for anew with every frame and a better answer bends the movement instead of breaking it.
  */
 internal fun glideLeft(left: Float, before: Float, now: Float): Float {
     val w = (2 * PI / GLIDE_S).toFloat()
     return left * (1 + w * now) / (1 + w * before) * exp(-w * (now - before))
 }
 
-/** Scrolls until [left], signed towards the list's end, is used up. A touch takes over at any time. */
-private suspend fun LazyListState.glideAlong(left: LazyListState.() -> Float) = scroll {
+/** Scrolls until [left], signed towards the end, is used up. A touch takes over at any time. */
+private suspend fun ScrollScope.glideAlong(left: () -> Float) {
     val start = withFrameNanos { it }
     var before = 0f
     while (true) {

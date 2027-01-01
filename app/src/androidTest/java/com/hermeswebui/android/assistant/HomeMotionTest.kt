@@ -14,6 +14,7 @@ import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.hermeswebui.android.R
+import kotlin.math.abs
 import org.junit.Rule
 import org.junit.Test
 
@@ -90,5 +91,26 @@ class HomeMotionTest {
         compose.waitForIdle()
         assertThat(chats.tabs).containsExactly("sol", ChatsView.ALL).inOrder()
         assertThat(shows("가짜 대화 0") && shows("가짜 대화 1")).isTrue()
+    }
+
+    /** The list grows into the conversation's room while it goes there: it used to stop short by just that much, between two pages. */
+    @Test
+    fun fromABotBesideAConversationTheWholeListComesInWhole() {
+        show()
+        // A row built ahead has no place yet, and bounds are cut at the screen's edge.
+        val place = { compose.onAllNodesWithText("가짜 대화 0").fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }.minOf { it.positionInRoot.x } }
+        button(R.string.chat_action_home).performClick()
+        compose.waitForIdle()
+        val whole = place()
+        compose.onNodeWithText("솔").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("가짜 대화 4").performClick()
+        compose.waitForIdle()
+        compose.runOnUiThread { chats.pane = Pane.LIST }
+        compose.waitForIdle()
+        button(R.string.chat_action_home).performClick()
+        compose.waitForIdle()
+        assertThat(abs(place() - whole)).isLessThan(1f)
+        assertThat(chats.tabs.last()).isEqualTo(ChatsView.ALL)
     }
 }
