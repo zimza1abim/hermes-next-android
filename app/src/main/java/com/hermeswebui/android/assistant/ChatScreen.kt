@@ -70,10 +70,7 @@ import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
@@ -411,11 +408,11 @@ private fun ListPane(
     val backdrop = rememberBackdrop()
     // Counts the ways home; each one brings the whole list to its top.
     var home by remember { mutableIntStateOf(0) }
+    val goHome = { home++; chats.onHome() }
     val calm = LocalCalmMotion.current
     Column(Modifier.fillMaxSize().backdropSource(backdrop).background(Ink.Backdrop).statusBarsPadding().imePadding()) {
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
-    var showBotSheet by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
     if (newGroup) NewGroupSheet(view.groupable, { view.avatars[view.avatarKey(it)] }, onDismiss = { newGroup = false }) { name, picked ->
         newGroup = false
@@ -449,10 +446,9 @@ private fun ListPane(
     } else {
         // As high as the titles of the dock's other pages, so the menu stays where it is from one to the next.
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 10.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppMark(Modifier.weight(1f).padding(end = 8.dp))
+            AppMark(goHome, Modifier.weight(1f).padding(end = 8.dp))
             HeadActions(dock.onMenu, Modifier.trailing()) {
                 HeadAction(Icons.Rounded.Search, stringResource(R.string.chat_action_search)) { searching = true }
-                if (bots.isNotEmpty()) HeadAction(Icons.Rounded.FilterList, stringResource(R.string.chat_action_pick_bot)) { showBotSheet = true }
                 // With one bot alone there is nothing to choose.
                 if (bots.isEmpty()) HeadAction(Icons.Rounded.Add, stringResource(R.string.chat_action_new), chats.onNew) else Box {
                     var adding by remember { mutableStateOf(false) }
@@ -527,21 +523,6 @@ private fun ListPane(
             onPick = { tab -> if (tab == activeTab) showAll() else tabs.indexOf(tab).takeIf { it >= 0 }?.let { scope.launch { pager.glideTo(it, calm) } } },
         )
     }
-    if (showBotSheet) {
-        BotPickerSheet(
-            bots = if (view.botOrder.isEmpty()) sortBotsByRecentActivity(bots, view.chats) else order.mapNotNull { name -> bots.firstOrNull { it.name == name } },
-            chats = view.chats,
-            selected = activeTab,
-            avatar = { name -> view.avatars[view.avatarKey(name)] },
-            onDismiss = { showBotSheet = false },
-            onNewGroup = if (view.groupable.size < RoomProtocol.SIZE.first) null else ({ showBotSheet = false; newGroup = true }),
-            onSelect = { name ->
-                showBotSheet = false
-                val target = tabs.indexOf(name)
-                if (target >= 0) scope.launch { pager.glideTo(target, calm) }
-            },
-        )
-    }
     Box(Modifier.padding(horizontal = 14.dp).padding(top = 8.dp)) { Banner(state.link, actions, ground = Ink.Raised) }
     Notice(view.notice, chats.onNoticeShown)
 
@@ -581,14 +562,14 @@ private fun ListPane(
     HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), flingBehavior = Motion.paging(pager), key = { tabs.getOrNull(it) ?: "" }) { page ->
         val tab = tabs.getOrNull(page)
         listStateHolder.SaveableStateProvider("tab-${tab ?: "main"}") {
-            ChatList(tab, state.profiles, view, own, needle, openId, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onWaiting = chats.onWaiting, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
+            ChatList(tab, state.profiles, view, own, needle, openId, home, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onWaiting = chats.onWaiting, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
         }
     }
 }
     // The keyboard lies over it, and uncovers it as it goes.
     AnimatedVisibility(!WindowInsets.isImeVisible, Modifier.align(Alignment.BottomCenter), enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
         // Already at the chats, their place in the dock leads home: the whole list, from its top.
-        val here = DockModel(dock.news, { tab -> if (tab == DockTab.CHATS) { home++; chats.onHome() } else dock.onTab(tab) }, dock.onVoice, dock.onMenu)
+        val here = DockModel(dock.news, { tab -> if (tab == DockTab.CHATS) goHome() else dock.onTab(tab) }, dock.onVoice, dock.onMenu)
         CompositionLocalProvider(LocalBackdrop provides backdrop) { Dock(DockTab.CHATS, here) }
     }
 }
@@ -874,6 +855,8 @@ private fun ChatList(
     own: String?,
     needle: String,
     openId: String?,
+    /** Another number each time the user went home: what was opened out in the list is as it was at first. */
+    home: Int,
     onAct: (ChatRow) -> Unit,
     onOpen: (ChatRow) -> Unit,
     onNew: () -> Unit,
@@ -908,7 +891,7 @@ private fun ChatList(
     val sections = remember(rows, tab, strings) { if (tab == ChatsView.ALL) recentSections(rows, strings) else chatSections(rows, tab, strings) }
     // The parts folded away, by name; a search opens them all.
     var folded by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var everyGroup by rememberSaveable { mutableStateOf(false) }
+    var everyGroup by rememberSaveable(home) { mutableStateOf(false) }
     when {
         rows.isEmpty() && view.loading -> Box(Modifier.trailing(0.5f).fillMaxSize().padding(top = 48.dp), contentAlignment = Alignment.TopCenter) { LoadingIndicator() }
         rows.isEmpty() && needle.isEmpty() -> Box(Modifier.trailing(0.5f)) {
@@ -1071,16 +1054,6 @@ private fun platformLabel(source: String, strings: StringResolver): String = whe
     else -> source.replaceFirstChar { it.uppercase() }
 }
 
-internal const val BOT_SHEET_SEARCH_THRESHOLD = 8
-
-internal fun shouldShowBotSheetSearch(botCount: Int): Boolean = botCount >= BOT_SHEET_SEARCH_THRESHOLD
-
-internal fun botChatCount(bot: ProfileRow, chats: List<ChatRow>): Int {
-    val matching = chats.filter { it.profile == bot.name }
-    val standing = bot.chat?.takeIf { s -> matching.none { it.id == s.id && it.profile == s.profile } }
-    return matching.size + if (standing != null) 1 else 0
-}
-
 internal fun sortBotsByRecentActivity(bots: List<ProfileRow>, chats: List<ChatRow>): List<ProfileRow> {
     val latestByBot = bots.associate { bot ->
         val matching = chats.filter { it.profile == bot.name }
@@ -1095,46 +1068,6 @@ internal fun sortBotsByRecentActivity(bots: List<ProfileRow>, chats: List<ChatRo
     ).map { it.value }
 }
 
-@Composable
-private fun BotPickerSheet(
-    bots: List<ProfileRow>,
-    chats: List<ChatRow>,
-    selected: String?,
-    avatar: (String) -> ImageBitmap?,
-    onDismiss: () -> Unit,
-    onNewGroup: (() -> Unit)?,
-    onSelect: (String) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    val filtered = remember(bots, query) {
-        val needle = query.trim()
-        if (needle.isEmpty()) bots else bots.filter { it.title.contains(needle, ignoreCase = true) || it.name.contains(needle, ignoreCase = true) }
-    }
-    InkSheet(onDismiss) {
-        Text(stringResource(R.string.chat_bots_all), style = InkType.Title, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
-        if (shouldShowBotSheetSearch(bots.size)) {
-            SearchField(query, { query = it }, stringResource(R.string.chat_bot_search_hint), Modifier.padding(bottom = 12.dp))
-        }
-        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
-            if (query.isBlank()) item(key = "every-chat") {
-                BotPick(stringResource(R.string.chat_pick_all), null, selected == ChatsView.ALL, onClick = { onSelect(ChatsView.ALL) }) {
-                    Box(Modifier.size(46.dp).clip(CircleShape).background(Ink.Fill), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Forum, null, tint = Ink.Text, modifier = Modifier.size(22.dp)) }
-                }
-            }
-            if (query.isBlank() && onNewGroup != null) item(key = "new-group") {
-                BotPick(stringResource(R.string.chat_new_group), null, selected = false, onClick = onNewGroup) {
-                    Box(Modifier.size(46.dp).clip(CircleShape).background(Ink.Fill), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.GroupAdd, null, tint = Ink.Text, modifier = Modifier.size(22.dp)) }
-                }
-            }
-            items(filtered, key = { it.name }) { bot ->
-                val count = remember(bot, chats) { botChatCount(bot, chats) }
-                BotPick(bot.title, count, bot.name == selected, onClick = { onSelect(bot.name) }) { BotAvatar(avatar(bot.name), 46.dp, seed = bot.name) }
-            }
-        }
-        Text(stringResource(R.string.chat_bots_arrange_hint), style = InkType.Meta, modifier = Modifier.padding(start = 4.dp, top = 12.dp))
-    }
-}
-
 /** Something was shared from another app: which bot is it for? */
 @Composable
 internal fun ShareSheet(what: String, bots: List<ProfileRow>, avatar: (String) -> ImageBitmap?, onDismiss: () -> Unit, onKeep: (() -> Unit)? = null, onPick: (ProfileRow) -> Unit) {
@@ -1146,7 +1079,7 @@ internal fun ShareSheet(what: String, bots: List<ProfileRow>, avatar: (String) -
         if (bots.isEmpty()) Text(stringResource(R.string.share_no_bots), style = InkType.Body, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 16.dp))
         LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
             items(bots, key = { it.name }) { bot ->
-                BotPick(bot.title, null, selected = false, role = Role.Button, onClick = { onPick(bot) }) { BotAvatar(avatar(bot.name), 46.dp, seed = bot.name.takeUnless { bot.own }) }
+                BotPick(bot.title, selected = false, role = Role.Button, onClick = { onPick(bot) }) { BotAvatar(avatar(bot.name), 46.dp, seed = bot.name.takeUnless { bot.own }) }
             }
         }
     }
@@ -1176,7 +1109,7 @@ private fun NewGroupSheet(bots: List<ProfileRow>, avatar: (String) -> ImageBitma
         LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
             items(bots, key = { it.name }) { bot ->
                 val chosen = bot in picked
-                BotPick(bot.title, null, chosen, role = Role.Checkbox, onClick = {
+                BotPick(bot.title, chosen, role = Role.Checkbox, onClick = {
                     if (chosen) picked = picked - bot else if (picked.size < RoomProtocol.SIZE.last) picked = picked + bot
                 }) { BotAvatar(avatar(bot.name), 46.dp, seed = bot.name.takeUnless { bot.own }) }
             }
@@ -1188,7 +1121,7 @@ private fun NewGroupSheet(bots: List<ProfileRow>, avatar: (String) -> ImageBitma
 }
 
 @Composable
-private fun BotPick(title: String, count: Int?, selected: Boolean, onClick: () -> Unit, role: Role = Role.RadioButton, face: @Composable () -> Unit) {
+private fun BotPick(title: String, selected: Boolean, onClick: () -> Unit, role: Role = Role.RadioButton, face: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(BlockShape)
             .background(if (selected) Ink.Fill else Color.Transparent)
@@ -1198,7 +1131,6 @@ private fun BotPick(title: String, count: Int?, selected: Boolean, onClick: () -
     ) {
         face()
         Text(title, style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 14.dp).weight(1f))
-        if (count != null) Text("$count", style = InkType.Label, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
         if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.chat_selected), tint = Ink.Text, modifier = Modifier.padding(start = 10.dp).size(20.dp))
     }
 }

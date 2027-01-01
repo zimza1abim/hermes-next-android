@@ -94,6 +94,20 @@ class HomeMotionTest {
         assertThat(shows("가짜 대화 0") && shows("가짜 대화 1")).isTrue()
     }
 
+    @Test
+    fun theMarkLeadsToTheWholeListWithoutTheConversation() {
+        show()
+        compose.onNodeWithText("솔").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { swipeUp(durationMillis = 120) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(APP_MARK).performClick()
+        compose.waitForIdle()
+        assertThat(chats.peek).isFalse()
+        assertThat(chats.tabs.last()).isEqualTo(ChatsView.ALL)
+        assertThat(shows("가짜 대화 0") && shows("가짜 대화 1")).isTrue()
+    }
+
     /** The list grows into the conversation's room while it goes there: it used to stop short by just that much, between two pages. */
     @Test
     fun fromABotBesideAConversationTheWholeListComesInWhole() {

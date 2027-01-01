@@ -5,13 +5,12 @@
     <!-- Native Chat Screen (ChatScreen.kt) -->
     <string name="chat_action_voice_start">음성 대화 시작</string>
     <string name="chat_action_new">새 대화</string>
+    <string name="chat_go_home">처음 화면으로</string>
     <string name="chat_action_add">새로 만들기</string>
     <string name="model_count">%1$d개</string>
     <string name="model_in_use">지금 쓰는 모델 · %1$s</string>
     <string name="chat_action_search">대화 검색</string>
     <string name="chat_action_more">더 보기</string>
-    <string name="chat_action_pick_bot">봇 고르기</string>
-    <string name="chat_pick_all">모든 대화</string>
     <string name="chat_resume_cd">%1$s 대화로 돌아가기</string>
     <string name="chat_section_pinned">고정됨</string>
     <string name="chat_section_recent">최근</string>
@@ -21,8 +20,6 @@
     <string name="chat_stamp_yesterday">어제 %1$s</string>
     <string name="chat_stamp_date">%1$s %2$s</string>
     <string name="chat_action_show_all">전체 보기</string>
-    <string name="chat_bots_all">모든 봇</string>
-    <string name="chat_bots_arrange_hint">위쪽 봇을 꾹 누르면 메뉴가 떠요. 누른 채 옆으로 움직이면 순서를 바꿀 수 있어요</string>
     <string name="chat_bot_move_earlier">앞으로 옮기기</string>
     <string name="chat_bot_move_later">뒤로 옮기기</string>
     <string name="chat_groups_more">모두 보기</string>
@@ -51,7 +48,6 @@
     <string name="chat_sheet_delete">삭제</string>
     <string name="chat_action_cancel">취소</string>
     <string name="chat_rename_confirm">바꾸기</string>
-    <string name="chat_bot_search_hint">봇 검색</string>
     <string name="chat_selected">선택됨</string>
     <string name="chat_row_long_click_label">이름 변경·보관·삭제</string>
     <string name="chat_row_long_click_group_label">이름 변경·고정</string>

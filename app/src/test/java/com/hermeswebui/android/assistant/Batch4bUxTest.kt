@@ -192,14 +192,7 @@ class Batch4bUxTest {
     }
 
     @Test
-    fun `the bot sheet offers a search once there are many bots`() {
-        assertFalse(shouldShowBotSheetSearch(5))
-        assertFalse(shouldShowBotSheetSearch(7))
-        assertTrue(shouldShowBotSheetSearch(8))
-    }
-
-    @Test
-    fun `sortBotsByRecentActivity orders by latest chat and counts standing chat once`() {
+    fun `sortBotsByRecentActivity orders by latest chat`() {
         val standingB = ChatRow(id = "s-b", title = "Bot B", preview = null, lastActiveAt = 300.0, profile = "b", defaultProfile = false, kind = ChatKind.BOT)
         val botA = ProfileRow(name = "a", title = "Alpha")
         val botB = ProfileRow(name = "b", title = "Beta", chat = standingB)
@@ -216,10 +209,6 @@ class Batch4bUxTest {
 
         val sorted = sortBotsByRecentActivity(listOf(botA, botB, botC, botD), chats)
         assertEquals(listOf("c", "b", "a", "d"), sorted.map { it.name })
-        assertEquals(1, botChatCount(botA, chats))
-        assertEquals(2, botChatCount(botB, chats))
-        assertEquals(1, botChatCount(botC, chats))
-        assertEquals(0, botChatCount(botD, chats))
     }
 
     @Test
