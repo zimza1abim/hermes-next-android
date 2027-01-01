@@ -83,6 +83,9 @@ class LimitsTest {
         assertThat(rows.getJSONObject(2).toString()).isEqualTo(JSONObject("""{"provider":"openai-codex","model":"c"}""").toString())
         assertThat(SpareModel.read(JSONObject("{}"))).isEmpty()
         assertThat(SpareModel.read(null)).isNull()
+        assertThat(SpareModel.read(JSONObject("""{"fallback_providers":{"provider":"a","model":"b"}}"""))).isNull()
+        assertThat(SpareModel.same(spares, SpareModel.read(JSONObject("""{"fallback_providers":[{"key_env":"K","model":"a","base_url":"http://127.0.0.1:1/v1","provider":"custom"},{"model":"b","provider":"gemini"}]}"""))!!)).isTrue()
+        assertThat(SpareModel.same(spares, moved(spares, 0, 1))).isFalse()
         assertThat(SpareModel.read(JSONObject("""{"fallback_providers":["odd"]}"""))).isNull()
     }
 }

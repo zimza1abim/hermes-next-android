@@ -77,7 +77,7 @@ class RoomController private constructor(private val context: Context) {
     /** The open room's unsent text. */
     val draft = MutableStateFlow("")
     /** The files that go with it. */
-    internal val uploads = RoomUploads(::ask)
+    internal val uploads = RoomUploads { method, params, done -> ask(method, params, UPLOAD_TIMEOUT_MS, done) }
 
     private val reader = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var gen = 0
@@ -256,9 +256,11 @@ class RoomController private constructor(private val context: Context) {
      * One call that has nothing to do with rooms, on this socket. [done] runs once: with the answer, or with
      * null when none came, which does not say whether the server did what was asked.
      */
-    fun ask(method: String, params: org.json.JSONObject, done: (AssistantFrame.Reply?) -> Unit) {
+    fun ask(method: String, params: org.json.JSONObject, done: (AssistantFrame.Reply?) -> Unit) = ask(method, params, SEND_TIMEOUT_MS, done)
+
+    private fun ask(method: String, params: org.json.JSONObject, patience: Long, done: (AssistantFrame.Reply?) -> Unit) {
         val ask = Ask({ id -> AssistantProtocol.request(id, method, params) }, done)
-        handler.postDelayed({ answer(ask, null) }, SEND_TIMEOUT_MS)
+        handler.postDelayed({ answer(ask, null) }, patience)
         when (_state.value.link) {
             AssistantLink.Ready -> put(ask)
             // Nothing would ever come over this link again by itself. Somebody wants something now, so it is tried
@@ -800,6 +802,9 @@ class RoomController private constructor(private val context: Context) {
         internal const val LOG_POLL_MS = 2_000L
         internal const val BACKSTOP_POLL_MS = 15_000L
         internal const val SEND_TIMEOUT_MS = 45_000L
+
+        /** A file of the largest size over a slow mobile connection. */
+        internal const val UPLOAD_TIMEOUT_MS = 180_000L
         private const val MAX_ROOMS = 500
         private const val MAX_MESSAGES = 1_000
 

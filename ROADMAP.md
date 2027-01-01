@@ -98,3 +98,6 @@ Nothing open.
 | UX-041 | 2027-01-01 | Group chats | Photos and files can be sent to a group, up to eight with a message. |
 | BUG-100 | 2027-01-01 | Alerts | An answer of another bot that was over between two looks at its chats raised no alert. |
 | BUG-101 | 2027-01-01 | Alerts | A routine that ended could be told twice, and was told with its alerts off or when it had nothing to say: the chat of its run raised an alert of its own. |
+| UX-042 | 2027-01-01 | Bots | A picture for a bot is fitted before it is used: larger, smaller and moved inside the circle. |
+| BUG-102 | 2027-01-01 | Native chats | After a start the groups came in above the first row, out of sight, until the list was moved. |
+| BUG-103 | 2027-01-01 | Native chats | A chat begun on another device did not show while the list stayed open. |

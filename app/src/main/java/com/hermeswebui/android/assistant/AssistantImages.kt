@@ -83,23 +83,20 @@ internal object AssistantImages {
         return bitmap.asImageBitmap()
     }
 
-    /** The middle square of a photo as a small JPEG in Base64, for a bot's picture. */
-    fun avatar(context: Context, uri: Uri): String {
-        val whole = decode(context, uri, MAX_SIDE)
-        val side = minOf(whole.width, whole.height)
+    /** A picture to choose a bot's face from, see [PictureCropPage]. */
+    fun picture(context: Context, uri: Uri): Bitmap = decode(context, uri, MAX_SIDE)
+
+    /** The part [crop] of [whole] as a bot's picture, in Base64. */
+    fun avatar(whole: Bitmap, crop: Crop = Crop(whole.width, whole.height)): String {
         // Drawn at once from the whole picture into the small one, with nothing large in between.
-        val small = minOf(side, AVATAR_SIDE)
+        val small = crop.side.toInt().coerceIn(1, AVATAR_SIDE)
         val flat = Bitmap.createBitmap(small, small, Bitmap.Config.ARGB_8888)
-        try {
-            val left = (whole.width - side) / 2
-            val top = (whole.height - side) / 2
-            android.graphics.Canvas(flat).apply {
-                // A see-through picture would turn black in a JPEG.
-                drawColor(android.graphics.Color.WHITE)
-                drawBitmap(whole, android.graphics.Rect(left, top, left + side, top + side), android.graphics.Rect(0, 0, small, small), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-            }
-        } finally {
-            whole.recycle()
+        val scale = small / crop.side
+        android.graphics.Canvas(flat).apply {
+            // A see-through picture would turn black in a JPEG.
+            drawColor(android.graphics.Color.WHITE)
+            val matrix = android.graphics.Matrix().apply { setTranslate(-crop.left, -crop.top); postScale(scale, scale) }
+            drawBitmap(whole, matrix, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
         }
         val out = ByteArrayOutputStream()
         flat.compress(Bitmap.CompressFormat.JPEG, 90, out)

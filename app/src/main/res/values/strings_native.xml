@@ -242,6 +242,14 @@
     <string name="room_attach_sending">올리는 중</string>
     <string name="room_attach_failed">올리지 못했어요</string>
     <string name="room_attach_remove">%1$s 빼기</string>
+    <string name="crop_title">사진 맞추기</string>
+    <string name="crop_hint">두 손가락으로 크기를 바꾸고, 끌어서 옮겨요</string>
+    <string name="crop_view">동그라미 안에 보이는 부분이 봇 사진이 돼요</string>
+    <string name="crop_size">사진 크기</string>
+    <string name="crop_smaller">작게</string>
+    <string name="crop_larger">크게</string>
+    <string name="crop_cancel">취소</string>
+    <string name="crop_done">이대로 쓰기</string>
     <!-- Limits and spare models (BotPages.kt) -->
     <string name="limits_title">남은 한도</string>
     <string name="limits_left">%1$d%% 남음</string>

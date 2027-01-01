@@ -28,9 +28,16 @@ internal class RoomUploads(private val ask: (String, JSONObject, (AssistantFrame
     val files = MutableStateFlow<List<RoomUpload>>(emptyList())
     private var room: RoomRow? = null
 
+    /** What was picked and waits for the one before it: all at once would be more than the connection holds, and it would close. */
+    private val waiting = LinkedHashMap<String, RoomFileBytes>()
+    private var sending: String? = null
+
     /** Another room, or none: what was picked was meant for the one before. */
     fun of(next: RoomRow?) {
-        if (next?.id != room?.id) files.value = emptyList()
+        if (next?.id != room?.id) {
+            files.value = emptyList()
+            waiting.clear()
+        }
         room = next
     }
 
@@ -40,14 +47,29 @@ internal class RoomUploads(private val ask: (String, JSONObject, (AssistantFrame
         if (files.value.size >= MOST) return "한 번에 ${MOST}개까지 보낼 수 있어요"
         if (files.value.sumOf { it.size } + file.size > ALL_BYTES) return "한 번에 보내기에는 너무 커요"
         files.value = files.value + RoomUpload(id, file.name, file.thumbnail, file.size)
-        ask("groups.attachment.upload", RoomProtocol.upload(into.id, id, file, into.profile)) { reply ->
-            val manifest = reply?.takeIf { it.ok }?.result?.let(RoomProtocol::manifest)
-            files.value = files.value.map { if (it.id == id) it.copy(manifest = manifest, failed = manifest == null) else it }
-        }
+        waiting[id] = file
+        next()
         return null
     }
 
-    fun remove(id: String) { files.value = files.value.filterNot { it.id == id } }
+    private fun next() {
+        if (sending != null) return
+        val into = room ?: return
+        val (id, file) = waiting.entries.firstOrNull() ?: return
+        waiting -= id
+        sending = id
+        ask("groups.attachment.upload", RoomProtocol.upload(into.id, id, file, into.profile)) { reply ->
+            val manifest = reply?.takeIf { it.ok }?.result?.let(RoomProtocol::manifest)
+            files.value = files.value.map { if (it.id == id) it.copy(manifest = manifest, failed = manifest == null) else it }
+            sending = null
+            next()
+        }
+    }
+
+    fun remove(id: String) {
+        waiting -= id
+        files.value = files.value.filterNot { it.id == id }
+    }
 
     /** Whether the message can go: nothing is still on its way, and nothing failed to get there. */
     val settled: Boolean get() = files.value.all { it.ready }

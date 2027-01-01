@@ -16,12 +16,12 @@ import org.junit.Test
 class BotPictureTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun avatar(width: Int, height: Int, draw: Canvas.() -> Unit): Bitmap {
+    private fun avatar(width: Int, height: Int, crop: (Crop) -> Crop = { it }, draw: Canvas.() -> Unit): Bitmap {
         val file = File(context.cacheDir, "made-up-picture.png")
         try {
             val picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { Canvas(this).draw() }
             file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            return Base64.decode(AssistantImages.avatar(context, Uri.fromFile(file)), Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            return Base64.decode(AssistantImages.picture(context, Uri.fromFile(file)).let { AssistantImages.avatar(it, crop(Crop(it.width, it.height))) }, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         } finally {
             file.delete()
         }
@@ -39,6 +39,21 @@ class BotPictureTest {
         assertThat(made.width).isEqualTo(made.height)
         assertThat(made.width).isLessThan(900)
         listOf(4 to 4, made.width / 2 to made.height / 2, made.width - 5 to made.height - 5).forEach { (x, y) -> assertThat(near(made.getPixel(x, y), Color.BLUE)).isTrue() }
+    }
+
+    @Test
+    fun whatWasChosenIsWhatIsTaken() {
+        // The right end, which is red, close up; and all of it with white above and below.
+        val draw: Canvas.() -> Unit = {
+            drawColor(Color.BLUE)
+            drawRect(900f, 0f, 1_200f, 600f, Paint().apply { color = Color.RED })
+        }
+        val near = avatar(1_200, 600, { it.zoomed(4f).moved(-9f, 0f) }, draw)
+        listOf(4 to 4, near.width / 2 to near.height / 2, near.width - 5 to near.height - 5).forEach { (x, y) -> assertThat(near(near.getPixel(x, y), Color.RED)).isTrue() }
+        val all = avatar(1_200, 600, { it.zoomed(0.01f) }, draw)
+        assertThat(near(all.getPixel(all.width / 2, 4), Color.WHITE)).isTrue()
+        assertThat(near(all.getPixel(all.width / 2, all.height / 2), Color.BLUE)).isTrue()
+        assertThat(near(all.getPixel((all.width * 0.8f).toInt(), all.height / 2), Color.RED)).isTrue()
     }
 
     @Test

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Modifier
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
@@ -58,13 +59,24 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         val profile = bots.view.value.profile
         if (uri == null || profile.isEmpty()) return@registerForActivityResult
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val picture = runCatching { AssistantImages.avatar(applicationContext, uri) }.getOrNull()
+            val picture = runCatching { AssistantImages.picture(applicationContext, uri) }.getOrNull()
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 when {
                     picture == null -> android.widget.Toast.makeText(applicationContext, "사진을 읽지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
-                    profile == bots.view.value.profile -> bots.setPicture(picture)
+                    profile == bots.view.value.profile -> cropping.value = profile to picture
                 }
             }
+        }
+    }
+
+    /** The picture that was picked for a bot, by its profile, while the user chooses what of it is shown. */
+    private val cropping = mutableStateOf<Pair<String, android.graphics.Bitmap>?>(null)
+
+    private fun cropped(profile: String, picture: android.graphics.Bitmap, crop: Crop) {
+        cropping.value = null
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val made = AssistantImages.avatar(picture, crop)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (profile == bots.view.value.profile) bots.setPicture(made) }
         }
     }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -184,7 +196,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val roomFiles by rooms.uploads.files.collectAsState()
             val roomModel = remember(roomState, roomDraft, roomFiles) { RoomScreenModel(roomState, roomDraft, roomActions, roomFiles) }
             Box {
-                ChatScreen(
+                // While a picture is fitted nothing behind it is read out.
+                Box(if (cropping.value != null) Modifier.clearAndSetSemantics { } else Modifier) { ChatScreen(
                 state = state,
                 draft = draft,
                 mode = mode,
@@ -208,7 +221,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 discoverActions = discoverActions,
                 later = later.value,
                 onLater = { later.value = it },
-                )
+                ) }
+                cropping.value?.let { (profile, picture) -> PictureCropPage(picture, onCancel = { cropping.value = null }) { cropped(profile, picture, it) } }
                 shared.value?.let { share ->
                     ChatTheme {
                         ShareSheet(
@@ -568,7 +582,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private fun currentPaneIsChat() = pane.value == Pane.CHAT
 
     private var waitingFrom: String? = null
-    private val waiting by lazy { WaitingChats(rooms::ask) }
+    private val waiting by lazy { WaitingChats(rooms::ask) { if (!controller.chatsLoading.value) controller.refreshChats() } }
 
     private val inbox by lazy { RoutineInbox(rooms::ask) }
 

@@ -36,6 +36,21 @@ class RoomUploadsTest {
     }
 
     @Test
+    fun `files go up one after another`() {
+        uploads.of(room)
+        listOf("u1", "u2", "u3").forEach { uploads.add(it, file("$it.pdf")) }
+        assertThat(calls.map { it.first.getString("upload_id") }).containsExactly("u1")
+        uploads.remove("u2")
+        calls[0].second(AssistantFrame.Reply(1, result = JSONObject(receipt)))
+        assertThat(calls.map { it.first.getString("upload_id") }).containsExactly("u1", "u3").inOrder()
+        // One that did not get there holds up no other.
+        uploads.add("u4", file())
+        calls[1].second(null)
+        assertThat(calls.last().first.getString("upload_id")).isEqualTo("u4")
+        assertThat(uploads.files.value.map { it.failed }).containsExactly(false, true, false).inOrder()
+    }
+
+    @Test
     fun `too many, too much and the files of another group stay behind`() {
         assertThat(uploads.add("u", file())).isNotNull()
         uploads.of(room)

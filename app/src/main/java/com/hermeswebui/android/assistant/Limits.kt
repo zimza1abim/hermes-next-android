@@ -127,13 +127,21 @@ internal data class SpareModel(val provider: String, val model: String, val entr
         /** From `/api/config` as it is saved; null when it could not be read. */
         fun read(config: Any?): List<SpareModel>? {
             val saved = config as? JSONObject ?: return null
-            val rows = saved.optJSONArray("fallback_providers") ?: return emptyList()
+            if (saved.isNull("fallback_providers")) return emptyList()
+            // An older form this app would overwrite is left alone.
+            val rows = saved.optJSONArray("fallback_providers") ?: return null
             return (0 until rows.length()).map { index ->
                 val row = rows.optJSONObject(index) ?: return null
                 // A row this app does not understand must not be lost when the order is written back.
                 SpareModel((row.opt("provider") as? String).orEmpty(), (row.opt("model") as? String).orEmpty(), row.toString())
             }
         }
+
+        /** Whether both are the same rows in the same order, whatever the order of the fields in them. */
+        fun same(one: List<SpareModel>, other: List<SpareModel>): Boolean =
+            one.size == other.size && one.zip(other).all { (a, b) -> fields(a) == fields(b) }
+
+        private fun fields(spare: SpareModel) = JSONObject(spare.entry).let { row -> row.keys().asSequence().associateWith { row.get(it).toString() } }
 
         fun write(spares: List<SpareModel>): JSONObject = JSONObject().put("config", JSONObject().put("fallback_providers", JSONArray(spares.map { JSONObject(it.entry) })))
     }

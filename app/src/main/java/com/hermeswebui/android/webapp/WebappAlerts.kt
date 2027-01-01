@@ -356,7 +356,7 @@ object WebappAlertReducer {
     const val MAX_TITLE = 60
 
     /** What stands behind a title so that no two are the same: this app's letters, or the time the server gives the run of a routine. */
-    private val MARK = Regex(" · (?:[0-9a-f]{4}|[A-Z][a-z]{2} \\d{1,2} \\d{2}:\\d{2})$")
+    private val MARK = Regex(" · (?:#[0-9a-f]{4}|[A-Z][a-z]{2} \\d{1,2} \\d{2}:\\d{2})$")
     fun unmarked(chatTitle: String): String = chatTitle.trim().replace(MARK, "")
 
     /** The chat title, else the first non-blank line of [detail] capped at [MAX_TITLE]; null with previews off. */

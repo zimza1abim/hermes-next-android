@@ -255,10 +255,11 @@ class WebappAlertReducerTest {
         assertThat(WebappAlertReducer.alertTitle("Fix the build", "Done", preview = true)).isEqualTo("Fix the build")
         assertThat(WebappAlertReducer.alertTitle(null, "\n  \n  First line  \nsecond", preview = true)).isEqualTo("First line")
         assertThat(WebappAlertReducer.alertTitle(" ", "Done", preview = true)).isEqualTo("Done")
-        assertThat(WebappAlertReducer.alertTitle("비타민 · b8dc", "Done", preview = true)).isEqualTo("비타민")
+        assertThat(WebappAlertReducer.alertTitle("비타민 · #b8dc", "Done", preview = true)).isEqualTo("비타민")
+        assertThat(WebappAlertReducer.unmarked("예산 · 2026")).isEqualTo("예산 · 2026")
         assertThat(WebappAlertReducer.unmarked("아침 인사 · Jan 01 20:14")).isEqualTo("아침 인사")
         // Also when the title is learned only after the alert.
-        val late = GatewayEvent.SessionTitled("s1", "비타민 · b8dc")
+        val late = GatewayEvent.SessionTitled("s1", "비타민 · #b8dc")
         assertThat(effectsOf(*hidden, Inbound(doc, 1, completed), Inbound(doc, 1, late)).filterIsInstance<Post>().last().alert.title).isEqualTo("비타민")
         assertThat(WebappAlertReducer.alertTitle(null, " \n ", preview = true)).isNull()
         assertThat(WebappAlertReducer.alertTitle(null, null, preview = true)).isNull()

@@ -151,7 +151,8 @@ They are read with `include_defaults=false` and written back whole, each entry a
 key the app knows nothing of.
 
 `RoomUploads` sends each file of a group message as soon as it is picked (`groups.attachment.upload`); the message only
-names them, and waits until all are there. Files of another group never go along.
+names them, and waits until all are there. One goes up after another, for the socket closes when more than 16 MB wait
+in it. Files of another group never go along.
 
 `QuickTurns` finds answers that were over before `GatewayMonitorLink` followed their chat: a chat with more messages
 than at the last look, or a new one. The first look after a connection only learns what is there, so an answer that
@@ -159,6 +160,9 @@ came and went while there was no connection raises no alert.
 
 The server has a provider's limit only after somebody asked for it once, so `LimitsController` asks a second time when
 one says nothing. The chat of a routine's run (`source: cron`) raises no alert at its end unless it was opened before.
+
+`WaitingChats` looks at every bot's live chats while the list is open, for what waits for an answer. The same answers
+tell that a chat was begun or went on elsewhere, and then the list is read again.
 
 ## Kanban and artifacts
 

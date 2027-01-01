@@ -377,7 +377,7 @@ internal class ReadLaterController(
         val id = java.util.UUID.randomUUID().toString()
         val profile = view.value.bot
         fun named(params: JSONObject) = params.apply { if (profile != null) put("profile", profile) }
-        rpc("session.create", named(JSONObject().put("request_id", "read-$id").put("title", "나중에 읽기: ${item.title.take(60)} · ${id.take(4)}").put("hidden", true))) { made ->
+        rpc("session.create", named(JSONObject().put("request_id", "read-$id").put("title", "나중에 읽기: ${item.title.take(60)} · #${id.take(4)}").put("hidden", true))) { made ->
             val chat = made?.takeIf { it.ok }?.let { it.sessionId ?: it.result?.optString("session_id")?.ifBlank { null } }
             if (chat == null) return@rpc failed()
             waiting()[item.path]?.let { await(waiting() + (item.path to Wait(it.since, it.before, chat))) }

@@ -230,7 +230,7 @@ internal class DiscoverController(
 
     private fun begin(found: Discovery) {
         // Two chats cannot have the same title: a question that was asked before would end up in its chat.
-        val title = found.question.replace(Regex("\\s+"), " ").take(70) + " · " + found.id.take(4)
+        val title = found.question.replace(Regex("\\s+"), " ").take(70) + " · #" + found.id.take(4)
         rpc("session.create", JSONObject().put("request_id", "discover-${found.id}").put("title", title).put("hidden", true).put("profile", found.profile)) { made ->
             val chat = made?.takeIf { it.ok }?.let { it.sessionId ?: it.result?.optString("session_id")?.ifBlank { null } }
             if (chat == null) return@rpc change(found.id) { it.copy(stage = DiscoverStage.FAILED, seen = true) }
@@ -332,6 +332,8 @@ internal class DiscoverController(
     private fun kept(): List<Discovery> = runCatching {
         val rows = JSONArray(store.get(KEPT) ?: return emptyList())
         (0 until rows.length()).mapNotNull { index -> runCatching { read(rows.getJSONObject(index)) }.getOrNull() }
+            // The app was closed before the server had given it a chat: nobody is at work there.
+            .map { if (it.busy && it.chat == null) it.copy(stage = DiscoverStage.FAILED) else it }
     }.getOrDefault(emptyList())
 
     private fun read(row: JSONObject): Discovery {

@@ -266,6 +266,33 @@ class BotSettingsTest {
     }
 
     @Test
+    fun `spare models are written over the list that was shown and no other`() {
+        fun config(vararg models: String) = JSONObject().put("fallback_providers", JSONArray(models.map { JSONObject().put("provider", "p").put("model", it) }))
+        open("nova")
+        bots.refresh(Pane.BOT_MODEL)
+        requests.single().done(config("a", "b"))
+        val turned = view.spares!!.reversed()
+        bots.setSpares(turned)
+        assertThat(view.spares).isEqualTo(turned)
+        requests.last().done(config("a", "b"))
+        assertThat(requests.last().method).isEqualTo("PUT")
+        assertThat(requests.last().body!!.getJSONObject("config").getJSONArray("fallback_providers").getJSONObject(0).getString("model")).isEqualTo("b")
+        requests.last().done(JSONObject())
+        assertThat(view.saving).isEmpty()
+        // Desktop has added one since: that one is shown, and nothing is written.
+        bots.setSpares(emptyList())
+        requests.last().done(config("b", "a", "c"))
+        assertThat(requests.last().method).isEqualTo("GET")
+        assertThat(view.spares!!.map { it.model }).containsExactly("b", "a", "c").inOrder()
+        // Refused: as it was.
+        bots.setSpares(emptyList())
+        requests.last().done(config("b", "a", "c"))
+        requests.last().done(null)
+        assertThat(view.spares).hasSize(3)
+        assertThat(view.notice).contains("저장하지 못했어요")
+    }
+
+    @Test
     fun `back leads up one page at a time`() {
         assertThat(Pane.BOT_MCP.parent).isEqualTo(Pane.BOT)
         assertThat(Pane.THEME.parent).isEqualTo(Pane.MENU)

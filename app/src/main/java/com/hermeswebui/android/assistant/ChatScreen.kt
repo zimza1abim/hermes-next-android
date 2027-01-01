@@ -909,7 +909,8 @@ private fun ChatList(
         else -> {
             // Above everything: nothing goes on there before it is answered. A search is for something else.
             val waiting = if (needle.isNotEmpty()) emptyList() else view.waiting.filter { tab == ChatsView.ALL || it.profile == (tab ?: own) }
-            StayAtTop(listState, waiting.isNotEmpty())
+            // The groups come over a connection of their own, often after the chats, and stand before them.
+            StayAtTop(listState, waiting.isNotEmpty() to sections.firstOrNull()?.first)
             Pulled(view.loading, onRefresh) { LazyColumn(state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = DOCK_ROOM), modifier = Modifier.fillMaxSize()) {
                 if (waiting.isNotEmpty()) item(key = "waiting", contentType = "waiting") {
                     WaitingCard(waiting, profiles, { view.avatars[view.avatarKey(it)] }, own, Modifier.animateItem(Motion.quick(), Motion.glide(IntOffset.VisibilityThreshold), Motion.quick()), onWaiting)

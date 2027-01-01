@@ -309,9 +309,17 @@ internal class BotSettings(
         val mine = same()
         update { it.copy(spares = spares) }
         save(BotView.SPARES) { done ->
-            http("PUT", "/api/config" + scope(), SpareModel.write(spares)) { reply ->
-                if (reply == null && mine()) update { it.copy(spares = before) }
-                done(if (reply == null) "예비 모델을 저장하지 못했어요" else null)
+            val to = scope()
+            // The whole list is written, so it has to be the one that was shown: another app may have changed it since.
+            http("GET", "/api/config$to&include_defaults=false", null) { now ->
+                val saved = SpareModel.read(now)
+                if (saved == null || !SpareModel.same(saved, before)) {
+                    if (mine()) update { it.copy(spares = saved ?: before) }
+                    done(if (saved == null) "예비 모델을 저장하지 못했어요" else "다른 곳에서 바뀌어서 새로 읽었어요. 다시 해 주세요")
+                } else http("PUT", "/api/config$to", SpareModel.write(spares)) { reply ->
+                    if (reply == null && mine()) update { it.copy(spares = before) }
+                    done(if (reply == null) "예비 모델을 저장하지 못했어요" else null)
+                }
             }
         }
     }

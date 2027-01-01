@@ -33,6 +33,9 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
 
     var waiting by mutableStateOf(emptyList<WaitingChat>())
 
+    /** Chats that come after the others. */
+    var late by mutableStateOf(emptyList<ChatRow>())
+
     /** What is looked into, and which half of discover is open. */
     var discover by mutableStateOf(DiscoverView())
     var reads by mutableStateOf(false)
@@ -70,7 +73,7 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
         HermesTheme {
             ChatScreen(
                 state, "", AssistantMode.ASK, photos, 0, ModelChoice(emptyList(), ChatSetup(), Catalog()), actions,
-                ChatsView(rows, false, emptyMap(), { it }, tab, pane, peek = peek, waiting = waiting), chats,
+                ChatsView(rows + late, false, emptyMap(), { it }, tab, pane, peek = peek, waiting = waiting), chats,
                 MenuView(Listing(), Listing(jobs), Listing(runs), plugins = Listing(), mcpCatalog = Listing(), installing = emptySet(), archived = Listing(), notice = null, results = results), menu, room,
                 botView = bot, botActions = BotActions(onSpares = { spares -> saved += "spares ${spares.map { it.model }}"; bot = bot.copy(spares = spares) }),
                 limits = limits,
