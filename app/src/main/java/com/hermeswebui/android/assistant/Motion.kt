@@ -122,13 +122,13 @@ internal fun StayAtTop(list: LazyListState, first: Any?) {
     if (Snapshot.withoutReadObservation { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 }) list.requestScrollToItem(0)
 }
 
-/** Sends the list to its end. A last item taller than the view stops at its beginning when [reading] starts there. */
-internal suspend fun LazyListState.glideToEnd(calm: Boolean, reading: Boolean = false) {
+/** Sends the list to its end. */
+internal suspend fun LazyListState.glideToEnd(calm: Boolean) {
     val last = layoutInfo.totalItemsCount - 1
     if (last < 0) return
-    if (calm) return scrollToItem(last, if (reading) 0 else Int.MAX_VALUE / 2)
+    if (calm) return scrollToItem(last, Int.MAX_VALUE / 2)
     if (last - (layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: last) > FAR) scrollToItem(last - FAR)
-    scroll { glideAlong { toEnd(reading) } }
+    scroll { glideAlong { toEnd() } }
 }
 
 /** More items than this are not worth passing one by one. */
@@ -168,8 +168,7 @@ private fun LazyListState.itemPitch(): Float = layoutInfo.run {
 
 private fun LazyListState.toStart(): Float = firstVisibleItemIndex * itemPitch() + firstVisibleItemScrollOffset
 
-private fun LazyListState.toEnd(reading: Boolean): Float {
+private fun LazyListState.toEnd(): Float {
     val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return 0f
-    val end = (layoutInfo.totalItemsCount - 1 - last.index) * itemPitch() + last.offset + last.size + layoutInfo.afterContentPadding - layoutInfo.viewportEndOffset
-    return if (reading && last.index == layoutInfo.totalItemsCount - 1) minOf(end, last.offset.toFloat()) else end
+    return (layoutInfo.totalItemsCount - 1 - last.index) * itemPitch() + last.offset + last.size + layoutInfo.afterContentPadding - layoutInfo.viewportEndOffset
 }

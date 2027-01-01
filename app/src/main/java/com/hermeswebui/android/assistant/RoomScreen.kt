@@ -46,7 +46,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -135,33 +134,22 @@ internal fun RoomPane(
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val calm = LocalCalmMotion.current
-    var follow by remember(view?.room?.id) { mutableStateOf(true) }
-    var unseen by remember(view?.room?.id) { mutableStateOf(false) }
-    var previousCount by remember(view?.room?.id) { mutableIntStateOf(0) }
-    LaunchedEffect(list) {
-        snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (dragging, canForward) ->
-            if (dragging && canForward) follow = false
-            else if (!canForward) {
-                follow = true
-                unseen = false
-            }
-        }
-    }
-    // Only auto-scroll when the user is following the bottom (or on initial load).
+    val following = rememberFollowing(list, view?.room?.id)
     val total = messages.size + pending.size
     val work = driverState.work
-    LaunchedEffect(total, work.size) {
-        val last = total + work.size - 1
-        if (last >= 0) {
-            if (follow || previousCount == 0) {
-                // A group just opened is at its end already; what is written then comes in from there.
-                if (previousCount == 0) list.scrollToItem(last) else list.glideToEnd(calm, reading = true)
-                unseen = false
-            } else if (total > previousCount) {
-                unseen = true
-            }
-        }
+    // Something came in while the user was reading further up.
+    var unseen by remember(view?.room?.id) { mutableStateOf(false) }
+    var previousCount by remember(view?.room?.id) { mutableIntStateOf(total) }
+    LaunchedEffect(total, following.on) {
+        unseen = !following.on && (unseen || total > previousCount)
         previousCount = total
+    }
+    // What the user writes brings them to the end, wherever they were reading.
+    var previousPending by remember(view?.room?.id) { mutableIntStateOf(pending.size) }
+    LaunchedEffect(pending.size) {
+        val wrote = pending.size > previousPending
+        previousPending = pending.size
+        if (wrote && !following.on) following.toEnd(calm)
     }
     val waiting = pending.isNotEmpty()
     val noDriver = state.noDriver
@@ -213,13 +201,11 @@ internal fun RoomPane(
                 items(work, key = { "w${it.memberId}" }, contentType = { "work" }) { WorkItem(it, roster, avatar) }
             } }
         }
-        Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding()), contentAlignment = Alignment.BottomCenter) { AnimatedVisibility(!follow && total > 0, enter = Motion.rise(calm), exit = Motion.sink(calm)) {
+        Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding()), contentAlignment = Alignment.BottomCenter) { AnimatedVisibility(!following.on && total > 0, enter = Motion.rise(calm), exit = Motion.sink(calm)) {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 JumpToLatest(stringResource(if (unseen) R.string.room_jump_latest else R.string.room_jump_bottom), unseen = unseen) {
-                    follow = true
                     unseen = false
-                    val last = total + work.size - 1
-                    if (last >= 0) scope.launch { list.glideToEnd(calm, reading = true) }
+                    scope.launch { following.toEnd(calm) }
                 }
             }
         } }

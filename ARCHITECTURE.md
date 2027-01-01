@@ -48,10 +48,11 @@ own colors or controls.
 - `Glass.kt` lets controls over a conversation show it through, blurred. A conversation records itself with
   `backdropSource`; anything drawn with `glass` must stay outside that recording. Below Android 12 the controls
   are solid.
-- `Dock.kt` is the glass dock with the app's places (chats, discover, routines, menu) and the call. It stands on each of those
+- `Dock.kt` is the glass dock with the app's places (chats, discover, routines) and the call. It stands on each of those
   pages by itself and always at the same spot, over that page's own recording (`DockPage`); going from one to the
   next is a fade, so the dock seems to stay. A page opened from one of them has none (`LeafPage`). The keyboard
-  covers it, and on the chats their place leads home.
+  covers it, and on the chats their place leads home. The menu is such a page: it is opened at the top right of each
+  place (`HeadActions`), and back leads to the one it was opened from.
 
 ## Group chats
 
@@ -63,6 +64,8 @@ own colors or controls.
 - The server reads a mention only as an ASCII `@handle`. The app shows and takes `@name`: `RoomRoster` turns names
   into handles on the way out and handles into names on the way in. Never show a handle where a name exists, and
   never send a draft without `RoomRoster.toServer`.
+- `Following.kt` keeps a group at its last words. Only a hand on the list may end that: a movement of the app's own
+  looks the same to the list's state (`isScrollInProgress`), so it is marked as such.
 - Pins, read marks and the order of the bots exist on the phone only (`ListPrefs`), as in Desktop: the server has no
   field for them.
 
@@ -560,6 +563,16 @@ pressure a reaped renderer means a page reload and a gateway reconnect.
   resume answer's `open_requests` opens waiting prompts. Window-owned requests
   (preview, terminal, window read, tour) are declined with 4404 when the
   server says it counts declines; other requests are left for the page.
+- An answer may end while nobody listens: before the monitor is attached to its
+  chat, while it has no connection, or after Android ended the app.
+  `WebappState.unheard` holds the chats in which one was being written then, and
+  is kept over a restart of the process. Once the monitor is attached to such a
+  chat and the replay of what it missed is through (`MonitorFrame.CaughtUp`), an
+  answer that is over and was not replayed is told from the chat's last rows
+  (`session.transcript`, `QuickTurns.end`). A chat that began and ended between
+  two looks is found by its number of messages (`QuickTurns.look`). What was
+  heard, or read on screen (`GatewayMonitorLink.seen`), is never told again:
+  keep those marks when something here changes, or an alert comes twice.
 
 - `webui/HermesWebUiScripts.buildWebappGatewayTapScript` is a document-start
   script (re-run origin-guarded at runtime, idempotent) that wraps
