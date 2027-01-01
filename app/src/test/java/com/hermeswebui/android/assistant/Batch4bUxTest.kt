@@ -94,6 +94,14 @@ class Batch4bUxTest {
     }
 
     @Test
+    fun `two fifths of a conversation stay beside the list, less where the list would not fit`() {
+        assertEquals(400f, peekOf(1_000f, 500f), 0.01f)
+        assertEquals(300f, peekOf(1_000f, 700f), 0.01f)
+        // In a sliver of a window there is still something to bring the conversation back by.
+        assertEquals(30f, peekOf(200f, 236f), 0.01f)
+    }
+
+    @Test
     fun `a released conversation card follows a fling, else the nearer side`() {
         assertTrue(deckOpens(offset = 10f, range = 300f, velocity = 900f, flingAt = 500f))
         assertFalse(deckOpens(offset = 290f, range = 300f, velocity = -900f, flingAt = 500f))

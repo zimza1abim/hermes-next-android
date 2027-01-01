@@ -33,11 +33,13 @@ own colors or controls.
 - `InkComponents.kt` has the shared controls (round buttons, pills, menus, sheets, dialogs, grouped rows).
 - `HermesMark.kt` draws the face of a bot without a picture. It depends on the profile name alone, so a bot
   looks the same everywhere.
-- `ChatDeck.kt` lays the open conversation as a card over the chat list. Both sides stay composed, so neither is
+- `ChatDeck.kt` lays the open conversation as a card over the chat list. Pushed to the right it uncovers the list and
+  keeps two fifths of the width, less where the list would not fit (`peekOf`). Both sides stay composed, so neither is
   built while it moves; what is hidden gets its last visible state (`kept`) and does not follow a streaming answer.
   Messages come in once the card has nearly arrived (`Arriving`). Corners and shadow grow with the way, and a
   released card keeps the finger's speed: do not bring back a jump in the first frame. When Home puts the card
-  away, the list grows into the room it leaves, frame by frame.
+  away, the list grows into the room it leaves, frame by frame: it is laid out at once, and what stands at its right
+  slides over (`trailing`, `growing`).
 - `Motion.kt` is how everything moves: `glide` for what travels (screens, card, pages, sheets, a list sent to its
   end), `quick` for what changes in place, `touch` for what is under the finger. The window transitions in
   `res/anim` draw the same curve, and `MaterialMotion.kt` hands it to Material's sheets and menus. `MotionTest`

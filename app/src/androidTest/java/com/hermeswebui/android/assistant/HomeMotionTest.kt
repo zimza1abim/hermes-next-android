@@ -7,9 +7,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
-import androidx.compose.ui.unit.dp
 import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -59,13 +59,13 @@ class HomeMotionTest {
     @Test
     fun theListGrowsIntoTheRoomTheConversationLeaves() {
         show()
-        val peeks = with(compose.density) { 60.dp.toPx() }
-        val add = left(R.string.chat_action_new)
-        val places = frames({ button(R.string.chat_action_home).performClick() }) { left(R.string.chat_action_search) }
-        assertThat(places.first() - places.last()).isWithin(2f).of(peeks)
+        val peek = peekOf(compose.onRoot().fetchSemanticsNode().size.width.toFloat(), with(compose.density) { LIST_LEAST.toPx() })
+        val search = left(R.string.chat_action_search)
+        val places = frames({ button(R.string.chat_action_home).performClick() }) { left(R.string.chat_action_new) }
+        assertThat(places.last() - places.first()).isWithin(2f).of(peek)
         // Never a jump: at its fastest a glide makes a tenth of the way in a frame, and it never turns back.
-        places.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("frame $i of $places").that(a - b).isIn(Range.closed(-1f, peeks * 0.15f)) }
-        assertThat(left(R.string.chat_action_new)).isWithin(1f).of(add)
+        places.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("frame $i of $places").that(b - a).isIn(Range.closed(-1f, peek * 0.15f)) }
+        assertThat(left(R.string.chat_action_search)).isWithin(1f).of(search)
     }
 
     @Test
@@ -84,7 +84,7 @@ class HomeMotionTest {
         show()
         compose.onRoot().performTouchInput { swipeUp(durationMillis = 120) }
         compose.waitForIdle()
-        compose.onNodeWithText("솔").performClick()
+        compose.onNodeWithText("솔").performScrollTo().performClick()
         compose.waitForIdle()
         assertThat(chats.tabs).containsExactly("sol")
         button(R.string.chat_action_home).performClick()
@@ -102,7 +102,7 @@ class HomeMotionTest {
         button(R.string.chat_action_home).performClick()
         compose.waitForIdle()
         val whole = place()
-        compose.onNodeWithText("솔").performClick()
+        compose.onNodeWithText("솔").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("가짜 대화 4").performClick()
         compose.waitForIdle()

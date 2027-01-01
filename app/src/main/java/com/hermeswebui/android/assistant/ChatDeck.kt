@@ -52,8 +52,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** How much of the open conversation stays in sight beside the list. */
-private val PEEK = 60.dp
+/** How much of the open conversation stays in sight beside the list, as a share of the width. */
+private const val PEEK = 0.4f
+
+/** What the list needs for the buttons under it; on a narrow phone the conversation leaves it that much. */
+internal val LIST_LEAST = 236.dp
 private val CARD_CORNER = 44.dp
 
 /** Within this much of the way the card has taken on its corners and its shadow. */
@@ -67,19 +70,32 @@ private val Settle = Motion.glide(0.5f)
 /** True while the conversation is on its way over the list; its messages wait until it is nearly there. */
 internal val LocalDeckMoving = compositionLocalOf<State<Boolean>> { mutableStateOf(false) }
 
-/** How far, in pixels, what stands at the list's left still is from its place while the list takes the card's room. */
-private val LocalListLead = staticCompositionLocalOf { { 0f } }
+/** The pixels the conversation's edge takes from a list of [width]; the list keeps at least [least] of them. */
+internal fun peekOf(width: Float, least: Float): Float = maxOf(minOf(width * PEEK, width - least), width * 0.15f)
+
+/** The room a card that goes leaves to the list: [width] pixels, of which the [left] share is still missing. */
+internal class ListRoom(val width: Float = 0f, private val left: () -> Float = { 0f }) {
+    val share: Float get() = left()
+    val missing: Float get() = width * left()
+}
+
+internal val LocalListRoom = staticCompositionLocalOf { ListRoom() }
 
 /**
- * For what stands at the left of the list: while the list takes the room of a card that goes, this slides over.
- * What stands at the right has its place already, so a text that ends before it is [cut] there and comes into
- * sight as it moves. Nothing is measured on the way.
+ * For what stands at the right of the list: while the list takes the room of a card that goes, this slides over.
+ * What stands in the middle goes half the way, [share]. Nothing is measured on the way.
  */
 @Composable
-internal fun Modifier.leading(cut: Boolean = false): Modifier {
-    val lead = LocalListLead.current
-    val slid = graphicsLayer { translationX = lead() }
-    return if (!cut) slid else slid.drawWithContent { if (lead() <= 0f) drawContent() else clipRect(right = size.width - lead()) { this@drawWithContent.drawContent() } }
+internal fun Modifier.trailing(share: Float = 1f): Modifier {
+    val room = LocalListRoom.current
+    return graphicsLayer { translationX = -room.missing * share }
+}
+
+/** For a text between the two sides: it has its full length already, and its end comes into sight as what follows it moves. */
+@Composable
+internal fun Modifier.growing(): Modifier {
+    val room = LocalListRoom.current
+    return drawWithContent { if (room.missing <= 0f) drawContent() else clipRect(right = size.width - room.missing) { this@drawWithContent.drawContent() } }
 }
 
 /** Where a released card goes: a clear fling decides, else the half it was let go in. True is open: the list shows. [velocity] is away from the conversation's place. */
@@ -90,8 +106,8 @@ internal fun deckOpens(offset: Float, range: Float, velocity: Float, flingAt: Fl
 }
 
 /**
- * The chat list with the open conversation as a card over it. Opening the list slides the card out to the left
- * and leaves its edge in sight there; a tap on that edge, or dragging it, brings the conversation back. With no
+ * The chat list with the open conversation as a card over it. Pushed to the right, or sent there, the card uncovers
+ * the list at the left and stays partly in sight; a tap on it, or dragging it, brings the conversation back. With no
  * conversation open ([resumable] false) the list has the whole width.
  *
  * The card takes on its corners and shadow as it leaves its place, the list comes in from a little behind it,
@@ -114,7 +130,7 @@ internal fun ChatDeck(
         val density = LocalDensity.current
         val calm = LocalCalmMotion.current
         val width = constraints.maxWidth.toFloat()
-        val peek = with(density) { PEEK.toPx() }
+        val peek = with(density) { peekOf(width, LIST_LEAST.toPx()) }
         val lift = with(density) { CARD_LIFT.toPx() }
         val range = width - peek
         val rest = if (!open) 0f else if (resumable) range else width
@@ -127,7 +143,7 @@ internal fun ChatDeck(
             fling[0] = 0f
             if (calm) offset.snapTo(rest) else offset.animateTo(rest, Settle, initialVelocity = speed)
         }
-        // How much of the list's width the card's edge has, 1 for all of [PEEK]. The two move as one: in sight the
+        // How much of the list's width the card's edge has, 1 for all of `peek`. The two move as one: in sight the
         // list gives and takes the room with the card, and only out of sight is it simply set. A card on its way
         // over the list leaves the width alone.
         val edge = remember { Animatable(if (resumable) 1f else 0f) }
@@ -169,18 +185,18 @@ internal fun ChatDeck(
 
         val backdrop = Ink.Backdrop
         val beside by remember { derivedStateOf { edge.value >= 1f } }
-        val lead = remember(peek) { { if (edge.value >= 1f) 0f else peek * edge.value } }
+        val listRoom = remember(peek) { ListRoom(peek) { edge.value.let { if (it >= 1f) 0f else it } } }
         if (listMade) Box(
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+            Modifier.align(Alignment.CenterStart).fillMaxHeight()
                 .layout { measurable, limits ->
-                    // Laid out once for the whole way: from there on what stands at the left only slides, see [leading].
+                    // Laid out once for the whole way: from there on what stands at the right only slides, see [trailing].
                     val room = limits.maxWidth - if (beside) peek.roundToInt() else 0
                     val placed = measurable.measure(limits.copy(minWidth = room, maxWidth = room))
                     layout(room, placed.height) { placed.place(0, 0) }
                 }
                 .graphicsLayer {
                     val behind = 1f - (offset.value / range).coerceIn(0f, 1f)
-                    translationX = behind * size.width * 0.14f
+                    translationX = -behind * size.width * 0.14f
                     scaleX = 1f - 0.03f * behind
                     scaleY = scaleX
                 }
@@ -192,7 +208,7 @@ internal fun ChatDeck(
                     if (behind > 0f) drawRect(backdrop.copy(alpha = behind * 0.7f))
                 }
                 .then(if (open && !covered) Modifier else Modifier.clearAndSetSemantics { }),
-        ) { CompositionLocalProvider(LocalListLead provides lead) { list() } }
+        ) { CompositionLocalProvider(LocalListRoom provides listRoom) { list() } }
         if (cardMade) {
             val latestOpen by rememberUpdatedState(open)
             val canvas = Ink.Canvas
@@ -205,9 +221,9 @@ internal fun ChatDeck(
                     .graphicsLayer {
                         val aside = (offset.value / range).coerceIn(0f, 1f)
                         val lifted = maxOf((offset.value / lift).coerceIn(0f, 1f), back)
-                        translationX = -offset.value
+                        translationX = offset.value
                         // It shrinks towards the edge that stays in sight.
-                        transformOrigin = TransformOrigin(1f, 0.5f)
+                        transformOrigin = TransformOrigin(0f, 0.5f)
                         scaleX = 1f - 0.045f * aside - 0.07f * back * (1f - aside)
                         scaleY = scaleX
                         // Flat and square while it fills the screen: no clip and no shadow to pay for.
@@ -226,16 +242,16 @@ internal fun ChatDeck(
                         if (shade > 0f) drawRect(canvas.copy(alpha = shade))
                     }
                     .draggable(
-                        rememberDraggableState { delta -> scope.launch { offset.snapTo((offset.value - delta).coerceIn(0f, range)) } },
+                        rememberDraggableState { delta -> scope.launch { offset.snapTo((offset.value + delta).coerceIn(0f, range)) } },
                         Orientation.Horizontal,
                         enabled = !covered && (!open || resumable),
                         onDragStopped = { velocity ->
-                            val opens = deckOpens(offset.value, range, -velocity, with(density) { 450.dp.toPx() })
+                            val opens = deckOpens(offset.value, range, velocity, with(density) { 450.dp.toPx() })
                             when {
-                                opens && !latestOpen -> { fling[0] = -velocity; onOpen() }
-                                !opens && latestOpen -> { fling[0] = -velocity; onResume() }
+                                opens && !latestOpen -> { fling[0] = velocity; onOpen() }
+                                !opens && latestOpen -> { fling[0] = velocity; onResume() }
                                 // Let go where it started: nothing changes but the card's place.
-                                else -> scope.launch { offset.animateTo(if (latestOpen) range else 0f, Settle, initialVelocity = -velocity) }
+                                else -> scope.launch { offset.animateTo(if (latestOpen) range else 0f, Settle, initialVelocity = velocity) }
                             }
                         },
                     )

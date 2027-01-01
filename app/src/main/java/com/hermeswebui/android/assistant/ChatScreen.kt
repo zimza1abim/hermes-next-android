@@ -87,7 +87,6 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -116,6 +115,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -143,7 +143,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -371,7 +373,7 @@ private fun ListFooter(link: AssistantLink, loading: Boolean, onMenu: () -> Unit
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).leading(cut = true).clip(BlockShape).clickable(role = Role.Button, onClick = onMenu).clearAndSetSemantics { contentDescription = description }
+            Modifier.weight(1f).growing().clip(BlockShape).clickable(role = Role.Button, onClick = onMenu).clearAndSetSemantics { contentDescription = description }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -379,12 +381,15 @@ private fun ListFooter(link: AssistantLink, loading: Boolean, onMenu: () -> Unit
                 AssistantAvatar(working = connecting || loading, size = 42.dp)
                 BadgeDot(color, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp), blinking = connecting, size = 9.dp)
             }
-            Column(Modifier.padding(start = 12.dp)) {
+            // Beside a conversation there is room for the picture and its dot, not for the words.
+            Column(Modifier.layout { words, room ->
+                if (room.maxWidth < 72.dp.roundToPx()) layout(0, 0) { } else words.measure(room).run { layout(width, height) { place(0, 0) } }
+            }.padding(start = 12.dp)) {
                 Text("Hermes", style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(status, style = InkType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(Modifier.floating(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.trailing().floating(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(Icons.Rounded.Extension, stringResource(R.string.menu_install_title), onClick = onTools)
             RoundIcon(Icons.Rounded.Home, stringResource(R.string.chat_action_home), onClick = onHome)
             RoundIcon(Icons.Rounded.Call, stringResource(R.string.chat_action_voice_start), onClick = onVoice)
@@ -444,11 +449,13 @@ private fun ListPane(
         }
     } else {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.leading()) { RoundIcon(Icons.Rounded.Search, stringResource(R.string.chat_action_search), filled = true) { searching = true } }
+            RoundIcon(Icons.Rounded.Search, stringResource(R.string.chat_action_search), filled = true) { searching = true }
             Spacer(Modifier.weight(1f))
-            if (bots.isNotEmpty()) RoundIcon(Icons.Rounded.FilterList, stringResource(R.string.chat_action_pick_bot), filled = true) { showBotSheet = true }
-            Spacer(Modifier.width(2.dp))
-            RoundIcon(Icons.Rounded.Add, stringResource(R.string.chat_action_new), filled = true, onClick = chats.onNew)
+            Row(Modifier.trailing()) {
+                if (bots.isNotEmpty()) RoundIcon(Icons.Rounded.FilterList, stringResource(R.string.chat_action_pick_bot), filled = true) { showBotSheet = true }
+                Spacer(Modifier.width(2.dp))
+                RoundIcon(Icons.Rounded.Add, stringResource(R.string.chat_action_new), filled = true, onClick = chats.onNew)
+            }
         }
     } }
     val pager = rememberPagerState(initialPage = tabs.indexOf(view.tab).coerceAtLeast(0)) { tabs.size }
@@ -620,9 +627,11 @@ private fun BotStrip(
         LaunchedEffect(activeTab, count) {
             val index = bots.indexOfFirst { it.tab == activeTab }
             if (index < 0 || held >= 0) return@LaunchedEffect
-            val viewport = snapshotFlow { scroll.viewportSize }.first { it > 0 }.toFloat()
             val start = edge + index * cell
-            if (start < scroll.value || start + cell > scroll.value + viewport) (start - (viewport - cell) / 2).roundToInt().coerceAtLeast(0).let { if (calm) scroll.scrollTo(it) else scroll.animateScrollTo(it, Motion.glide()) }
+            // Also when a conversation takes some of the row's room, or gives it back.
+            snapshotFlow { scroll.viewportSize }.filter { it > 0 }.collectLatest { viewport ->
+                if (start < scroll.value || start + cell > scroll.value + viewport) (start - (viewport - cell) / 2).roundToInt().coerceAtLeast(0).let { if (calm) scroll.scrollTo(it) else scroll.animateScrollTo(it, Motion.glide()) }
+            }
         }
         // Carried to an end of the row, the bot pulls the row along.
         LaunchedEffect(held) {
@@ -641,9 +650,14 @@ private fun BotStrip(
         val later = stringResource(R.string.chat_bot_move_later)
         val settings = stringResource(R.string.bot_settings)
         val latest by rememberUpdatedState(bots)
-        // Scrolled to its end the row hangs on the right edge, which stays where it is.
-        val hangs by remember { derivedStateOf { scroll.maxValue in 1..scroll.value } }
-        Row(Modifier.fillMaxWidth().then(if (hangs) Modifier else Modifier.leading()).horizontalScroll(scroll).padding(horizontal = 12.dp)) {
+        // Scrolled near its end, the row comes back as it gets more room. It goes that way with the list, not at once.
+        val room = LocalListRoom.current
+        val stood = remember { intArrayOf(0) }
+        Row(Modifier.fillMaxWidth().graphicsLayer {
+            val share = room.share
+            if (share <= 0f) stood[0] = scroll.value
+            translationX = -(stood[0] - scroll.value).coerceAtLeast(0) * share
+        }.horizontalScroll(scroll).padding(horizontal = 12.dp)) {
             bots.forEachIndexed { index, bot ->
                 key(bot.tab ?: MAIN_BOT) {
                     val place by rememberUpdatedState(index)
@@ -878,14 +892,16 @@ private fun ChatList(
     var folded by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var everyGroup by rememberSaveable { mutableStateOf(false) }
     when {
-        rows.isEmpty() && view.loading -> Box(Modifier.fillMaxSize().padding(top = 48.dp), contentAlignment = Alignment.TopCenter) { LoadingIndicator() }
-        rows.isEmpty() && needle.isEmpty() -> EmptyState(
-            text = stringResource(R.string.chat_empty_title),
-            description = stringResource(R.string.chat_empty_description),
-            actionLabel = stringResource(R.string.chat_action_new),
-            onAction = onNew,
-            seed = tab?.takeUnless { it == ChatsView.ALL },
-        )
+        rows.isEmpty() && view.loading -> Box(Modifier.trailing(0.5f).fillMaxSize().padding(top = 48.dp), contentAlignment = Alignment.TopCenter) { LoadingIndicator() }
+        rows.isEmpty() && needle.isEmpty() -> Box(Modifier.trailing(0.5f)) {
+            EmptyState(
+                text = stringResource(R.string.chat_empty_title),
+                description = stringResource(R.string.chat_empty_description),
+                actionLabel = stringResource(R.string.chat_action_new),
+                onAction = onNew,
+                seed = tab?.takeUnless { it == ChatsView.ALL },
+            )
+        }
         rows.isEmpty() -> EmptyState(stringResource(R.string.chat_search_empty))
         else -> {
             Pulled(view.loading, onRefresh) { LazyColumn(state = listState, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 116.dp), modifier = Modifier.fillMaxSize()) {
@@ -1146,25 +1162,27 @@ private fun ChatRowItem(row: ChatRow, image: ImageBitmap?, open: Boolean, seed: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The owning bot's picture, or the face its name gives it. A group is nobody's own chat: it shows its bots.
-        Box(Modifier.leading()) {
+        Box {
             if (row.kind == ChatKind.ROOM) GroupAvatar(row.faces, avatar, 46.dp, ground = if (open) Ink.FillStrong else Ink.Backdrop) else BotAvatar(image, 46.dp, seed = seed, working = row.running)
         }
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).leading(cut = true), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).growing(), verticalAlignment = Alignment.CenterVertically) {
                     Text(row.title ?: stringResource(R.string.chat_untitled), style = InkType.Row.copy(fontWeight = if (row.unread) FontWeight.Bold else FontWeight.Medium),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (tag != null) Text(tag, style = InkType.Meta.copy(fontSize = 11.5.sp, lineHeight = 14.sp), maxLines = 1,
                         modifier = Modifier.padding(start = 7.dp).clip(CircleShape).background(if (open) Ink.Raised else Ink.FillStrong).padding(horizontal = 7.dp, vertical = 2.dp))
                 }
-                if (pin) Icon(Icons.Rounded.PushPin, stringResource(R.string.chat_pinned_cd), tint = Ink.Muted, modifier = Modifier.padding(start = 8.dp).size(13.dp))
-                row.lastActiveAt?.let { Text(ago(it, strings), style = InkType.Label.copy(fontSize = 13.sp), maxLines = 1, modifier = Modifier.padding(start = if (pin) 5.dp else 8.dp)) }
+                Row(Modifier.trailing(), verticalAlignment = Alignment.CenterVertically) {
+                    if (pin) Icon(Icons.Rounded.PushPin, stringResource(R.string.chat_pinned_cd), tint = Ink.Muted, modifier = Modifier.padding(start = 8.dp).size(13.dp))
+                    row.lastActiveAt?.let { Text(ago(it, strings), style = InkType.Label.copy(fontSize = 13.sp), maxLines = 1, modifier = Modifier.padding(start = if (pin) 5.dp else 8.dp)) }
+                }
             }
             Row(Modifier.padding(top = 2.dp).heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(row.preview.orEmpty(), style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).leading(cut = true))
+                Text(row.preview.orEmpty(), style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).growing())
                 // Dots while an answer is being written; a coloured dot until an answer that came is read.
-                if (row.running) TypingDots(Modifier.padding(start = 12.dp), color = Ink.Green, dot = 5.dp)
-                else if (row.unread) Box(Modifier.padding(start = 12.dp)) { StatusDot(Ink.Accent, blinking = false, size = 9.dp) }
+                if (row.running) TypingDots(Modifier.trailing().padding(start = 12.dp), color = Ink.Green, dot = 5.dp)
+                else if (row.unread) Box(Modifier.trailing().padding(start = 12.dp)) { StatusDot(Ink.Accent, blinking = false, size = 9.dp) }
             }
         }
     }

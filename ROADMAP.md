@@ -75,3 +75,4 @@ Nothing open.
 | UX-029 | 2027-01-01 | Settings, voice settings | Fields, questions, choices and switches are those of the chats (`InkField`, `SettingsDialog`, `Choice`, `ToggleRow`). Settings comes in over the page like any other page. A new chat and empty pages scroll where they do not fit. |
 | UX-030 | 2027-01-01 | Performance | Calls, floating controls, mentions and the row of bots are worked out once and not with every frame or word, and a picture picked for a bot is made small without large copies. |
 | BUG-089 | 2027-01-01 | Safety | The client certificate is offered to the server's own host only, no longer to every host under it. |
+| UX-031 | 2027-01-01 | Native chats | A conversation is pushed to the right to get to the list, no longer to the left, and two fifths of it stay in sight there (`ChatDeck`). |
