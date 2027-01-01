@@ -75,7 +75,8 @@ internal object FileRefs {
 
     /** The question as it was asked, without what the server read for it. */
     fun typed(stored: String): String {
-        val text = task(stored)
+        // What the app added for the bot was not said by anybody either.
+        val text = task(stored).substringBefore(DiscoverTalk.ADDED)
         val at = added.find(text)?.range?.first ?: return text
         // Only something referred to can have been read.
         return if (reference.containsMatchIn(text.substring(0, at))) text.substring(0, at).trimEnd() else text

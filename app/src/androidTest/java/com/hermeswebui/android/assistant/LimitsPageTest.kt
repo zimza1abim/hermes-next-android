@@ -1,0 +1,83 @@
+package com.hermeswebui.android.assistant
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.google.common.truth.Truth.assertThat
+import java.time.Instant
+import org.junit.Rule
+import org.junit.Test
+
+/** What a bot has left, the models that take over, and what goes with a message to a group. */
+class LimitsPageTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val own = AssistantModel("codex", "gpt-a")
+    private val other = AssistantModel("gemini", "flash-b")
+    private val third = AssistantModel("gemini", "pro-c")
+    private fun limits(used: Double) = BotLimits("codex", listOf(
+        ProviderLimit("codex", "ChatGPT", listOf(LimitWindow("5h", used, Instant.now().plusSeconds(5_000)))), ProviderLimit("gemini", "Gemini", emptyList()),
+    ), 1)
+
+    @Test
+    fun whatIsLeftAndTheSparesAreShownAndMoved() {
+        val chats = MadeUpChats()
+        chats.bot = BotView(profile = "nova", models = Catalog(listOf(CatalogProvider("codex", "ChatGPT", listOf(own)), CatalogProvider("gemini", "Gemini", listOf(other, third)))), spares = listOf(SpareModel.of(other)))
+        chats.limits = mapOf("nova" to limits(70.0))
+        compose.setContent { chats.Screen() }
+        compose.runOnIdle { chats.pane = Pane.BOT_MODEL }
+        compose.onNodeWithText("30% 남음", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("알려 주지 않아요").assertIsDisplayed()
+        compose.onNodeWithText("예비 모델 추가").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("pro-c").performClick()
+        compose.waitForIdle()
+        assertThat(chats.saved).contains("spares [flash-b, pro-c]")
+        compose.onNodeWithText("2").performClick()
+        compose.onNodeWithText("위로").performClick()
+        compose.waitForIdle()
+        assertThat(chats.saved.last()).isEqualTo("spares [pro-c, flash-b]")
+    }
+
+    @Test
+    fun theNoticeStandsOverTheFieldOnlyWhenLittleIsLeftAndCanBePutAway() {
+        val chats = MadeUpChats()
+        chats.limits = mapOf("main" to limits(50.0))
+        compose.setContent { chats.Screen() }
+        compose.runOnIdle { chats.peek = false; chats.pane = Pane.CHAT }
+        compose.waitForIdle()
+        compose.onNodeWithText("ChatGPT 한도", substring = true).assertDoesNotExist()
+        compose.runOnIdle { chats.limits = mapOf("main" to limits(94.0)) }
+        compose.waitForIdle()
+        compose.onNodeWithText("ChatGPT 한도 6% 남음", substring = true).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("ChatGPT 한도", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aFileHoldsTheMessageToTheGroupUntilItIsThere() {
+        val chats = MadeUpChats(group = RoomView(RoomRow("r", "회의", emptyList(), 1.0)))
+        chats.uploads = listOf(RoomUpload("u1", "계획.pdf", null, 10))
+        compose.setContent { chats.Screen() }
+        compose.runOnIdle { chats.peek = false; chats.pane = Pane.ROOM }
+        compose.waitForIdle()
+        compose.onNodeWithText("올리는 중").assertIsDisplayed()
+        compose.onNodeWithContentDescription("보내기").assertIsNotEnabled()
+        compose.runOnIdle { chats.uploads = listOf(RoomUpload("u1", "계획.pdf", null, 10, manifest = "{}")) }
+        compose.waitForIdle()
+        compose.onNodeWithText("올리는 중").assertDoesNotExist()
+        compose.onNodeWithContentDescription("보내기").assertIsEnabled()
+        compose.onNodeWithContentDescription("계획.pdf 빼기").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("계획.pdf").assertDoesNotExist()
+        compose.onNodeWithContentDescription("사진이나 파일 보내기").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("파일").performClick()
+        compose.waitForIdle()
+        assertThat(chats.saved).contains("pick files")
+    }
+}

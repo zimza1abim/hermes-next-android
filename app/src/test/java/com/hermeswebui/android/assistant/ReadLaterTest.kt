@@ -167,6 +167,23 @@ class ReadLaterTest {
     }
 
     @Test
+    fun `what the user has read stays as it was when the bot says otherwise`() {
+        val done = { read: Boolean -> "---\nsource: \"https://a.example/1\"\nread: $read\nsummary: \"새로\"\n---\n글" }
+        val folder = Folder("/n/a.md" to "---\nsource: \"https://a.example/1\"\nread: false\n---\n")
+        val reading = folder.controller()
+        reading.pick("/n")
+        reading.ask(reading.view.value.items.single())
+        folder.files["/n/a.md"] = done(true)
+        reading.lookAgain()
+        assertThat(reading.view.value.items.single().read).isFalse()
+        assertThat(folder.files["/n/a.md"]).isEqualTo(done(false))
+        // Once nobody waits for a bot, the file is right: it may have been read in Obsidian.
+        folder.files["/n/a.md"] = done(true)
+        reading.refresh()
+        assertThat(reading.view.value.items.single().read).isTrue()
+    }
+
+    @Test
     fun `read is written in the file, and taken back when it could not be`() {
         val folder = Folder("/n/a.md" to "---\ntitle: a\nread: false\n---\n본문", "/n/b.md" to "LONG")
         val reading = folder.controller()

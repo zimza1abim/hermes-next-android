@@ -24,7 +24,7 @@ class ReadLaterPageTest {
     private fun press(id: Int) { compose.onNodeWithContentDescription(text(id)).performClick(); compose.waitForIdle() }
 
     private fun show(view: ReadLaterView): MadeUpChats {
-        val chats = MadeUpChats().apply { reading = view }
+        val chats = MadeUpChats().apply { reading = view; reads = true }
         compose.setContent { chats.Screen() }
         compose.waitForIdle()
         chats.pane = Pane.READ

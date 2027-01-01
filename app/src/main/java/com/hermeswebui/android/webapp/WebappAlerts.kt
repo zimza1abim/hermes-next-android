@@ -145,8 +145,12 @@ data class SessionFacts(
     /** A bot's turns in a group run in a hidden session of its own; what it writes is told by the group. */
     val inGroup: Boolean get() = source == GROUP_SOURCE
 
+    /** A routine's run; what came of it is told by the routine, unless its alerts are off or it had nothing to say. */
+    val ofRoutine: Boolean get() = source == ROUTINE_SOURCE
+
     companion object {
         const val GROUP_SOURCE = "bot_room"
+        const val ROUTINE_SOURCE = "cron"
     }
 }
 
@@ -185,6 +189,8 @@ data class WebappState(
     val open: String? = null,
     /** Runtime or stored ids of the chat an open assistant panel shows; its alerts stay out of the tray. */
     val shownElsewhere: Set<String> = emptySet(),
+    /** The chats that were on screen, newest last. Who opened a routine's run may have asked something there. */
+    val looked: List<String> = emptyList(),
 ) {
     fun isShownElsewhere(sessionId: String): Boolean =
         sessionId in shownElsewhere || sessions[sessionId]?.storedId?.let { it in shownElsewhere } == true
@@ -349,10 +355,14 @@ object WebappAlertReducer {
     private const val MAX_REPLY = 4_000
     const val MAX_TITLE = 60
 
+    /** What stands behind a title so that no two are the same: this app's letters, or the time the server gives the run of a routine. */
+    private val MARK = Regex(" · (?:[0-9a-f]{4}|[A-Z][a-z]{2} \\d{1,2} \\d{2}:\\d{2})$")
+    fun unmarked(chatTitle: String): String = chatTitle.trim().replace(MARK, "")
+
     /** The chat title, else the first non-blank line of [detail] capped at [MAX_TITLE]; null with previews off. */
     fun alertTitle(chatTitle: String?, detail: String?, preview: Boolean): String? {
         if (!preview) return null
-        chatTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        chatTitle?.let(::unmarked)?.takeIf { it.isNotEmpty() }?.let { return it }
         val line = detail?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() } ?: return null
         return if (line.length <= MAX_TITLE) line else line.take(MAX_TITLE - 1).trimEnd() + "…"
     }
@@ -407,7 +417,7 @@ object WebappAlertReducer {
             is WebappInput.OpenRequested -> state.copy(open = input.storedId).alone()
             is WebappInput.Noted -> inbound(state, PromptRoute.Monitor, input.chat)
             is WebappInput.KnownWebapp -> state.copy(known = input.known).alone()
-            is WebappInput.ShownElsewhere -> state.copy(shownElsewhere = input.ids) to opened(state, input.ids - state.shownElsewhere)
+            is WebappInput.ShownElsewhere -> state.copy(shownElsewhere = input.ids, looked = (state.looked - input.ids + input.ids).takeLast(WebappState.MAX_RECENT)) to opened(state, input.ids - state.shownElsewhere)
             WebappInput.DocumentGone -> state.copy(doc = null, focus = null,
                 webappActive = !state.visible && state.webappActive).dropRoutes { it is PromptRoute.Page }.alone()
             WebappInput.ServerChanged -> state.copy(doc = null, focus = null, open = null, webappActive = false, known = false,
@@ -509,7 +519,7 @@ object WebappAlertReducer {
         val facts = update(known).let { if (title.isNullOrBlank()) it else it.copy(title = title) }
         val sessions = (state.sessions - sessionId + (sessionId to facts)).newest(WebappState.MAX_SESSIONS)
         val retitled = if (title.isNullOrBlank() || !state.settings.showPreview) emptyMap()
-        else state.oneShots.filterValues { it.sessionId == sessionId && it.title != title }.mapValues { (_, alert) -> alert.copy(title = title) }
+        else state.oneShots.filterValues { it.sessionId == sessionId && it.title != unmarked(title) }.mapValues { (_, alert) -> alert.copy(title = unmarked(title)) }
         return state.copy(sessions = sessions, oneShots = state.oneShots + retitled) to
             retitled.values.map { WebappEffect.Post(it, update = true) }
     }
@@ -600,13 +610,15 @@ object WebappAlertReducer {
             else -> return null
         }
         if (state.visible || !state.settings.isEnabled(kind) || state.isShownElsewhere(event.sessionId)) return null
-        if (event !is GatewayEvent.GroupMessage && state.sessions[event.sessionId]?.inGroup == true) return null
+        val facts = state.sessions[event.sessionId]
+        if (event !is GatewayEvent.GroupMessage && facts?.inGroup == true) return null
+        if (event is GatewayEvent.TurnEnded && facts?.ofRoutine == true && event.sessionId !in state.looked && facts.storedId !in state.looked) return null
         // A file it hands over is told by its name, not by where it lies.
         val alert = alert(state, kind, event.sessionId, event.sessionId, reason, detail?.let(AssistantMedia::named), actions = null)
         // A group is no session: who and where come with the message itself.
         return when (event) {
             is GatewayEvent.GroupMessage -> alert.copy(title = event.room.takeIf { state.settings.showPreview }, bot = event.bot, author = event.author)
-            is GatewayEvent.RoutineEnded -> alert.copy(title = event.name.takeIf { state.settings.showPreview }, bot = event.profile)
+            is GatewayEvent.RoutineEnded -> alert.copy(title = unmarked(event.name).takeIf { state.settings.showPreview }, bot = event.profile)
             else -> alert
         }
     }

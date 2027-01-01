@@ -430,17 +430,17 @@ private fun ColumnScope.RoutineForm(job: CronJob?, people: RoutinePeople, only: 
 }
 
 @Composable
-private fun Heading(label: Int) = Text(stringResource(label), style = InkType.Label, modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp))
+internal fun Heading(label: Int) = Text(stringResource(label), style = InkType.Label, modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 8.dp))
 
 @Composable
-private fun Choices(content: @Composable () -> Unit) = FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+internal fun Choices(content: @Composable () -> Unit) = FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
 
 /** A choice on the page's own ground: white until it is picked. */
 @Composable
-internal fun Pick(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Pick(label: String, selected: Boolean, many: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.clip(CircleShape).background(if (selected) Ink.Primary else Ink.Raised).border(1.dp, if (selected) Color.Transparent else Ink.Hairline, CircleShape)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick).heightIn(min = 46.dp).padding(horizontal = 20.dp),
+            .then(if (many) Modifier.toggleable(selected, role = Role.Checkbox) { onClick() } else Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)).heightIn(min = 46.dp).padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = InkType.Label.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (selected) Ink.OnPrimary else Ink.Text), maxLines = 1) }
 }

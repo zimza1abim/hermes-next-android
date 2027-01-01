@@ -55,7 +55,8 @@ class BotSettingsTest {
         bots.tryMcp(server)
         assertThat(calls.map { it.method }).containsExactly("model.options", "config.get", "mcp.servers.test")
         assertThat(calls.all { it.params.getString("profile") == "nova" }).isTrue()
-        assertThat(requests).isEmpty()
+        // The bot's settings as they are saved come from nowhere else, and quickly.
+        assertThat(requests.map { it.path }).containsExactly("/api/config?profile=nova&include_defaults=false")
         assertThat(view.tries["files"]!!.running).isTrue()
         calls.last().ok("""{"ok":true,"tools":[{"name":"read"},{"name":"write"}]}""")
         assertThat(view.tries["files"]!!.tools).containsExactly("read", "write").inOrder()

@@ -56,6 +56,8 @@ internal data class BotView(
     /** How long the bot thinks before it answers, as its settings say. */
     val effort: String? = null,
     val models: Catalog = Catalog(),
+    /** The models that take over in turn; null until they were read. */
+    val spares: List<SpareModel>? = null,
     val parts: Map<BotPart, Listing<BotSwitch>> = emptyMap(),
     val projects: Listing<BotProject> = Listing(),
     val memories: Listing<BotMemory> = Listing(),
@@ -76,6 +78,7 @@ internal data class BotView(
         const val PICTURE = "picture"
         const val MODEL = "model"
         const val EFFORT = "effort"
+        const val SPARES = "spares"
         const val SOUL = "soul"
         const val DESCRIPTION = "description"
         const val MEMORY = "memory"
@@ -260,6 +263,7 @@ internal class BotSettings(
             Pane.BOT_MODEL -> {
                 readModels()
                 readEffort()
+                readSpares()
             }
             Pane.BOT_PROVIDERS -> readModels()
             Pane.BOT_SKILLS -> readPart(BotPart.SKILL)
@@ -287,6 +291,28 @@ internal class BotSettings(
             if (!mine()) return@rpc
             val detail = BotProtocol.detail(reply?.result?.takeIf { reply.ok })
             update { if (detail != null) it.copy(detail = detail) else it.copy(failed = true) }
+        }
+    }
+
+    private fun readSpares() {
+        val mine = turn("spares")
+        // As it is saved, without what the server would fill in: this is written back.
+        http("GET", "/api/config" + scope() + "&include_defaults=false", null) { reply ->
+            if (mine()) SpareModel.read(reply)?.let { read -> update { it.copy(spares = read) } }
+        }
+    }
+
+    /** The spare models in this order and no others. They are shown so at once, and as they were when the server refuses. */
+    fun setSpares(spares: List<SpareModel>) {
+        val before = _view.value.spares ?: return
+        if (BotView.SPARES in _view.value.saving) return
+        val mine = same()
+        update { it.copy(spares = spares) }
+        save(BotView.SPARES) { done ->
+            http("PUT", "/api/config" + scope(), SpareModel.write(spares)) { reply ->
+                if (reply == null && mine()) update { it.copy(spares = before) }
+                done(if (reply == null) "예비 모델을 저장하지 못했어요" else null)
+            }
         }
     }
 

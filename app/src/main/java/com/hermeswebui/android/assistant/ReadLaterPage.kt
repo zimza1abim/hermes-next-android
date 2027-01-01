@@ -83,7 +83,7 @@ private const val SETUP = "?"
 
 /** What is to be read, with one of it or the settings on a page over the list. */
 @Composable
-internal fun ReadLaterPage(view: ReadLaterView, actions: ReadLaterActions, people: RoutinePeople, home: @Composable (@Composable ColumnScope.() -> Unit) -> Unit) {
+internal fun ReadLaterPage(view: ReadLaterView, actions: ReadLaterActions, people: RoutinePeople, halves: @Composable () -> Unit = {}, home: @Composable (@Composable ColumnScope.() -> Unit) -> Unit) {
     var at by rememberSaveable { mutableStateOf(LIST) }
     val latest by rememberUpdatedState(actions)
     DisposableEffect(Unit) {
@@ -104,7 +104,7 @@ internal fun ReadLaterPage(view: ReadLaterView, actions: ReadLaterActions, peopl
         val found = view.items.firstOrNull { it.path == where }
         val item = kept(found, found != null)
         when {
-            where == LIST -> home { ReadList(view, actions, onSetup = { at = SETUP }) { if (it.note) { latest.onOpen(it); at = it.path } else latest.onFile(it) } }
+            where == LIST -> home { ReadList(view, actions, halves, onSetup = { at = SETUP }) { if (it.note) { latest.onOpen(it); at = it.path } else latest.onFile(it) } }
             where == SETUP -> LeafPage { ReadSetup(view, actions, people) { at = LIST } }
             item == null -> LeafPage {
                 PaneHeader("", onBack = { at = LIST })
@@ -116,7 +116,7 @@ internal fun ReadLaterPage(view: ReadLaterView, actions: ReadLaterActions, peopl
 }
 
 @Composable
-private fun ColumnScope.ReadList(view: ReadLaterView, actions: ReadLaterActions, onSetup: () -> Unit, onOpen: (ReadItem) -> Unit) {
+private fun ColumnScope.ReadList(view: ReadLaterView, actions: ReadLaterActions, halves: @Composable () -> Unit, onSetup: () -> Unit, onOpen: (ReadItem) -> Unit) {
     var adding by rememberSaveable { mutableStateOf(false) }
     // How many minutes there are to read in; 0 is all of it.
     var spare by rememberSaveable { mutableStateOf(0) }
@@ -127,6 +127,7 @@ private fun ColumnScope.ReadList(view: ReadLaterView, actions: ReadLaterActions,
             RoundIcon(Icons.Rounded.Add, stringResource(R.string.read_add), filled = true) { adding = true }
         }
     }
+    halves()
     Notice(view.notice, actions.onNoticeShown)
     if (view.folder == null) {
         EmptyState(stringResource(R.string.read_none_title), stringResource(R.string.read_folder_ask), stringResource(R.string.read_folder_pick), onSetup)
@@ -154,7 +155,7 @@ private fun ColumnScope.ReadList(view: ReadLaterView, actions: ReadLaterActions,
                         }
                     }
                 }
-                rows("unread", R.string.read_later, shown, view, onOpen)
+                rows("unread", R.string.read_unread, shown, view, onOpen)
                 if (shown.isEmpty() && unread.isNotEmpty()) item(key = "too-long") { Text(stringResource(R.string.read_too_long), style = InkType.Label, modifier = Modifier.padding(start = 6.dp, top = 16.dp)) }
                 rows("read", R.string.read_done, read, view, onOpen)
                 rows("files", R.string.read_files, files, view, onOpen)

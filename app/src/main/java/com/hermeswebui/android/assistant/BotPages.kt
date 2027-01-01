@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -83,6 +87,7 @@ internal class BotPageModel(
     val view: BotView,
     val bots: List<ProfileRow> = emptyList(),
     val avatar: (String) -> ImageBitmap? = { null },
+    val limits: BotLimits? = null,
 ) {
     val bot: ProfileRow? get() = bots.firstOrNull { it.name == view.profile }
     val title: String get() = bot?.title ?: view.profile
@@ -109,6 +114,7 @@ internal class BotActions(
     val onModel: (AssistantModel, Boolean) -> Unit = { _, _ -> },
     val onDropQuestion: () -> Unit = {},
     val onEffort: (String) -> Unit = {},
+    val onSpares: (List<SpareModel>) -> Unit = {},
     val onSwitch: (BotPart, BotSwitch, Boolean) -> Unit = { _, _, _ -> },
     val onAddMcp: (name: String, address: String, token: String, added: () -> Unit) -> Unit = { _, _, _, _ -> },
     val onRemoveMcp: (BotSwitch) -> Unit = {},
@@ -140,7 +146,7 @@ internal fun ColumnScope.BotPanes(pane: Pane, model: BotPageModel, menu: MenuVie
         Pane.BOT_MODEL -> {
             PaneHeader(stringResource(R.string.bot_model), onBack = up, trailing = refresh)
             Notice(view.notice, actions.onNoticeShown)
-            BotModels(view, actions)
+            BotModels(view, model.limits, actions)
         }
         Pane.BOT_PROVIDERS -> {
             PaneHeader(stringResource(R.string.bot_providers), onBack = up, trailing = refresh)
@@ -419,7 +425,8 @@ private fun SwitchRow(row: BotSwitch, saving: Boolean, onRow: ((BotSwitch) -> Un
 }
 
 @Composable
-private fun ColumnScope.BotModels(view: BotView, actions: BotActions) {
+private fun ColumnScope.BotModels(view: BotView, limits: BotLimits?, actions: BotActions) {
+    var adding by remember { mutableStateOf(false) }
     var query by rememberSaveable(view.profile) { mutableStateOf("") }
     val needle = query.trim()
     val chosen = view.detail?.model
@@ -432,6 +439,11 @@ private fun ColumnScope.BotModels(view: BotView, actions: BotActions) {
     LazyColumn(contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 28.dp), modifier = Modifier.fillMaxSize()) {
         item(key = "effort-title") { SectionTitle(stringResource(R.string.assistant_menu_thinking), null, Modifier.padding(horizontal = 12.dp)) }
         item(key = "effort") { EffortChips(view.effort, { it?.let(actions.onEffort) }, standard = false) }
+        if (needle.isEmpty()) {
+            if (limits != null && limits.limits.isNotEmpty()) item(key = "limits") { LimitList(limits) }
+            view.spares?.let { spares -> item(key = "spares") { SpareList(spares, view.models.providers, BotView.SPARES in view.saving, { adding = true }, actions.onSpares) } }
+            item(key = "models-title") { SectionTitle(stringResource(R.string.bot_model_own), null, Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)) }
+        }
         item(key = "search") {
             SearchField(query, { query = it }, stringResource(R.string.assistant_model_search_hint), Modifier.padding(horizontal = 6.dp).padding(top = 10.dp, bottom = 4.dp))
         }
@@ -453,6 +465,79 @@ private fun ColumnScope.BotModels(view: BotView, actions: BotActions) {
             }
         }
         item(key = "note") { Text(stringResource(R.string.bot_model_note), style = InkType.Label, modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp)) }
+    }
+    if (adding) InkSheet(onDismiss = { adding = false }) {
+        Text(stringResource(R.string.spares_add), style = InkType.Title, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+        val there = view.spares.orEmpty()
+        val free = view.models.providers.map { provider -> provider.name to provider.models.filter { entry -> entry != chosen && there.none { it.provider == entry.provider && it.model == entry.model } } }.filter { it.second.isNotEmpty() }
+        if (free.isEmpty()) Text(stringResource(R.string.spares_none), style = InkType.Label, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+            free.forEachIndexed { place, (provider, free) ->
+                item(key = "spare-provider-$place") { SectionTitle(provider, null, Modifier.padding(horizontal = 6.dp)) }
+                items(free, key = { "spare $place ${it.key}" }) { entry -> ModelRow(modelName(entry.model), entry.model, false) { adding = false; actions.onSpares(there + SpareModel.of(entry)) } }
+            }
+        }
+    }
+}
+
+/** How much is left at each provider the bot can use. */
+@Composable
+private fun LimitList(limits: BotLimits) {
+    Column(Modifier.padding(horizontal = 6.dp)) {
+        SectionTitle(stringResource(R.string.limits_title), null, Modifier.padding(horizontal = 6.dp))
+        InkGroup {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Those that say something first.
+                limits.limits.sortedBy { it.windows.isEmpty() }.forEach { limit ->
+                    val tight = limit.tightest
+                    Column {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(limit.name, style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(
+                                if (tight == null) stringResource(R.string.limits_unknown) else listOfNotNull(listOfNotNull(tight.span, stringResource(R.string.limits_left, tight.left)).joinToString(" "), LimitProtocol.until(tight.resetsAt, java.time.Instant.now())?.let { stringResource(R.string.limits_full, it) }).joinToString(" · "),
+                                style = InkType.Label.copy(fontSize = 13.sp), maxLines = 1, modifier = Modifier.padding(start = 10.dp),
+                            )
+                        }
+                        if (tight != null) Box(Modifier.padding(top = 7.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(Ink.FillStrong)) {
+                            Box(Modifier.fillMaxWidth((tight.left / 100f).coerceIn(0f, 1f)).height(6.dp).clip(CircleShape).background(if (tight.left <= 10) Ink.Red else if (tight.left <= 25) Ink.Amber else Ink.Green))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The models that take over, in their turn: a tap offers to move or to take one out. */
+@Composable
+private fun SpareList(spares: List<SpareModel>, providers: List<CatalogProvider>, saving: Boolean, onAdd: () -> Unit, onChange: (List<SpareModel>) -> Unit) {
+    Column(Modifier.padding(start = 6.dp, end = 6.dp, top = 10.dp)) {
+        SectionTitle(stringResource(R.string.spares_title), null, Modifier.padding(horizontal = 6.dp))
+        InkGroup {
+            spares.forEachIndexed { index, spare ->
+                var menu by remember(spare.key) { mutableStateOf(false) }
+                Box {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !saving, role = Role.Button) { menu = true }.heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${index + 1}", style = InkType.Row.copy(color = Ink.Muted), modifier = Modifier.padding(end = 14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(modelName(spare.model).ifBlank { spare.provider }, style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(providers.firstOrNull { it.slug == spare.provider }?.name ?: spare.provider, style = InkType.Label.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(Icons.Rounded.MoreHoriz, null, tint = Ink.Faint, modifier = Modifier.size(22.dp))
+                    }
+                    InkMenu(menu, onDismiss = { menu = false }) {
+                        if (index > 0) InkMenuRow(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.spares_earlier)) { menu = false; onChange(moved(spares, index, index - 1)) }
+                        if (index < spares.size - 1) InkMenuRow(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.spares_later)) { menu = false; onChange(moved(spares, index, index + 1)) }
+                        InkMenuRow(Icons.Rounded.DeleteOutline, stringResource(R.string.spares_remove), danger = true) { menu = false; onChange(spares - spare) }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().clickable(enabled = !saving, role = Role.Button, onClick = onAdd).heightIn(min = 54.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Add, null, tint = Ink.Accent, modifier = Modifier.size(20.dp))
+                Text(stringResource(R.string.spares_add), style = InkType.Row.copy(color = Ink.Accent), modifier = Modifier.padding(start = 12.dp))
+            }
+        }
+        Text(stringResource(R.string.spares_note), style = InkType.Label.copy(fontSize = 13.sp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
     }
 }
 
@@ -617,7 +702,7 @@ private fun McpDialog(saving: Boolean, onDismiss: () -> Unit, onAdd: (String, St
 
 /** One text to change. [blank] says whether it may be left empty; [onRemove] offers to take the whole thing away. */
 @Composable
-private fun TextDialog(title: String, current: String, lines: Int = 1, max: Int = 20_000, blank: Boolean = true, onDismiss: () -> Unit, onRemove: (() -> Unit)? = null, onSave: (String) -> Unit) {
+internal fun TextDialog(title: String, current: String, lines: Int = 1, max: Int = 20_000, blank: Boolean = true, onDismiss: () -> Unit, onRemove: (() -> Unit)? = null, onSave: (String) -> Unit) {
     var text by rememberSaveable(current) { mutableStateOf(current) }
     val ready = text.trim() != current.trim() && (blank || text.isNotBlank())
     InkDialog(onDismiss) {

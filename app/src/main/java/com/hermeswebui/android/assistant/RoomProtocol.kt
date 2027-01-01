@@ -132,9 +132,20 @@ object RoomProtocol {
      * Appends the user's message. [eventId] is the idempotency key: resending the same id after a lost
      * reply never posts twice. A new message starts its own thread, named after itself, as on Desktop.
      */
-    fun send(id: Int, roomId: String, eventId: String, text: String, profile: String? = null): String =
+    /** [files] are the manifests of what was uploaded for it, see [manifest]. */
+    internal fun send(id: Int, roomId: String, eventId: String, text: String, profile: String? = null, files: List<String> = emptyList()): String =
         call(id, "groups.send", about(roomId, profile).put("event_id", eventId)
-            .put("payload", JSONObject().put("text", text).put("attachments", JSONArray()).put("thread_id", eventId)))
+            .put("payload", JSONObject().put("text", text).put("attachments", RoomUploads.array(files)).put("thread_id", eventId)))
+
+    internal fun upload(roomId: String, uploadId: String, file: RoomFileBytes, profile: String?): JSONObject = about(roomId, profile)
+        .put("upload_id", uploadId).put("kind", RoomUploads.kind(file.mime)).put("name", file.name).put("mime", file.mime).put("data_base64", file.base64)
+
+    /** What a message says of an uploaded file: of the receipt only these, for the server takes no others. */
+    internal fun manifest(receipt: JSONObject): String? {
+        val fields = listOf("attachment_id", "kind", "name", "mime", "size")
+        if (fields.any { receipt.isNull(it) }) return null
+        return JSONObject().apply { fields.forEach { put(it, receipt.get(it)) } }.toString()
+    }
 
     /** How many bots a group takes. */
     val SIZE = 2..6

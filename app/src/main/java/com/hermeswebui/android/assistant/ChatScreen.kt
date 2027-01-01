@@ -229,6 +229,12 @@ internal fun ChatScreen(
     routines: RoutineActions = RoutineActions(),
     reading: ReadLaterView = ReadLaterView(),
     readingActions: ReadLaterActions = ReadLaterActions(),
+    limits: Map<String, BotLimits> = emptyMap(),
+    discover: DiscoverView = DiscoverView(),
+    discoverActions: DiscoverActions = DiscoverActions(),
+    /** Which half of discover is open: what is to be read, or what is looked into. */
+    later: Boolean = false,
+    onLater: (Boolean) -> Unit = {},
 ) = ChatTheme {
     val calm = rememberCalmMotion()
     // The open chat's bot: the profile it belongs to, else the server's own.
@@ -287,7 +293,7 @@ internal fun ChatScreen(
         var lastRoom by remember { mutableStateOf(room) }
         if (under == Pane.ROOM) lastRoom = room
         val dock = DockModel(
-            news = setOfNotNull(DockTab.CHATS.takeIf { view.waiting.isNotEmpty() || view.chats.any { it.unread } }, DockTab.ROUTINES.takeIf { menu.results.any { it.unread } }),
+            news = setOfNotNull(DockTab.CHATS.takeIf { view.waiting.isNotEmpty() || view.chats.any { it.unread } }, DockTab.DISCOVER.takeIf { discover.items.any { !it.seen } }, DockTab.ROUTINES.takeIf { menu.results.any { it.unread } }),
             onTab = { menuActions.onPane(it.pane) }, onVoice = chats.onVoice,
         )
         // A page over the chats pushes them back a little, so the two do not look like one flat strip.
@@ -315,17 +321,22 @@ internal fun ChatScreen(
                     pinned = view.chats.any { it.kind == ChatKind.ROOM && it.pinned && it.id == lastRoom.state.open?.room?.id },
                     onPin = { pinned -> view.chats.firstOrNull { it.kind == ChatKind.ROOM && it.id == lastRoom.state.open?.room?.id }?.let { chats.onPin(it, pinned) } },
                 )
-                else ChatPane(state, draft, mode, photos, preparing, models, actions, bot, chats.onBackToList, actions.onNewChat)
+                else ChatPane(state, draft, mode, photos, preparing, models, actions, limits[state.profile ?: botRow?.name], bot, chats.onBackToList, actions.onNewChat)
             },
         ) }
         MenuLayer(menuPane, onBack = goBack) { page ->
             when (page) {
                 Pane.MENU -> DockPage(DockTab.MENU, dock) { MenuPanes(page, menu, menuActions, link = state.link) }
-                Pane.READ -> ReadLaterPage(reading, readingActions, RoutinePeople(state.profiles, avatarOf)) { DockPage(DockTab.DISCOVER, dock, it) }
+                Pane.READ -> {
+                    val people = RoutinePeople(state.profiles, avatarOf)
+                    val halves = @Composable { DiscoverHalves(later, onLater) }
+                    if (later) ReadLaterPage(reading, readingActions, people, halves) { DockPage(DockTab.DISCOVER, dock, it) }
+                    else DiscoverPage(discover, discoverActions, people, halves) { DockPage(DockTab.DISCOVER, dock, it) }
+                }
                 Pane.CRON -> RoutinesPage(menu, menuActions, routines, RoutinePeople(state.profiles, avatarOf), only = null, home = { DockPage(DockTab.ROUTINES, dock, it) }, onBack = null)
                 Pane.BOT_CRON -> RoutinesPage(menu, menuActions, routines, RoutinePeople(state.profiles, avatarOf), only = botView.profile, home = { LeafPage(it) }, onBack = goBack)
                 else -> Column(Modifier.fillMaxSize().background(Ink.Canvas).statusBarsPadding().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-                    MenuPanes(page, menu, menuActions, BotPageModel(botView, state.profiles, avatarOf), botActions, work)
+                    MenuPanes(page, menu, menuActions, BotPageModel(botView, state.profiles, avatarOf, limits[botView.profile]), botActions, work)
                 }
             }
         }
@@ -1305,6 +1316,7 @@ private fun ChatPane(
     preparing: Int,
     models: ModelChoice,
     actions: AssistantActions,
+    limits: BotLimits?,
     bot: Bot?,
     onList: () -> Unit,
     onNew: () -> Unit,
@@ -1331,7 +1343,12 @@ private fun ChatPane(
                 actions.onVoice?.let { call -> RoundIcon(Icons.Rounded.Call, stringResource(R.string.chat_action_voice_start), filled = true, onClick = call) }
             }
         },
-        footer = { modifier -> Footer(state, draft, mode, photos, preparing, conversation = true, keepsKeyboard = true, actions = actions, modifier = modifier) },
+        footer = { modifier ->
+            Column(modifier) {
+                LimitNotice(limits)
+                Footer(state, draft, mode, photos, preparing, conversation = true, keepsKeyboard = true, actions = actions)
+            }
+        },
     ) { padding, backdrop ->
         val spoken = state.history.isNotEmpty() || state.turns.isNotEmpty() || state.requests.isNotEmpty()
         when {
@@ -1344,6 +1361,30 @@ private fun ChatPane(
                 Text(stringResource(R.string.chat_greeting_prompt), style = InkType.Display, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 18.dp, bottom = 16.dp))
                 ModelChip(models, actions)
             }
+        }
+    }
+}
+
+/** Over the field: that the bot's provider has little left, and when there is more again. A tap puts it away for this chat. */
+@Composable
+private fun LimitNotice(limits: BotLimits?) {
+    var now by remember { mutableStateOf(java.time.Instant.now()) }
+    WhileShown(limits) {
+        while (limits != null) {
+            now = java.time.Instant.now()
+            delay(60_000)
+        }
+    }
+    val words = remember(limits, now) { LimitProtocol.warning(limits, now) }
+    var away by rememberSaveable { mutableStateOf(false) }
+    val close = stringResource(R.string.limits_close)
+    AnimatedVisibility(words != null && !away, enter = Motion.unfold(LocalCalmMotion.current), exit = Motion.fold(LocalCalmMotion.current), modifier = Modifier.padding(horizontal = 16.dp)) {
+        Row(
+            Modifier.padding(bottom = 8.dp).glass(CircleShape).clickable(onClickLabel = close, role = Role.Button) { away = true }.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusDot(Ink.Amber, blinking = false)
+            Text(kept(words.orEmpty(), words != null), style = InkType.Label.copy(fontWeight = FontWeight.Medium, color = Ink.Text), maxLines = 2, modifier = Modifier.padding(start = 9.dp))
         }
     }
 }

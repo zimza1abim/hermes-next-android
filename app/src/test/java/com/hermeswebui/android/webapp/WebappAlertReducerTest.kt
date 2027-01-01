@@ -118,6 +118,17 @@ class WebappAlertReducerTest {
     }
 
     @Test
+    fun `a routine's run is told by the routine, and by its chat only once somebody was there`() {
+        val run = GatewayEvent.SessionInfo("s1", storedId = "stored-1", running = true, title = "아침 · Jan 01 20:12", profile = "nova", source = "cron")
+        listOf(completed, GatewayEvent.TurnEnded("s1", TurnOutcome.COMPLETE, "[SILENT]", null), GatewayEvent.TurnEnded("s1", TurnOutcome.ERROR, null, "Timed out")).forEach { ended ->
+            assertWithMessage("$ended").that(effectsOf(*hidden, Inbound(doc, 1, run), Inbound(doc, 1, ended))).isEmpty()
+        }
+        assertThat((effectsOf(*hidden, Inbound(doc, 1, run), Inbound(doc, 1, approval)).single() as Post).alert.kind).isEqualTo(GatewayAlertKind.APPROVAL)
+        val been = arrayOf(WebappInput.ShownElsewhere(setOf("stored-1")), WebappInput.ShownElsewhere(emptySet()))
+        assertThat(effectsOf(*hidden, Inbound(doc, 1, run), *been, Inbound(doc, 1, completed)).filterIsInstance<Post>()).hasSize(1)
+    }
+
+    @Test
     fun `a chat of the native screens is followed as soon as it is asked something`() {
         val live = arrayOf(WebappInput.KnownWebapp(true), Visibility(false), WebappInput.TicketMinted(1, "t"), WebappInput.MonitorOpened(1), WebappInput.MonitorReceived(1, MonitorFrame.Ready))
         val asked = WebappInput.Noted(GatewayEvent.SessionInfo("run", "chat", running = true, title = null, profile = "nova"))
@@ -244,6 +255,11 @@ class WebappAlertReducerTest {
         assertThat(WebappAlertReducer.alertTitle("Fix the build", "Done", preview = true)).isEqualTo("Fix the build")
         assertThat(WebappAlertReducer.alertTitle(null, "\n  \n  First line  \nsecond", preview = true)).isEqualTo("First line")
         assertThat(WebappAlertReducer.alertTitle(" ", "Done", preview = true)).isEqualTo("Done")
+        assertThat(WebappAlertReducer.alertTitle("비타민 · b8dc", "Done", preview = true)).isEqualTo("비타민")
+        assertThat(WebappAlertReducer.unmarked("아침 인사 · Jan 01 20:14")).isEqualTo("아침 인사")
+        // Also when the title is learned only after the alert.
+        val late = GatewayEvent.SessionTitled("s1", "비타민 · b8dc")
+        assertThat(effectsOf(*hidden, Inbound(doc, 1, completed), Inbound(doc, 1, late)).filterIsInstance<Post>().last().alert.title).isEqualTo("비타민")
         assertThat(WebappAlertReducer.alertTitle(null, " \n ", preview = true)).isNull()
         assertThat(WebappAlertReducer.alertTitle(null, null, preview = true)).isNull()
         assertThat(WebappAlertReducer.alertTitle("Fix the build", "Done", preview = false)).isNull()

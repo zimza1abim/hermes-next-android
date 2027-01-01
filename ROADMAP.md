@@ -93,3 +93,8 @@ Nothing open.
 | UX-038 | 2027-01-01 | Native chats | Chats that stand still until they are answered are on a card on top of the list, and what is asked says how long somebody waits for it. |
 | BUG-098 | 2027-01-01 | Sharing | What was shared before the app had been connected to its server once was lost on the way to the chats. |
 | BUG-099 | 2027-01-01 | Native chats | Something new above the first row of a list came in out of sight. |
+| UX-039 | 2027-01-01 | Discover | A bot looks a question up: it shows a plan first, starts after a yes, and answers with a conclusion, a text and the pages it read. It shares its place in the dock with read later. |
+| UX-040 | 2027-01-01 | Models | A bot's model page shows what is left at each provider that tells, and the models that take over, which can be added, moved and taken out. A chat says so when its bot's own provider has a tenth or less left. |
+| UX-041 | 2027-01-01 | Group chats | Photos and files can be sent to a group, up to eight with a message. |
+| BUG-100 | 2027-01-01 | Alerts | An answer of another bot that was over between two looks at its chats raised no alert. |
+| BUG-101 | 2027-01-01 | Alerts | A routine that ended could be told twice, and was told with its alerts off or when it had nothing to say: the chat of its run raised an alert of its own. |

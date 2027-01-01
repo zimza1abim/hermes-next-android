@@ -95,6 +95,16 @@ internal class GatewayMonitorLink(
         },
     )
     private val everyBot = bots
+    private val quick = QuickTurns()
+
+    /** Tells of an answer of [bot] in chat [id] that was over before the chat was followed; from now on it is. */
+    private fun tellQuick(id: String, bot: String) = call("session.resume", JSONObject().put("session_id", id).put("profile", bot)) { resumed ->
+        if (resumed == null) return@call
+        attached += id
+        val words = QuickTurns.lastAnswer(resumed) ?: return@call
+        deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(GatewayEvent.TurnEnded(id, TurnOutcome.COMPLETE, words, null))))
+    }
+
     private val routines = RoutineWatch(
         send = ::call,
         later = { delay, run -> handler.postDelayed(run, delay) },
@@ -125,7 +135,10 @@ internal class GatewayMonitorLink(
             val others = if (own != null) everyBot().filter { it != own } else emptyList()
             others.forEach { bot ->
                 call("session.active_list", JSONObject().put("profile", bot)) { result ->
-                    result?.let { GatewayProtocol.parseActiveSessions(it, bot) }?.forEach { deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it))) }
+                    if (result == null) return@call
+                    val live = GatewayProtocol.parseActiveSessions(result, bot)
+                    live.forEach { deliver(WebappInput.MonitorReceived(gen, MonitorFrame.Inbound(it))) }
+                    quick.look(bot, result).filter { it !in attached }.forEach { id -> tellQuick(id, bot) }
                 }
             }
             val interactive = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
@@ -398,6 +411,7 @@ internal class GatewayMonitorLink(
         replayRequests.clear()
         rooms.clear()
         routines.clear()
+        quick.clear()
         replayEpoch = null
         val editor = preferences.edit()
         cursorKey?.let(editor::remove)

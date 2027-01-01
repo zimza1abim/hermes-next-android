@@ -710,7 +710,7 @@ class WebappGatewayCoordinator private constructor(
         } else if (bot != null) {
             // The bot's name takes the title's place, so the chat's goes beside the reason. With previews off
             // the bot is still named, but nothing it wrote is.
-            val chat = if (alert.kind == GatewayAlertKind.ROUTINE) alert.title else state.sessions[alert.sessionId]?.title?.takeIf { alert.title == it }
+            val chat = if (alert.kind == GatewayAlertKind.ROUTINE) alert.title else state.sessions[alert.sessionId]?.title?.let(WebappAlertReducer::unmarked)?.takeIf { alert.title == it }
             builder.setSubText(listOfNotNull(chat, subText).joinToString(" · "))
             if (!alert.kind.isPrompt) builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
             // What a bot says is written with marks for bold and code; a command is shown as it would run.

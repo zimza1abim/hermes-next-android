@@ -46,6 +46,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private val pickPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
         uris.forEach(controller::addImage)
     }
+    private val pickRoomPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(RoomUploads.MOST)) { rooms.attach(it) }
+    private val pickRoomFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { rooms.attach(it) }
     private var roomWait: kotlinx.coroutines.Job? = null
     /** Whether the open conversation's edge shows beside the list; the home button puts it away until a chat is opened. */
     private val peek = mutableStateOf(true)
@@ -118,7 +120,15 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val results by inbox.results.collectAsState()
             val readingView by reading.view.collectAsState()
             val waitingChats by waiting.chats.collectAsState()
+            val discoverView by discover.view.collectAsState()
+            val limitsView by limits.view.collectAsState()
+            // The bot of the open chat: what it has left is looked up when its chat is opened, and not again for a while.
+            val talking = state.profile ?: state.profiles.firstOrNull { it.own }?.name
+            LaunchedEffect(talking, currentPaneIsChat()) { if (talking != null && currentPaneIsChat()) limits.read(talking) }
             val botView by bots.view.collectAsState()
+            // A model that was changed here counts at once.
+            val botModel = botView.detail?.model
+            LaunchedEffect(botView.profile, botModel) { if (botModel != null) limits.moved(botView.profile, botModel.provider) }
             val kanbanView by kanban.view.collectAsState()
             val artifactsView by artifacts.view.collectAsState()
             val currentPeek = peek.value
@@ -171,7 +181,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val menuView = remember(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, results) {
                 MenuView(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, results)
             }
-            val roomModel = remember(roomState, roomDraft) { RoomScreenModel(roomState, roomDraft, roomActions) }
+            val roomFiles by rooms.uploads.files.collectAsState()
+            val roomModel = remember(roomState, roomDraft, roomFiles) { RoomScreenModel(roomState, roomDraft, roomActions, roomFiles) }
             Box {
                 ChatScreen(
                 state = state,
@@ -192,6 +203,11 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 routines = routineActions,
                 reading = readingView,
                 readingActions = readingActions,
+                limits = limitsView,
+                discover = discoverView,
+                discoverActions = discoverActions,
+                later = later.value,
+                onLater = { later.value = it },
                 )
                 shared.value?.let { share ->
                     ChatTheme {
@@ -307,6 +323,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             onApproveTask = rooms::approveTask,
             onNoticeShown = rooms::noticeShown,
             onBot = ::openBot,
+            onPick = { photos -> runCatching { if (photos) pickRoomPhotos.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) else pickRoomFiles.launch("*/*") } },
+            onTakeOut = rooms.uploads::remove,
             onFile = { message, file, said -> rooms.state.value.open?.let { RoomFiles.save(applicationContext, rooms, it.room, message, file, said) } },
         )
     }
@@ -488,7 +506,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 kanban.open()
             }
             Pane.ARTIFACTS, Pane.BOT_ARTIFACTS -> readArtifacts(next)
-            else -> if (next.ofBot) bots.refresh(next)
+            else -> if (next.ofBot) { if (next == Pane.BOT_MODEL) limits.read(bots.view.value.profile); bots.refresh(next) }
         }
     }
 
@@ -519,8 +537,35 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private fun keepForLater(link: String, title: String?) {
         shared.value = null
         reading.save(link, title)
+        later.value = true
         pane.value = Pane.READ
     }
+
+    /** Whether what is to be read is open in discover, instead of what is looked into. */
+    private val later = mutableStateOf(false)
+    private val discover by lazy { DiscoverController(http, rooms::ask, ReadLaterPrefs(applicationContext)) }
+
+    private val discoverActions by lazy {
+        DiscoverActions(
+            onStart = discover::start, onPlaces = discover::readPlaces, onApprove = discover::approve, onRevise = discover::revise, onAgain = discover::again, onStop = discover::stop, onSeen = discover::seen,
+            onForget = { item ->
+                discover.forget(item.id)
+                // The chat it happened in goes too; one that is gone already is as good.
+                item.chat?.let { chat -> admin.deleteChat(ChatRow(chat, item.question, null, null, profile = item.profile)) { gone -> if (!gone) discover.say("서버의 대화는 지우지 못했어요") } }
+            },
+            onLook = discover::look,
+            onTalk = { item -> item.chat?.let { openRun(it, item.question, item.profile) } },
+            onShare = { item ->
+                val text = listOfNotNull(item.question, item.conclusion, item.body, item.sources.takeIf { it.isNotEmpty() }?.joinToString("\n") { "[${it.n}] ${it.title} ${it.url}" }).joinToString("\n\n")
+                runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, item.question).putExtra(Intent.EXTRA_TEXT, text), null)) }
+            },
+            onSource = { source -> if (!AssistantMarkdown.isSafeWebUrl(source.url) || runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url))) }.isFailure) discover.say("이 주소를 열 수 없어요") },
+            onNoticeShown = discover::noticeShown,
+        )
+    }
+
+    private val limits by lazy { LimitsController(rooms::ask, { wait, then -> lifecycleScope.launch { kotlinx.coroutines.delay(wait); then() } }) }
+    private fun currentPaneIsChat() = pane.value == Pane.CHAT
 
     private var waitingFrom: String? = null
     private val waiting by lazy { WaitingChats(rooms::ask) }
@@ -639,7 +684,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         BotActions(
             onOpen = ::openBot,
             onLeave = { pane.value = botFrom },
-            onRefresh = { if (it == Pane.BOT) admin.refreshCron(); bots.refresh(it) },
+            onRefresh = { if (it == Pane.BOT) admin.refreshCron(); if (it == Pane.BOT_MODEL) limits.read(bots.view.value.profile, anew = true); bots.refresh(it) },
+            onSpares = bots::setSpares,
             onNoticeShown = bots::noticeShown,
             onRename = bots::rename,
             onPickPicture = {
@@ -720,7 +766,9 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         controller.refreshProfiles()
         inbox.refresh(controller.state.value.profiles.map { it.name })
         reading.serverMayHaveChanged()
-        ServerMark.current(this).let { if (it != waitingFrom) { waitingFrom = it; waiting.clear() } }
+        discover.serverMayHaveChanged()
+        discover.look()
+        ServerMark.current(this).let { if (it != waitingFrom) { waitingFrom = it; waiting.clear(); limits.clear() } }
     }
 
     override fun onStop() {

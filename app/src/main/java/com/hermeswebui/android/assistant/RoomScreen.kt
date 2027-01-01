@@ -4,6 +4,11 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,10 +94,13 @@ internal class RoomActions(
     val onBot: ((String) -> Unit)? = null,
     /** Downloads a file that went with a message; the last one is told how that goes. */
     val onFile: ((RoomMessage, RoomFile, (String) -> Unit) -> Unit)? = null,
+    /** Lets the user pick photos, or files when it is not true, for the message; null where nothing can be picked. */
+    val onPick: ((photos: Boolean) -> Unit)? = null,
+    val onTakeOut: (String) -> Unit = {},
 )
 
 /** What the room pane shows: the rooms' state and the open room's unsent text. */
-internal data class RoomScreenModel(val state: RoomState, val draft: String, val actions: RoomActions)
+internal data class RoomScreenModel(val state: RoomState, val draft: String, val actions: RoomActions, val files: List<RoomUpload> = emptyList())
 
 /**
  * One bot group chat: its log, newest at the bottom, and a field to write to every bot in it. The bots'
@@ -192,7 +200,7 @@ internal fun RoomPane(
                     }
                 }
                 if (noDriver) Text(stringResource(R.string.room_no_driver), style = InkType.Label, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 6.dp))
-                RoomComposer(model.draft, enabled = view != null && !noDriver, waiting = waiting, working = driverState.working, roster, avatar, actions)
+                RoomComposer(model.draft, model.files, enabled = view != null && !noDriver, waiting = waiting, working = driverState.working, roster, avatar, actions)
             }
         },
     ) { padding, backdrop -> CompositionLocalProvider(LocalMentions provides remember(roster, avatar) { MentionBook(roster, avatar) }) {
@@ -349,7 +357,8 @@ private fun WorkItem(work: RoomWork, roster: RoomRoster, avatar: (String) -> Ima
 @Composable
 private fun PendingItem(outgoing: RoomOutgoing, actions: RoomActions) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.widthIn(max = 320.dp).alpha(0.6f)) { QuestionBubble(outgoing.text, maxLines = 12) }
+        if (outgoing.text.isNotEmpty()) Box(Modifier.widthIn(max = 320.dp).alpha(0.6f)) { QuestionBubble(outgoing.text, maxLines = 12) }
+        outgoing.fileNames.forEach { Text("\uD83D\uDCCE $it", style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         if (outgoing.sending) Text(stringResource(R.string.room_outgoing_sending), style = InkType.Meta)
         else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.room_outgoing_unconfirmed), style = InkType.Meta)
@@ -401,9 +410,26 @@ private class MentionColour(private val roster: RoomRoster, private val tints: M
     override fun hashCode() = roster.hashCode() * 31 + tints.hashCode()
 }
 
+/** What goes with the message: each on its way, there, or not taken, and it can be taken out again. */
 @Composable
-private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, working: Boolean, roster: RoomRoster, avatar: (String) -> ImageBitmap?, actions: RoomActions) {
-    val ready = enabled && !waiting && draft.isNotBlank()
+private fun UploadRow(files: List<RoomUpload>, onTakeOut: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        files.forEach { file ->
+            Row(Modifier.glass(RoundedCornerShape(18.dp)).heightIn(min = 48.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (file.thumbnail != null) PhotoThumb(file.thumbnail, 34.dp) else Icon(Icons.Rounded.AttachFile, null, tint = Ink.Muted, modifier = Modifier.padding(start = 4.dp).size(20.dp))
+                Column(Modifier.padding(start = 8.dp).widthIn(max = 130.dp)) {
+                    Text(file.name, style = InkType.Label.copy(color = Ink.Text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!file.ready) Text(stringResource(if (file.failed) R.string.room_attach_failed else R.string.room_attach_sending), style = InkType.Meta.copy(color = if (file.failed) Ink.Red else Ink.Muted), maxLines = 1)
+                }
+                RoundIcon(Icons.Rounded.Close, stringResource(R.string.room_attach_remove, file.name)) { onTakeOut(file.id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoomComposer(draft: String, files: List<RoomUpload>, enabled: Boolean, waiting: Boolean, working: Boolean, roster: RoomRoster, avatar: (String) -> ImageBitmap?, actions: RoomActions) {
+    val ready = enabled && !waiting && (draft.isNotBlank() || files.isNotEmpty()) && files.all { it.ready }
     val turn = rememberMessageField()
     val view = LocalView.current
     // The field keeps its own cursor; a draft set from outside puts it at the end.
@@ -418,11 +444,22 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
     MentionMenu(matches, avatar) { face ->
         query?.let { typing -> roster.complete(field.text, typing, face).let { (text, cursor) -> put(text, cursor) } }
     }
+    if (files.isNotEmpty()) UploadRow(files, actions.onTakeOut)
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp).heightIn(min = 54.dp)
             .glass(RoundedCornerShape(27.dp)).padding(horizontal = 1.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
+        actions.onPick?.let { pick ->
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                InputAction(stringResource(R.string.room_attach), Color.Transparent, enabled, onClick = { menu = true }) { Icon(Icons.Rounded.Add, null, tint = if (enabled) Ink.Text else Ink.Muted, modifier = Modifier.size(24.dp)) }
+                InkMenu(menu, onDismiss = { menu = false }) {
+                    InkMenuRow(Icons.Rounded.PhotoLibrary, stringResource(R.string.room_attach_photo)) { menu = false; pick(true) }
+                    InkMenuRow(Icons.Rounded.AttachFile, stringResource(R.string.room_attach_file)) { menu = false; pick(false) }
+                }
+            }
+        }
         InputAction(stringResource(R.string.room_mention_start_cd), Color.Transparent, enabled, onClick = {
             val at = field.selection.end
             val gap = if (at == 0 || field.text[at - 1].isWhitespace()) "" else " "
@@ -451,7 +488,7 @@ private fun RoomComposer(draft: String, enabled: Boolean, waiting: Boolean, work
             }
         }
         // The bots are talking and nothing is typed: the button stops them, as in a chat of one's own.
-        if (working && draft.isBlank()) InputAction(stringResource(R.string.room_control_stop), Ink.Primary, onClick = actions.onStop) {
+        if (working && draft.isBlank() && files.isEmpty()) InputAction(stringResource(R.string.room_control_stop), Ink.Primary, onClick = actions.onStop) {
             Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(Ink.OnPrimary))
         } else InputAction(stringResource(R.string.room_send_cd), if (ready) Ink.Primary else Ink.FillStrong, ready, onClick = {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)

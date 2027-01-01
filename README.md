@@ -99,6 +99,8 @@ Webapp and other devices.
 | **Output** | Markdown with headings, lists, quotes, tables, and code blocks with line numbers and copy |
 | **Routines** | Jobs bots do on their own: made, changed, paused, run and deleted here; what came of them, why one failed, and alerts for each on this phone |
 | **Read later** | Links shared to the app, each a Markdown file in a folder of your choice (an Obsidian vault works), summed up by a bot; what fits the minutes you have |
+| **Discover** | A bot looks something up for you: a plan to agree to first, then a conclusion, the text and its sources |
+| **Limits and spare models** | What is left at the providers that tell (ChatGPT, OpenCode Go), a notice when it runs low, and which models take over in turn |
 | **Server tools** | Searchable skills, tools, MCP servers, plugins, and install catalogs |
 | **Group chats** | Every bot group in a section of its own, pinned or not; `@name` picks who is meant; see who is answering; make and rename groups |
 | **Voice calls** | Live calls with a bot, folded into a strip while you read the chat, with approvals and hand-off to Hermes |

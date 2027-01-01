@@ -22,6 +22,9 @@ data class RoomOutgoing(
     val wire: String = text,
     /** The profile that owns the room, see [RoomRow.profile]. */
     val profile: String? = null,
+    /** What goes along, as the server names it, and what people call it. */
+    val files: List<String> = emptyList(),
+    val fileNames: List<String> = emptyList(),
 )
 
 /** The open room: its log as far as it was read, from seq 1 without a hole. */
@@ -73,7 +76,10 @@ class RoomController private constructor(private val context: Context) {
     val state: StateFlow<RoomState> = _state
     /** The open room's unsent text. */
     val draft = MutableStateFlow("")
+    /** The files that go with it. */
+    internal val uploads = RoomUploads(::ask)
 
+    private val reader = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var gen = 0
     private var attempt = 0
     private var shown = false
@@ -188,6 +194,7 @@ class RoomController private constructor(private val context: Context) {
             draft.value = drafts.remove(roomId).orEmpty()
             update { it.copy(open = RoomView(room)) }
         }
+        uploads.of(room)
         readDriver()
         handler.removeCallbacks(logPoll)
         handler.post(logPoll)
@@ -199,6 +206,7 @@ class RoomController private constructor(private val context: Context) {
         handler.removeCallbacks(logPoll)
         keepDraft()
         draft.value = ""
+        uploads.of(null)
         update { it.copy(open = null) }
     }
 
@@ -208,6 +216,26 @@ class RoomController private constructor(private val context: Context) {
     }
 
     fun noticeShown() = update { it.copy(notice = null) }
+
+    /** Takes what was picked on the phone along with the message that is being written. */
+    fun attach(uris: List<android.net.Uri>) {
+        val room = _state.value.open?.room?.id ?: return
+        uris.take(RoomUploads.MOST).forEach { uri ->
+            reader.execute {
+                val read = runCatching {
+                    val picture = if (SharedToBot.isPhoto(context, uri)) runCatching { AssistantImages.prepare(context, uri) }.getOrNull() else null
+                    val file = picture ?: AssistantImages.file(context, uri)
+                    RoomFileBytes(file.filename, file.mime ?: "image/jpeg", file.base64, file.base64.length * 3L / 4, picture?.thumbnail)
+                }.getOrNull()
+                handler.post {
+                    // The user went to another group meanwhile.
+                    if (_state.value.open?.room?.id != room) return@post
+                    val why = if (read == null) "파일을 읽지 못했어요. 8MB보다 크면 보낼 수 없어요" else uploads.add(UUID.randomUUID().toString(), read)
+                    if (why != null) update { it.copy(notice = why) }
+                }
+            }
+        }
+    }
 
     /** Makes a group of [bots]; it is opened through [onMade] once the server has it. */
     fun create(name: String, bots: List<ProfileRow>, made: (String) -> Unit) {
@@ -346,8 +374,9 @@ class RoomController private constructor(private val context: Context) {
     fun send(encode: (String) -> String = { it }) {
         val view = _state.value.open ?: return
         val text = draft.value.trim()
-        if (text.isEmpty() || _state.value.pending.isNotEmpty() || _state.value.noDriver) return
-        val outgoing = RoomOutgoing(UUID.randomUUID().toString(), view.room.id, text, sending = false, wire = encode(text), profile = view.room.profile)
+        if ((text.isEmpty() && uploads.files.value.isEmpty()) || !uploads.settled || _state.value.pending.isNotEmpty() || _state.value.noDriver) return
+        val outgoing = RoomOutgoing(UUID.randomUUID().toString(), view.room.id, text, sending = false, wire = encode(text), profile = view.room.profile,
+            fileNames = uploads.files.value.map { it.name }, files = uploads.take())
         draft.value = ""
         update { it.copy(outgoing = it.outgoing + outgoing) }
         transmit(outgoing)
@@ -381,7 +410,7 @@ class RoomController private constructor(private val context: Context) {
             return
         }
         val id = call(Call.Send(outgoing.eventId))
-        if (!socket.send(gen, RoomProtocol.send(id, outgoing.roomId, outgoing.eventId, outgoing.wire, outgoing.profile))) {
+        if (!socket.send(gen, RoomProtocol.send(id, outgoing.roomId, outgoing.eventId, outgoing.wire, outgoing.profile, outgoing.files))) {
             calls.remove(id)
             setSending(outgoing.eventId, false)
             return

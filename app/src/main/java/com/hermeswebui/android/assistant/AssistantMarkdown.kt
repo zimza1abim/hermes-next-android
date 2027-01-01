@@ -66,7 +66,7 @@ internal object AssistantMarkdown {
      * that are named at its end in their places, and with its notes numbered.
      */
     fun prepared(text: String): String {
-        var out = text
+        var out = DiscoverTalk.shown(text)
         if ('\uE200' in out || "citeturn" in out) out = SEARCH_MARK.replace(out, "")
         if ('<' in out) {
             val whole = out

@@ -136,6 +136,30 @@ vault can hold them; the phone only remembers the folder and what the list last 
   written back.
 - Notes other programs made are read as far as they have the same fields under other names.
 
+## Discover, limits and files for groups
+
+`Discover.kt` has a bot look something up in a hidden chat of its own. The plan is an answer like any other, and the
+yes is the next message, so no time limit of a question runs while somebody reads it. What the bot must add for the app
+stands in two fenced blocks, `hermes-plan` and `hermes-discover`; `AssistantMarkdown` never shows them, and a text
+without them is still shown as it is. What the app adds to a question stands behind `DiscoverTalk.ADDED`, where
+everything that shows a question cuts it off. The list is kept on the phone; the texts are the server's chats.
+
+`Limits.kt` reads `model.options` twice: once for the usage the server has at hand and once with `picker_usage` for the
+providers it only asks when somebody looks. That costs a request at the provider, so it is done when a chat or the
+model page is opened and at most every ten minutes. Spare models are `fallback_providers` in the bot's own settings.
+They are read with `include_defaults=false` and written back whole, each entry as it came: it may name an address or a
+key the app knows nothing of.
+
+`RoomUploads` sends each file of a group message as soon as it is picked (`groups.attachment.upload`); the message only
+names them, and waits until all are there. Files of another group never go along.
+
+`QuickTurns` finds answers that were over before `GatewayMonitorLink` followed their chat: a chat with more messages
+than at the last look, or a new one. The first look after a connection only learns what is there, so an answer that
+came and went while there was no connection raises no alert.
+
+The server has a provider's limit only after somebody asked for it once, so `LimitsController` asks a second time when
+one says nothing. The chat of a routine's run (`source: cron`) raises no alert at its end unless it was opened before.
+
 ## Kanban and artifacts
 
 `KanbanController` shows the server's boards (`/api/plugins/kanban`), from the menu for everybody and from a bot's

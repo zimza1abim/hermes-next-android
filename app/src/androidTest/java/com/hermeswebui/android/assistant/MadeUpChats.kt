@@ -33,6 +33,17 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
 
     var waiting by mutableStateOf(emptyList<WaitingChat>())
 
+    /** What is looked into, and which half of discover is open. */
+    var discover by mutableStateOf(DiscoverView())
+    var reads by mutableStateOf(false)
+
+    /** A bot's page, and what each bot has left at its providers. */
+    var bot by mutableStateOf(BotView())
+    var limits by mutableStateOf(emptyMap<String, BotLimits>())
+
+    /** What goes with the message to the group. */
+    var uploads by mutableStateOf(emptyList<RoomUpload>())
+
     /** What is to be read, and what was done with it. */
     var reading by mutableStateOf(ReadLaterView())
 
@@ -54,12 +65,22 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
             onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onVoice = {}, onExit = {}, onHome = { peek = false }, onWaiting = { saved += "answer ${it.id}" },
         )
         val menu = MenuActions({ pane = it }, {}, { job, paused -> saved += "${job.id} paused $paused" }, { saved += "${it.id} run" }, {}, {}, { saved += "${it.id} deleted" }, {}, {}, {}, {}, {}, {}, onRefreshChats = { saved += "read again" }, onNoticeShown = {})
-        val room = RoomScreenModel(RoomState(link = AssistantLink.Ready, driver = true, open = group), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}, onFile = { message, file, said -> saved += "${message.eventId}:${file.name}"; said(SAVING) }))
+        val room = RoomScreenModel(RoomState(link = AssistantLink.Ready, driver = true, open = group), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}, onFile = { message, file, said -> saved += "${message.eventId}:${file.name}"; said(SAVING) },
+            onPick = { saved += if (it) "pick photos" else "pick files" }, onTakeOut = { id -> uploads = uploads.filterNot { it.id == id } }), uploads)
         HermesTheme {
             ChatScreen(
                 state, "", AssistantMode.ASK, photos, 0, ModelChoice(emptyList(), ChatSetup(), Catalog()), actions,
                 ChatsView(rows, false, emptyMap(), { it }, tab, pane, peek = peek, waiting = waiting), chats,
                 MenuView(Listing(), Listing(jobs), Listing(runs), plugins = Listing(), mcpCatalog = Listing(), installing = emptySet(), archived = Listing(), notice = null, results = results), menu, room,
+                botView = bot, botActions = BotActions(onSpares = { spares -> saved += "spares ${spares.map { it.model }}"; bot = bot.copy(spares = spares) }),
+                limits = limits,
+                discover = discover,
+                discoverActions = DiscoverActions(
+                    onStart = { question, kind, places, profile -> saved += "start $question ${kind.id} ${places.map { it.id }} $profile" }, onPlaces = { discover = discover.copy(places = discover.places + (it to if (it == "nova") listOf(DiscoverPlace.WEB, DiscoverPlace.PAPERS) else listOf(DiscoverPlace.WEB))) },
+                    onApprove = { saved += "go $it" }, onRevise = { id, wish -> saved += "revise $id $wish" }, onAgain = { saved += "again $it" }, onStop = { saved += "stop $it" }, onSeen = { saved += "seen $it" },
+                    onForget = { item -> saved += "forget ${item.id}"; discover = discover.copy(items = discover.items - item) }, onTalk = { saved += "talk ${it.id}" }, onSource = { saved += "source ${it.url}" },
+                ),
+                later = reads, onLater = { reads = it },
                 reading = reading,
                 readingActions = ReadLaterActions(
                     onOpen = { saved += "open ${it.path}" }, onRead = { item, read -> saved += "${item.path} read $read" }, onSave = { link, title -> saved += "save $link $title" }, onSum = { saved += "sum ${it.path}" },
