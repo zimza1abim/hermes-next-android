@@ -71,3 +71,7 @@ Nothing open.
 | UX-027 | 2026-12-31 | Native chats | Every list that could not be read offers another try and says when it is being read again; hundreds of models open without a pause. |
 | UX-028 | 2026-12-31 | Appearance | Labels, theme dots and the page's refresh sign follow the dark theme; the system bars are right from the first frame; fields say what they are for. |
 | BUG-087 | 2026-12-31 | Groups | With more than a hundred groups, those after the first hundred raised no alerts (`RoomWatch.page`). |
+| BUG-088 | 2027-01-01 | Navigation | Home, pressed in a bot's chats beside an open conversation, stopped between two pages, short by just the conversation's edge. What is left of the way is asked for anew with every frame (`glideTo`), since the pages grow on it. |
+| UX-029 | 2027-01-01 | Settings, voice settings | Fields, questions, choices and switches are those of the chats (`InkField`, `SettingsDialog`, `Choice`, `ToggleRow`). Settings comes in over the page like any other page. A new chat and empty pages scroll where they do not fit. |
+| UX-030 | 2027-01-01 | Performance | Calls, floating controls, mentions and the row of bots are worked out once and not with every frame or word, and a picture picked for a bot is made small without large copies. |
+| BUG-089 | 2027-01-01 | Safety | The client certificate is offered to the server's own host only, no longer to every host under it. |

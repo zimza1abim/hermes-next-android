@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -39,40 +38,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ReportGmailerrorred
 import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,24 +76,17 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -113,9 +94,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
@@ -125,16 +104,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -744,440 +719,6 @@ private fun ClockLabel(at: Long, modifier: Modifier = Modifier) {
     Text(label, style = InkType.Meta, modifier = modifier)
 }
 
-/**
- * How an answer's blocks are laid out: text that runs on shares one bubble; code and tables, which need
- * the width, stand on their own between bubbles. Ranges of indices into [blocks], in order.
- */
-internal fun answerParts(blocks: List<AssistantMarkdown.Block>): List<IntRange> {
-    fun alone(block: AssistantMarkdown.Block) = block is AssistantMarkdown.Block.Fence || block is AssistantMarkdown.Block.Table
-    val parts = mutableListOf<IntRange>()
-    blocks.forEachIndexed { index, block ->
-        val last = parts.lastOrNull()
-        if (last != null && !alone(block) && !alone(blocks[last.last])) parts[parts.lastIndex] = last.first..index
-        else parts += index..index
-    }
-    return parts
-}
-
-/** The answer block by block: settled prefix chunks are cached for both media extraction and Markdown parsing. */
-@Composable
-internal fun Answer(shown: String, writing: Boolean, away: Boolean = false) {
-    // Images the answer names are drawn as pictures under its text, not as their Markdown or file path.
-    // Of a bot that is [away], on another machine, nothing is fetched: what it names is only named.
-    val mediaExtractor = remember { AssistantMedia.IncrementalExtractor() }
-    val media = remember(shown, away, writing) {
-        mediaExtractor.extract(if (writing) AssistantMedia.withoutOpenTag(shown) else shown).let { found ->
-            if (!away) return@let found
-            val (written, named) = found.sources.partition { it.startsWith("data:") }
-            found.copy(sources = written, files = named + found.files)
-        }
-    }
-    val parser = remember { AssistantMarkdown.IncrementalParser() }
-    val blocks = remember(media.text) { parser.parse(AssistantMarkdown.prepared(media.text)) }
-    var note by remember { mutableStateOf<AssistantMarkdown.Block.Note?>(null) }
-    val uriHandler = LocalUriHandler.current
-    var pendingLink by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var linkError by remember { mutableStateOf<String?>(null) }
-    val resources = LocalResources.current
-    val saver = LocalFileSaver.current
-    val context = LocalContext.current
-    // Looked at when a link is tapped. As a key it would make every word that arrives draw the whole answer again.
-    val latestBlocks by rememberUpdatedState(blocks)
-    val openUrl: (String) -> Unit = remember(uriHandler, resources, saver) {
-        click@{ url ->
-            if (url.startsWith(AssistantMarkdown.NOTE_LINK)) {
-                note = latestBlocks.firstNotNullOfOrNull { block -> (block as? AssistantMarkdown.Block.Note)?.takeIf { it.label == url.removePrefix(AssistantMarkdown.NOTE_LINK) } }
-                return@click
-            }
-            val file = if (AssistantMarkdown.isSafeWebUrl(url)) null else AssistantMedia.linkedFile(url)
-            if (file != null && saver != null) {
-                saver(file) { said -> android.widget.Toast.makeText(context.applicationContext, said, android.widget.Toast.LENGTH_SHORT).show() }
-            } else if (!AssistantMarkdown.isSafeWebUrl(url)) {
-                linkError = resources.getString(R.string.assistant_link_unopenable)
-            } else {
-                runCatching { uriHandler.openUri(url) }.onFailure {
-                    linkError = resources.getString(R.string.assistant_link_no_app)
-                }
-            }
-        }
-    }
-    val onLinkClick: (String, String) -> Unit = remember(openUrl) {
-        { label, url ->
-            if (AssistantMarkdown.mismatchHost(label, url) != null) {
-                pendingLink = label to url
-            } else {
-                openUrl(url)
-            }
-        }
-    }
-    val parts = remember(blocks) { answerParts(blocks) }
-    SelectionContainer {
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            parts.forEachIndexed { position, part ->
-                val shape = bubbleShape(joinsAbove = position > 0, joinsBelow = position < parts.lastIndex)
-                when (val only = blocks[part.first]) {
-                    is AssistantMarkdown.Block.Fence -> FenceBlock(only.code, shape, writing = writing && part.last == blocks.lastIndex)
-                    is AssistantMarkdown.Block.Table -> TableBlock(only, shape, onLinkClick)
-                    else -> Column(
-                        Modifier.padding(end = 28.dp).clip(shape).background(Ink.Fill).padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(11.dp),
-                    ) {
-                        part.forEach { index ->
-                            // The notes stand under the answer, apart from it.
-                            if (blocks[index] is AssistantMarkdown.Block.Note && index > part.first && blocks[index - 1] !is AssistantMarkdown.Block.Note) Box(Modifier.padding(top = 2.dp).width(44.dp).height(1.dp).background(Ink.FillStrong))
-                            ProseBlock(blocks[index], tail = writing && index == blocks.lastIndex, onLinkClick)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (media.sources.isNotEmpty()) MediaStrip(media.sources, modifier = Modifier.padding(top = if (blocks.isEmpty()) 0.dp else 10.dp))
-    if (media.files.isNotEmpty()) FileCards(media.files, Modifier.padding(top = if (blocks.isEmpty() && media.sources.isEmpty()) 0.dp else 8.dp, end = 28.dp))
-    note?.let { shownNote ->
-        InkSheet(onDismiss = { note = null }) {
-            Text(stringResource(R.string.answer_note, shownNote.label), style = InkType.Title, modifier = Modifier.padding(start = 6.dp, bottom = 10.dp))
-            val words = remember(shownNote, onLinkClick) { AssistantMarkdown.inlineText(shownNote.text, onLinkClick = onLinkClick) }
-            MarkdownText(words, base = InkType.Body, modifier = Modifier.padding(horizontal = 6.dp))
-        }
-    }
-    pendingLink?.let { (label, url) ->
-        val actualHost = AssistantMarkdown.linkHost(url) ?: url
-        ConfirmDialog(
-            stringResource(R.string.assistant_link_mismatch_title), stringResource(R.string.assistant_link_mismatch_body, label, actualHost),
-            stringResource(R.string.assistant_action_open), onDismiss = { pendingLink = null },
-        ) { pendingLink = null; openUrl(url) }
-    }
-    linkError?.let { message ->
-        InkDialog({ linkError = null }) {
-            Text(stringResource(R.string.assistant_link_error_title), style = InkType.Title)
-            Text(message, style = InkType.Body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = Ink.Muted))
-            PillButton(stringResource(R.string.assistant_action_confirm), filled = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { linkError = null }
-        }
-    }
-}
-
-@Composable
-private fun ProseBlock(block: AssistantMarkdown.Block, tail: Boolean, onLinkClick: (String, String) -> Unit, color: Color = Ink.Text) {
-    when (block) {
-        is AssistantMarkdown.Block.Paragraph -> {
-            val styled = remember(block, tail, onLinkClick) { AssistantMarkdown.inlineText(block.text, caret = tail, onLinkClick = onLinkClick).let { if (tail) fadingTail(it) else it } }
-            MarkdownText(styled, base = InkType.Body.copy(color = color))
-        }
-        is AssistantMarkdown.Block.Heading -> HeadingBlock(block, onLinkClick)
-        is AssistantMarkdown.Block.Items -> ItemsBlock(block, tail, onLinkClick, color)
-        is AssistantMarkdown.Block.Formula -> FormulaBlock(block.tex, color)
-        is AssistantMarkdown.Block.Note -> NoteBlock(block, onLinkClick)
-        is AssistantMarkdown.Block.Quote -> QuoteBlock(block, onLinkClick)
-        AssistantMarkdown.Block.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(1.dp).background(Ink.FillStrong))
-        is AssistantMarkdown.Block.Fence, is AssistantMarkdown.Block.Table -> Unit
-    }
-}
-
-@Composable
-private fun HeadingBlock(block: AssistantMarkdown.Block.Heading, onLinkClick: (String, String) -> Unit) {
-    val size = when (block.level) { 1 -> 20.sp; 2 -> 18.sp; else -> 16.5.sp }
-    val styled = remember(block, onLinkClick) { AssistantMarkdown.inlineText(block.text, onLinkClick = onLinkClick) }
-    MarkdownText(
-        styled,
-        base = InkType.Body.copy(fontSize = size, lineHeight = size * 1.35f, fontWeight = FontWeight.Bold, color = Ink.Strong),
-        modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
-    )
-}
-
-@Composable
-private fun ItemsBlock(block: AssistantMarkdown.Block.Items, tail: Boolean, onLinkClick: (String, String) -> Unit, color: Color = Ink.Text) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        block.items.forEachIndexed { index, item ->
-            val last = tail && index == block.items.lastIndex
-            val styled = remember(item, last, onLinkClick) { AssistantMarkdown.inlineText(item.text, caret = last, onLinkClick = onLinkClick).let { if (last) fadingTail(it) else it } }
-            // The marker sits in its own column, so a wrapped line lines up with the text above it.
-            Row(Modifier.padding(start = (item.depth.coerceAtMost(4) * 16).dp)) {
-                if (item.marker != null) Text(item.marker, style = InkType.Body.copy(color = Ink.Muted, fontWeight = FontWeight.Medium), modifier = Modifier.widthIn(min = 24.dp).alignByBaseline())
-                // A task's box, and the dot, sit at half a line, whatever size the phone draws text at.
-                else if (item.done != null) Box(Modifier.width(28.dp).height(with(LocalDensity.current) { InkType.Body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
-                    Icon(if (item.done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, stringResource(if (item.done) R.string.assistant_task_done else R.string.assistant_task_open),
-                        tint = if (item.done) Ink.Accent else Ink.Muted, modifier = Modifier.size(19.dp))
-                } else Box(Modifier.width(17.dp).height(with(LocalDensity.current) { InkType.Body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) { Box(Modifier.size(5.dp).clip(CircleShape).background(if (item.depth == 0) Ink.Text else Ink.Faint)) }
-                MarkdownText(styled, base = InkType.Body.copy(color = color), modifier = Modifier.weight(1f).then(if (item.marker != null) Modifier.alignByBaseline() else Modifier))
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuoteBlock(block: AssistantMarkdown.Block.Quote, onLinkClick: (String, String) -> Unit) {
-    val inside = remember(block) { AssistantMarkdown.parse(block.text) }
-    val callout = when (block.kind) {
-        "note" -> Triple(R.string.callout_note, Icons.Rounded.Info, Ink.Accent)
-        "tip" -> Triple(R.string.callout_tip, Icons.Rounded.Lightbulb, Ink.Green)
-        "important" -> Triple(R.string.callout_important, Icons.Rounded.PriorityHigh, Ink.Accent)
-        "warning" -> Triple(R.string.callout_warning, Icons.Rounded.WarningAmber, Ink.Amber)
-        "caution" -> Triple(R.string.callout_caution, Icons.Rounded.ReportGmailerrorred, Ink.Red)
-        else -> null
-    }
-    val bar = callout?.third ?: Ink.Faint
-    // The bar is as high as what is quoted; code and wide tables in there cannot be asked for their height first.
-    Column(Modifier.fillMaxWidth().drawBehind { drawRoundRect(bar, size = Size(3.dp.toPx(), size.height), cornerRadius = CornerRadius(1.5.dp.toPx())) }.padding(start = 15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (callout != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(callout.second, null, tint = bar, modifier = Modifier.size(18.dp))
-            Text(stringResource(callout.first), style = InkType.Label.copy(color = Ink.Strong, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 6.dp))
-        }
-        inside.forEach { part ->
-            when (part) {
-                is AssistantMarkdown.Block.Fence -> FenceBlock(part.code, BlockShape, writing = false)
-                is AssistantMarkdown.Block.Table -> TableBlock(part, BlockShape, onLinkClick)
-                else -> ProseBlock(part, tail = false, onLinkClick, color = if (callout == null) Ink.Muted else Ink.Text)
-            }
-        }
-    }
-}
-
-/** What a mark in the answer refers to, small and under it. */
-@Composable
-private fun NoteBlock(block: AssistantMarkdown.Block.Note, onLinkClick: (String, String) -> Unit) {
-    val styled = remember(block, onLinkClick) { AssistantMarkdown.inlineText(block.text, onLinkClick = onLinkClick) }
-    Row {
-        Text(block.label, style = InkType.Meta.copy(color = Ink.Accent, fontWeight = FontWeight.SemiBold), modifier = Modifier.widthIn(min = 18.dp).padding(end = 6.dp).alignByBaseline())
-        MarkdownText(styled, base = InkType.Label, modifier = Modifier.weight(1f, fill = false).alignByBaseline())
-    }
-}
-
-/**
- * Answer text whose inline code sits in grey boxes. The boxes are drawn behind the text, so a selection's
- * highlight shows over them; a span background would be painted over the highlight and hide it.
- */
-@Composable
-private fun MarkdownText(plain: AnnotatedString, base: TextStyle, modifier: Modifier = Modifier) {
-    val named = pilled(plain, base)
-    val text = named.text
-    val (formulas, high) = formulasIn(text, base)
-    // A line with a fraction in it grows; every other keeps its height.
-    val style = if (high) base.copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Minimum)) else base
-    val places = if (formulas.isEmpty()) named.pills else named.pills + formulas
-    val codes = remember(text) { text.getStringAnnotations(AssistantMarkdown.CODE_TAG, 0, text.length) }
-    if (codes.isEmpty()) {
-        Text(text, style = style, inlineContent = places, modifier = modifier)
-        return
-    }
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    Text(
-        text,
-        style = style,
-        inlineContent = places,
-        onTextLayout = { layout = it },
-        modifier = modifier.drawBehind {
-            val result = layout?.takeIf { it.layoutInput.text == text } ?: return@drawBehind
-            val corner = CornerRadius(5.dp.toPx())
-            val pad = 1.5.dp.toPx()
-            val em = result.layoutInput.style.fontSize.toPx()
-            codes.forEach { code ->
-                val last = (code.end - 1).coerceAtMost(text.length - 1)
-                if (last < code.start) return@forEach
-                // One box per line the code runs across.
-                for (line in result.getLineForOffset(code.start)..result.getLineForOffset(last)) {
-                    val from = maxOf(code.start, result.getLineStart(line))
-                    val to = minOf(last, result.getLineEnd(line, visibleEnd = true) - 1)
-                    if (to < from) continue
-                    val head = result.getBoundingBox(from)
-                    val tail = result.getBoundingBox(to)
-                    val (top, bottom) = codeBox(result.getLineBaseline(line), em, result.getLineTop(line), result.getLineBottom(line), gap = 2.dp.toPx())
-                    drawRoundRect(
-                        Ink.FillStrong,
-                        topLeft = Offset(minOf(head.left, tail.left) - pad, top),
-                        size = Size(maxOf(head.right, tail.right) - minOf(head.left, tail.left) + pad * 2, bottom - top),
-                        cornerRadius = corner,
-                    )
-                }
-            }
-        },
-    )
-}
-
-/**
- * Where the box behind inline code begins and ends in a line: around the letters, [em] high, not around the
- * whole line, and never nearer than [gap] to the line's edges, so boxes on two lines stay apart in any font.
- */
-internal fun codeBox(baseline: Float, em: Float, lineTop: Float, lineBottom: Float, gap: Float): Pair<Float, Float> =
-    maxOf(baseline - 0.94f * em, lineTop + gap) to minOf(baseline + 0.28f * em, lineBottom - gap)
-
-internal data class TableGridMetrics(
-    val colWidths: IntArray,
-    val rowHeights: IntArray,
-    val colOffsets: IntArray,
-    val rowOffsets: IntArray,
-    val totalWidth: Int,
-    val totalHeight: Int,
-)
-
-internal fun computeTableGrid(colWidths: IntArray, rowHeights: IntArray): TableGridMetrics {
-    val colOffsets = IntArray(colWidths.size)
-    var x = 0
-    for (c in colWidths.indices) {
-        colOffsets[c] = x
-        x += colWidths[c]
-    }
-    val rowOffsets = IntArray(rowHeights.size)
-    var y = 0
-    for (r in rowHeights.indices) {
-        rowOffsets[r] = y
-        y += rowHeights[r]
-    }
-    return TableGridMetrics(colWidths, rowHeights, colOffsets, rowOffsets, x, y)
-}
-
-/** A table that scrolls sideways when it is wider than the screen; every column is as wide as its widest cell and every row aligns across columns. */
-@Composable
-private fun TableBlock(block: AssistantMarkdown.Block.Table, shape: Shape, onLinkClick: (String, String) -> Unit) {
-    val rowCount = block.rows.size
-    val columns = block.rows.maxOfOrNull { it.size } ?: 0
-    if (rowCount == 0 || columns == 0) return
-    Box(Modifier.clip(shape).border(1.dp, Ink.Hairline, shape).horizontalScroll(rememberScrollState())) {
-        androidx.compose.ui.layout.Layout(
-            content = {
-                for (row in 0 until rowCount) {
-                    val cells = block.rows[row]
-                    for (column in 0 until columns) {
-                        val styled = remember(cells, column, onLinkClick) { AssistantMarkdown.inlineText(cells.getOrElse(column) { "" }, onLinkClick = onLinkClick) }
-                        MarkdownText(
-                            styled,
-                            base = InkType.Body.copy(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = if (row == 0) FontWeight.Bold else FontWeight.Normal, color = if (row == 0) Ink.Strong else Ink.Text),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-                for (row in 0 until rowCount) {
-                    Box(Modifier.background(if (row == 0) Ink.Fill else Color.Transparent))
-                }
-            },
-        ) { measurables, _ ->
-            val cellCount = rowCount * columns
-            val maxCellPx = 240.dp.roundToPx()
-            val colWidths = IntArray(columns)
-            for (c in 0 until columns) {
-                var w = 0
-                for (r in 0 until rowCount) {
-                    val intrinsic = measurables[r * columns + c].maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity)
-                    if (intrinsic > w) w = intrinsic
-                }
-                colWidths[c] = w.coerceAtMost(maxCellPx)
-            }
-            val cellPlaceables = Array(cellCount) { index ->
-                val c = index % columns
-                measurables[index].measure(androidx.compose.ui.unit.Constraints(minWidth = colWidths[c], maxWidth = colWidths[c]))
-            }
-            val rowHeights = IntArray(rowCount)
-            for (r in 0 until rowCount) {
-                var h = 0
-                for (c in 0 until columns) {
-                    val ch = cellPlaceables[r * columns + c].height
-                    if (ch > h) h = ch
-                }
-                rowHeights[r] = h
-            }
-            val metrics = computeTableGrid(colWidths, rowHeights)
-            val bgPlaceables = Array(rowCount) { r ->
-                measurables[cellCount + r].measure(androidx.compose.ui.unit.Constraints.fixed(metrics.totalWidth, metrics.rowHeights[r]))
-            }
-            layout(metrics.totalWidth, metrics.totalHeight) {
-                for (r in 0 until rowCount) {
-                    bgPlaceables[r].placeRelative(0, metrics.rowOffsets[r])
-                }
-                for (r in 0 until rowCount) {
-                    for (c in 0 until columns) {
-                        cellPlaceables[r * columns + c].placeRelative(metrics.colOffsets[c], metrics.rowOffsets[r])
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** A code block, or the picture it describes once all of it is there. */
-@Composable
-private fun FenceBlock(code: AssistantMarkdown.Code, shape: Shape, writing: Boolean) {
-    val kind = diagramKind(code.language).takeIf { !writing && code.text.isNotBlank() }
-    if (kind == null) CodeBlock(code, shape) else DiagramBlock(kind, code.text, shape) { CodeBlock(code, shape) }
-}
-
-/** Code as an editor pane: the language and a copy button, line numbers, and tinted tokens. */
-@Composable
-private fun CodeBlock(code: AssistantMarkdown.Code, shape: Shape) {
-    val editor = Ink.palette.code
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1_600)
-            copied = false
-        }
-    }
-    val lines = remember(code.text) { code.text.lines().size }
-    val tinted = remember(code.text, editor) {
-        AssistantMarkdown.highlight(code.text, comment = SpanStyle(color = editor.comment, fontStyle = FontStyle.Italic),
-            string = SpanStyle(color = editor.string), number = SpanStyle(color = editor.number), keyword = SpanStyle(color = editor.keyword, fontWeight = FontWeight.SemiBold))
-    }
-    val numbers = remember(lines) { (1..lines).joinToString("\n") }
-    val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, lineHeight = 21.sp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(editor.back)) {
-        DisableSelection { Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(code.language.ifEmpty { "code" }, style = InkType.Meta.copy(color = editor.dim, fontWeight = FontWeight.Medium), maxLines = 1, modifier = Modifier.weight(1f))
-            Row(
-                Modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) {
-                    clipboard.setText(AnnotatedString(code.text))
-                    copied = true
-                }.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, null, tint = editor.dim, modifier = Modifier.size(14.dp))
-                Text(stringResource(if (copied) R.string.assistant_copied else R.string.assistant_copy), fontSize = 12.sp, color = editor.dim, modifier = Modifier.padding(start = 5.dp))
-            }
-        } }
-        Row(Modifier.padding(top = 4.dp, bottom = 14.dp)) {
-            if (lines > 1) Text(numbers, style = mono.copy(color = editor.gutter, textAlign = TextAlign.End), modifier = Modifier.padding(start = 16.dp, end = 12.dp))
-            Text(tinted, style = mono.copy(color = editor.text), softWrap = false,
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = if (lines > 1) 0.dp else 16.dp, end = 16.dp))
-        }
-    }
-}
-
-/** A bare copy button beside an answer's time. */
-@Composable
-private fun CopyIcon(text: String) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1_600)
-            copied = false
-        }
-    }
-    val label = stringResource(if (copied) R.string.assistant_copied else R.string.assistant_copy)
-    Box(
-        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
-            clipboard.setText(AnnotatedString(text))
-            copied = true
-        }.semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, null, tint = if (copied) Ink.Green else Ink.Muted, modifier = Modifier.size(17.dp)) }
-}
-
-@Composable
-internal fun CopyButton(text: String) {
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1_600)
-            copied = false
-        }
-    }
-    PillButton(stringResource(if (copied) R.string.assistant_copied else R.string.assistant_copy), filled = false, icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy) {
-        clipboard.setText(AnnotatedString(text))
-        copied = true
-    }
-}
-
 private fun statusNote(turn: AssistantTurn, behindAnother: Boolean, strings: StringResolver): String? = when (turn.status) {
     TurnStatus.QUEUED -> when {
         turn.images.size > turn.attached.size -> strings.get(R.string.assistant_status_uploading_photos, turn.attached.size, turn.images.size)
@@ -1472,207 +1013,6 @@ private fun SlashRow(item: SlashItem, query: String, onPick: () -> Unit) {
     }
 }
 
-/** The model and reasoning new chats run with: the models starred in Hermes first, every model a tap away. */
-@Composable
-internal fun ModelChip(models: ModelChoice, actions: AssistantActions) {
-    var open by remember { mutableStateOf(false) }
-    var browsing by remember { mutableStateOf(false) }
-    val setup = models.setup
-    val modelChipCd = stringResource(R.string.assistant_model_chip_cd)
-    Box {
-        Row(
-            Modifier.clip(CircleShape).background(Ink.Fill)
-                .clickable(role = Role.Button) { browsing = false; open = true }
-                .semantics { contentDescription = modelChipCd }
-                .heightIn(min = 40.dp)
-                .padding(start = 14.dp, end = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val effort = EFFORTS.firstOrNull { it.first == setup.effort && it.first != null }?.second?.let { stringResource(it) }
-            Text(
-                listOfNotNull(setup.model?.let { modelName(it.model) } ?: stringResource(R.string.assistant_model_default), effort).joinToString(" · "),
-                style = InkType.Label.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 168.dp),
-            )
-            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Ink.Muted, modifier = Modifier.size(18.dp))
-        }
-        InkMenu(expanded = open, onDismiss = { open = false }, modifier = Modifier.heightIn(max = 440.dp).width(MODELS_WIDTH)) {
-            val pick: (AssistantModel?) -> Unit = { open = false; actions.onModel(it) }
-            if (browsing) AllModels(models, onBack = { browsing = false }, onRetry = actions.onBrowseModels, onPick = pick)
-            else {
-                MenuLabel(stringResource(R.string.assistant_menu_thinking))
-                EffortChips(setup.effort, actions.onEffort)
-                MenuLabel(stringResource(R.string.assistant_menu_model))
-                ModelRow(stringResource(R.string.assistant_model_default), stringResource(R.string.assistant_model_default_provider), setup.model == null) { pick(null) }
-                models.favourites.forEach { entry ->
-                    ModelRow(modelName(entry.model), entry.provider, entry == setup.model) { pick(entry) }
-                }
-                setup.model?.takeIf { it !in models.favourites }?.let { entry ->
-                    ModelRow(modelName(entry.model), entry.provider, true) { pick(entry) }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp).clip(RoundedCornerShape(14.dp))
-                        .clickable(role = Role.Button) { browsing = true; actions.onBrowseModels() }
-                        .heightIn(min = 44.dp).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.assistant_model_all), style = InkType.Row.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Ink.Muted, modifier = Modifier.size(20.dp))
-                }
-            }
-        }
-    }
-}
-
-/** Reasoning levels offered, as Hermes's composer offers them; null leaves Hermes's setting. */
-private val EFFORTS = listOf(
-    null to R.string.assistant_effort_default,
-    "none" to R.string.assistant_effort_none,
-    "low" to R.string.assistant_effort_low,
-    "medium" to R.string.assistant_effort_medium,
-    "high" to R.string.assistant_effort_high,
-    "xhigh" to R.string.assistant_effort_xhigh,
-)
-
-@Composable
-internal fun EffortChips(effort: String?, onEffort: (String?) -> Unit, standard: Boolean = true) {
-    Row(
-        Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        // Hermes's own setting is only a choice where another one can be made over it.
-        EFFORTS.filter { standard || it.first != null }.forEach { (value, labelRes) ->
-            val selected = value == effort
-            Choice(stringResource(labelRes), selected) { onEffort(value) }
-        }
-    }
-}
-
-/** One of a row of choices: ink when picked, grey when not. */
-@Composable
-internal fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(CircleShape).background(if (selected) Ink.Primary else if (Ink.dark) Ink.FillStrong else Ink.Fill)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .heightIn(min = 40.dp).padding(horizontal = 15.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = InkType.Label.copy(fontWeight = FontWeight.Medium, color = if (selected) Ink.OnPrimary else Ink.Text), maxLines = 1)
-    }
-}
-
-@Composable
-private fun MenuLabel(text: String) {
-    Text(text, style = InkType.Meta.copy(fontWeight = FontWeight.Medium), modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 6.dp))
-}
-
-/** Every signed-in provider's models, searchable. */
-@Composable
-private fun AllModels(models: ModelChoice, onBack: () -> Unit, onRetry: () -> Unit, onPick: (AssistantModel) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    val hint = stringResource(R.string.assistant_model_search_hint)
-    val catalog = models.catalog
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp))
-            .clickable(role = Role.Button, onClick = onBack).heightIn(min = 40.dp).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.menu_back_cd), tint = Ink.Muted, modifier = Modifier.size(20.dp))
-        Text(stringResource(R.string.assistant_model_all), style = InkType.Row.copy(fontSize = 15.sp), modifier = Modifier.weight(1f).padding(start = 4.dp))
-        if (catalog.loading) TypingDots(Modifier.padding(end = 6.dp), dot = 5.dp)
-    }
-    BasicTextField(
-        value = query,
-        onValueChange = { query = it },
-        singleLine = true,
-        textStyle = InkType.Body.copy(fontSize = 14.sp),
-        cursorBrush = SolidColor(Ink.Accent),
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint }.padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(CircleShape).background(if (Ink.dark) Ink.FillStrong else Ink.Fill)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        decorationBox = { field ->
-            Box {
-                if (query.isEmpty()) Text(hint, fontSize = 14.sp, color = Ink.Muted)
-                field()
-            }
-        },
-    )
-    val needle = query.trim().lowercase()
-    val shown = remember(catalog.providers, needle) {
-        catalog.providers.mapNotNull { provider ->
-            val hits = provider.models.mapNotNull { entry ->
-                val label = modelName(entry.model)
-                if (needle.isEmpty() || entry.model.lowercase().contains(needle) || label.lowercase().contains(needle) ||
-                    provider.name.lowercase().contains(needle)
-                ) entry to label else null
-            }
-            if (hits.isEmpty()) null else provider to hits
-        }
-    }
-    when {
-        catalog.failed -> Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.assistant_model_load_failed), fontSize = 13.sp, color = Ink.Muted, modifier = Modifier.weight(1f))
-            PillButton(stringResource(R.string.assistant_action_retry_short), filled = false, onClick = onRetry)
-        }
-        shown.isEmpty() && !catalog.loading -> Text(
-            stringResource(if (needle.isEmpty()) R.string.assistant_model_no_providers else R.string.assistant_model_no_match),
-            fontSize = 13.sp, color = Ink.Muted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-        )
-    }
-    // Hundreds of them: only those in sight are made. The menu asks its content for a size of its own, so the list has one.
-    if (shown.isNotEmpty()) LazyColumn(Modifier.width(MODELS_WIDTH).height((shown.sumOf { it.second.size } * 50 + shown.size * 34).coerceAtMost(320).dp)) {
-        shown.forEach { (provider, hits) ->
-            item(contentType = "provider") { MenuLabel(provider.name) }
-            items(hits, contentType = { "model" }) { (entry, label) -> ModelRow(label, entry.model, entry == models.setup.model) { onPick(entry) } }
-        }
-    }
-}
-
-private val MODELS_WIDTH = 288.dp
-
-@Composable
-internal fun ModelRow(name: String, provider: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (!selected) Color.Transparent else if (Ink.dark) Ink.FillStrong else Ink.Fill)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            Text(name, style = InkType.Row.copy(fontSize = 15.sp, lineHeight = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(provider, style = InkType.Meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (selected) Icon(Icons.Rounded.Check, null, tint = Ink.Primary, modifier = Modifier.padding(start = 8.dp).size(18.dp))
-    }
-}
-
-private val MODEL_CONTEXT = Regex("\\[([^\\]]+)]$")
-
-/** "claude-opus-5-5[1m]" reads "Opus 5.5 · 1M", "gpt-6.1-sol" reads "GPT 6.1 Sol". */
-internal fun modelName(id: String): String {
-    val context = MODEL_CONTEXT.find(id)?.groupValues?.get(1)
-    val words = mutableListOf<String>()
-    id.substringBefore('[').removePrefix("claude-").split('-', '_', '/').filter { it.isNotEmpty() }.forEach { part ->
-        val number = part.all { it.isDigit() || it == '.' }
-        if (number && words.lastOrNull()?.last()?.isDigit() == true) words[words.lastIndex] = words.last() + "." + part
-        else words += when {
-            part in UPPER -> part.uppercase()
-            part.first().isLetter() -> part.replaceFirstChar { it.uppercase() }
-            else -> part
-        }
-    }
-    val name = words.joinToString(" ").ifEmpty { id }
-    return if (context != null) "$name · ${context.uppercase()}" else name
-}
-
-private val UPPER = setOf("gpt", "glm", "oss")
-
 @Composable
 private fun ModeChips(mode: AssistantMode, onMode: (AssistantMode) -> Unit) {
     Row(Modifier.padding(bottom = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1685,122 +1025,6 @@ private fun modeLabelRes(mode: AssistantMode): Int = when (mode) {
     AssistantMode.SEARCH -> R.string.assistant_mode_search
     AssistantMode.TRANSLATE -> R.string.assistant_mode_translate
     AssistantMode.SUMMARY -> R.string.assistant_mode_summary
-}
-
-internal data class BannerSpec(
-    val message: String,
-    val steps: List<String>,
-    val button: String,
-    val filled: Boolean,
-)
-
-internal fun bannerSpec(link: AssistantLink, strings: StringResolver): BannerSpec? = when (link) {
-    AssistantLink.SignedOut -> BannerSpec(
-        message = strings.get(R.string.assistant_banner_signed_out),
-        steps = listOf(
-            strings.get(R.string.assistant_banner_signed_out_step1),
-            strings.get(R.string.assistant_banner_signed_out_step2),
-        ),
-        button = strings.get(R.string.assistant_banner_open_app),
-        filled = true,
-    )
-    AssistantLink.Unsupported -> BannerSpec(
-        message = strings.get(R.string.assistant_banner_unsupported),
-        steps = listOf(
-            strings.get(R.string.assistant_banner_unsupported_step1),
-            strings.get(R.string.assistant_banner_unsupported_step2),
-        ),
-        button = strings.get(R.string.assistant_banner_recheck),
-        filled = false,
-    )
-    is AssistantLink.Backoff -> BannerSpec(
-        message = strings.get(R.string.assistant_banner_backoff),
-        steps = listOf(
-            strings.get(R.string.assistant_banner_backoff_step1),
-            strings.get(R.string.assistant_banner_backoff_step2),
-            strings.get(R.string.assistant_banner_backoff_step3),
-        ),
-        button = strings.get(R.string.assistant_banner_reconnect),
-        filled = false,
-    )
-    else -> null
-}
-
-/**
- * Builds clipboard diagnostics text for [Banner] by reusing already-sanitized diagnostics
- * (G8 `HermesApiClient.lastDiagnostics` and/or `DiagnosticsLogger` recent lines) without collecting
- * any new server address or credentials.
- */
-internal fun connectionDiagnosticsText(
-    link: AssistantLink,
-    lastApiDiagnostics: String?,
-    recentLog: String?,
-): String {
-    val stateName = when (link) {
-        AssistantLink.SignedOut -> "SignedOut"
-        AssistantLink.Unsupported -> "Unsupported"
-        is AssistantLink.Backoff -> "Backoff(attempt=${link.attempt})"
-        else -> link::class.java.simpleName
-    }
-    val apiDiag = lastApiDiagnostics?.trim().orEmpty()
-    val logTail = recentLog?.trim()?.lines()?.takeLast(20)?.joinToString("\n").orEmpty()
-    return buildString {
-        appendLine("State: $stateName")
-        if (apiDiag.isNotEmpty()) {
-            appendLine(apiDiag)
-        } else if (logTail.isNotEmpty()) {
-            appendLine(logTail)
-        }
-    }.trim()
-}
-
-@Composable
-internal fun Banner(link: AssistantLink, actions: AssistantActions, modifier: Modifier = Modifier, ground: Color = Ink.Fill) {
-    Banner(link = link, onOpenApp = actions.onOpenApp, onRetry = actions.onRetry, modifier = modifier, ground = ground)
-}
-
-@Composable
-internal fun Banner(link: AssistantLink, onOpenApp: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier, ground: Color = Ink.Fill) {
-    val strings = rememberStringResolver()
-    val spec = bannerSpec(link, strings) ?: return
-    val action = if (link == AssistantLink.SignedOut) onOpenApp else onRetry
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    var copied by remember(link) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(2_000)
-            copied = false
-        }
-    }
-    Column(
-        modifier.fillMaxWidth().padding(bottom = 10.dp).clip(BlockShape).background(ground).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(spec.message, style = InkType.Row.copy(fontSize = 15.sp))
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            spec.steps.forEach { step ->
-                Text(step, style = InkType.Label.copy(fontSize = 13.sp, lineHeight = 19.sp))
-            }
-        }
-        Row(
-            Modifier.padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PillButton(spec.button, filled = spec.filled, onClick = action)
-            PillButton(
-                label = stringResource(if (copied) R.string.assistant_copied else R.string.assistant_banner_copy_diagnostics),
-                filled = false,
-                icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-            ) {
-                val recent = runCatching { com.hermeswebui.android.data.DiagnosticsLogger.recentText(context) }.getOrNull()
-                val text = connectionDiagnosticsText(link, com.hermeswebui.android.data.HermesApiClient.lastDiagnostics, recent)
-                clipboard.setText(AnnotatedString(text))
-                copied = true
-            }
-        }
-    }
 }
 
 @Composable
@@ -1942,20 +1166,5 @@ private fun placeholderRes(mode: AssistantMode): Int = when (mode) {
 internal fun PhotoThumb(image: ImageBitmap?, size: Dp) {
     Box(Modifier.size(size).clip(RoundedCornerShape(18.dp)).background(Ink.Fill)) {
         if (image != null) Image(image, contentDescription = stringResource(R.string.assistant_photo_attached_cd), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-    }
-}
-
-/** The newest characters of a streaming answer fade out towards the end, so each word arrives softly. */
-private fun fadingTail(text: AnnotatedString, length: Int = 10): AnnotatedString {
-    // The last two characters are the caret.
-    val end = (text.length - 2).coerceAtLeast(0)
-    val start = (end - length).coerceAtLeast(0)
-    if (end <= start) return text
-    return buildAnnotatedString {
-        append(text)
-        addStyle(
-            SpanStyle(brush = Brush.horizontalGradient(listOf(Ink.Text, Ink.Text.copy(alpha = 0.6f), Ink.Text.copy(alpha = 0.2f)))),
-            start, end,
-        )
     }
 }

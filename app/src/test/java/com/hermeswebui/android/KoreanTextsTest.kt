@@ -21,7 +21,7 @@ class KoreanTextsTest {
     /** A text written into a Settings screen would stay English on a Korean phone. */
     @Test
     fun `Settings takes its texts from the resources`() {
-        listOf("ui/settings/SettingsScreen.kt", "ui/settings/SettingsSections.kt", "ui/settings/AppearanceSettings.kt", "ui/web/WebShell.kt").forEach { path ->
+        listOf("ui/settings/SettingsScreen.kt", "ui/settings/SettingsSections.kt", "ui/settings/SettingsDialogs.kt", "ui/settings/AppearanceSettings.kt", "ui/web/WebShell.kt").forEach { path ->
             val source = File("src/main/java/com/hermeswebui/android/$path").readText()
             val written = Regex("""(?:Text\(|SectionHeader\(|text = |title = |contentDescription = )\s*"([A-Z][A-Za-z ,.]{3,})"""").findAll(source).map { it.groupValues[1] }.filterNot { it == "Hermes Next" }.toList()
             assertThat(written).isEmpty()

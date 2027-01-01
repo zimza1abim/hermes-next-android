@@ -28,8 +28,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,17 +48,23 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -126,6 +136,7 @@ internal fun PillButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     danger: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val content = when {
@@ -140,8 +151,8 @@ internal fun PillButton(
         else -> Ink.FillStrong
     }
     Row(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(ground)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp),
+        modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else 0.4f).clip(CircleShape).background(ground)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -169,6 +180,21 @@ internal fun RowPill(label: String, icon: ImageVector? = null, good: Boolean = f
             if (icon != null) Icon(icon, null, tint = content, modifier = Modifier.padding(end = 4.dp).size(15.dp))
             Text(label, style = InkType.Label.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = content), maxLines = 1)
         }
+    }
+}
+
+/** One of a row of choices: ink when picked, grey when not. [onFill] is for choices on a grey block, [dot] a colour that goes with the name. */
+@Composable
+internal fun Choice(label: String, selected: Boolean, onFill: Boolean = false, dot: Color? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(CircleShape).background(if (selected) Ink.Primary else if (Ink.dark || onFill) Ink.FillStrong else Ink.Fill)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 40.dp).padding(horizontal = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // The ring keeps a colour in sight that is the same as the ground.
+        if (dot != null) Box(Modifier.padding(end = 8.dp).size(14.dp).clip(CircleShape).background(dot).border(1.dp, if (selected) Ink.OnPrimary else Ink.Hairline, CircleShape))
+        Text(label, style = InkType.Label.copy(fontWeight = FontWeight.Medium, color = if (selected) Ink.OnPrimary else Ink.Text), maxLines = 1)
     }
 }
 
@@ -258,6 +284,72 @@ internal fun InkDialog(onDismiss: () -> Unit, modifier: Modifier = Modifier, con
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
+    }
+}
+
+/**
+ * A text to fill in, with its name above it in the same block; without a [label] the [hint] says what goes there. [onFill] is for a field on a grey block, which it
+ * would not stand out from. [note] says more under it, in red when something is [wrong].
+ */
+@Composable
+internal fun InkField(
+    value: String,
+    onValue: (String) -> Unit,
+    label: String?,
+    modifier: Modifier = Modifier,
+    hint: String = "",
+    note: String? = null,
+    wrong: Boolean = false,
+    onFill: Boolean = false,
+    readOnly: Boolean = false,
+    secret: Boolean = false,
+    lines: Int = 1,
+    keyboard: KeyboardType = KeyboardType.Text,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.fillMaxWidth()) {
+        BasicTextField(
+            value, onValue, readOnly = readOnly, singleLine = lines == 1, maxLines = lines, textStyle = InkType.Body, cursorBrush = SolidColor(Ink.Accent),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = if (secret || keyboard == KeyboardType.Uri || keyboard == KeyboardType.Password) false else null),
+            modifier = Modifier.fillMaxWidth().semantics {
+                if (label == null) contentDescription = hint
+                if (wrong) error(note.orEmpty())
+            },
+        ) { words ->
+            Row(
+                Modifier.fillMaxWidth().clip(shape).background(if (onFill || Ink.dark) Ink.Raised else Ink.Fill)
+                    .then(if (wrong) Modifier.border(1.5.dp, Ink.Red, shape) else Modifier)
+                    .padding(start = 16.dp, end = if (trailing == null) 16.dp else 4.dp, top = if (label == null) 14.dp else 10.dp, bottom = if (label == null) 14.dp else 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    if (label != null) Text(label, style = InkType.Meta.copy(color = if (wrong) Ink.Red else Ink.Muted))
+                    Box(Modifier.padding(top = 1.dp)) {
+                        if (value.isEmpty() && hint.isNotEmpty()) Text(hint, style = InkType.Body.copy(color = Ink.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        words()
+                    }
+                }
+                trailing?.invoke()
+            }
+        }
+        if (note != null) Text(note, style = InkType.Meta.copy(color = if (wrong) Ink.Red else Ink.Muted), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp))
+    }
+}
+
+/** Something to turn on or off, with what it does; the whole row is tapped. */
+@Composable
+internal fun ToggleRow(title: String, detail: String?, on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(on, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 14.dp)) {
+            Text(title, style = InkType.Row)
+            if (detail != null) Text(detail, style = InkType.Meta)
+        }
+        InkToggle(on)
     }
 }
 

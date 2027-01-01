@@ -55,7 +55,7 @@
     <string name="setup_help_title">서버를 준비하는 데 도움이 필요하세요?</string>
     <string name="setup_help_hide">서버 준비 도움말 숨기기</string>
     <string name="setup_help_instructions">이미 Hermes Agent를 쓰고 있나요? 아래 안내 명령을 복사해, Hermes가 돌아가는 컴퓨터나 서버의 기존 Hermes 대화에 붙여 넣으세요. 터미널 명령이 아니라 Hermes에게 하는 부탁이에요. 이 앱은 글을 복사할 뿐, 휴대폰에 설치하거나 실행하는 것은 없어요.</string>
-    <string name="setup_copy_webapp">Hermes WebApp 준비 명령 복사</string>
+    <string name="setup_copy_webapp">Hermes Webapp 준비 명령 복사</string>
     <string name="setup_help_next">준비와 로그인을 마친 뒤, 계속 쓸 수 있는 서버 주소를 위에 붙여 넣거나 서버 추가를 쓰세요. 한 번만 쓰는 로그인 링크는 저장하지 마세요. HTTPS와 믿을 수 있는 VPN을 권해요. 휴대폰의 localhost는 내 서버가 아니에요.</string>
     <string name="setup_copy_success">준비 명령을 복사했어요. 터미널이 아니라 기존 Hermes 대화에 붙여 넣으세요.</string>
     <string name="setup_copy_failed">준비 명령을 복사하지 못했어요. 다시 시도하거나 README에서 복사해 주세요.</string>

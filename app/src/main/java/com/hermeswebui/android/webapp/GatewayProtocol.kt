@@ -233,11 +233,8 @@ object GatewayProtocol {
     }
 
     /** Canonical session authority rejects legacy-only resume parameters. */
-    fun adaptForSessionAuthority(frame: String): String {
-        val request = parseObject(frame) ?: return frame
-        if (string(request, "method") != "session.resume") return frame
-        request.optJSONObject("params")?.apply { remove("lazy"); remove("inline_images") }
-        return request.toString()
+    fun adaptForSessionAuthority(resume: JSONObject) {
+        resume.optJSONObject("params")?.apply { remove("lazy"); remove("inline_images") }
     }
 
     fun encodeNotShown(rpcId: RpcId): String =

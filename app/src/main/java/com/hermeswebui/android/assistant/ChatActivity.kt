@@ -173,7 +173,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
                 work = work,
                 )
                 shared.value?.let { share ->
-                    HermesTheme {
+                    ChatTheme {
                         ShareSheet(
                             what = remember(share) { described(share) },
                             bots = sortBotsByRecentActivity(state.profiles.ifEmpty { BotDirectory.known(applicationContext) }, chats),

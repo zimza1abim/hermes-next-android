@@ -5,12 +5,12 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.webkit.CookieManager
 import android.content.Context
-import java.security.MessageDigest
 import java.net.URI
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import com.hermeswebui.android.core.security.sha256Hex
 import org.json.JSONObject
 
 /** The configured server's gateway endpoints, under its base path. */
@@ -126,7 +126,7 @@ internal class GatewayMonitorLink(
         this.gen = gen
         val target = serverUrl?.let(MonitorEndpoint::from)
         endpoint = target
-        val key = serverUrl?.let(::storageKey)
+        val key = serverUrl?.let(::sha256Hex)
         if (key != cursorKey) {
             persistCursors()
             cursorKey = key
@@ -364,7 +364,7 @@ internal class GatewayMonitorLink(
         replayEpoch = null
         val editor = preferences.edit()
         cursorKey?.let(editor::remove)
-        serverUrl?.let { editor.remove(storageKey(it)) }
+        serverUrl?.let { editor.remove(sha256Hex(it)) }
         editor.apply()
     }
 
@@ -401,9 +401,6 @@ internal class GatewayMonitorLink(
         }
     }
 
-    private fun storageKey(url: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(url.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-
     private fun requestReplay(sessionId: String) {
         val baseline = sessionId !in replayCursors
         val (cursor, epoch) = replayCursors[sessionId] ?: (0L to (replayEpoch ?: return))
@@ -416,14 +413,12 @@ internal class GatewayMonitorLink(
     /** False when attempt [gen] has no open socket or the frame could not be queued. */
     fun send(gen: Int, frame: String): Boolean {
         if (gen != this.gen) return false
-        val adapted = if (sessionAuthority) GatewayProtocol.adaptForSessionAuthority(frame) else frame
-        val request = runCatching { JSONObject(adapted) }.getOrNull()
-        if (request?.optString("method") == "session.resume") request.put("hermes_android_quiet_watch", true)
-        if (socket?.send(request?.toString() ?: adapted) != true) return false
-        if (request?.optString("method") == "session.resume") {
-            val id = request.opt("id") as? Int
-            if (id != null) armDeadline("resume:$id", gen)
-        }
+        val request = runCatching { JSONObject(frame) }.getOrNull()?.takeIf { it.optString("method") == "session.resume" }
+            ?: return socket?.send(frame) == true
+        if (sessionAuthority) GatewayProtocol.adaptForSessionAuthority(request)
+        request.put("hermes_android_quiet_watch", true)
+        if (socket?.send(request.toString()) != true) return false
+        (request.opt("id") as? Int)?.let { armDeadline("resume:$it", gen) }
         return true
     }
 

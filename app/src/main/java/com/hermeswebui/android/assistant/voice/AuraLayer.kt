@@ -119,14 +119,15 @@ private fun FallbackAura(
         Modifier.blur(40.dp, BlurredEdgeTreatment.Unbounded) else Modifier
     // The blur fades the drawing out towards its edges; without a ground under it the conversation behind
     // the see-through window shone in all around the call.
-    Canvas(modifier.background(Brush.verticalGradient(listOf(CallTokens.Base, CallTokens.BaseDeep))).then(blur)) {
+    val matrix = remember { ColorMatrix() }
+    val spots = remember(palette) { listOf(palette.c, palette.d, palette.b) }
+    Canvas(modifier.background(remember { Brush.verticalGradient(listOf(CallTokens.Base, CallTokens.BaseDeep)) }).then(blur)) {
         frameTick()
         val w = size.width
         val h = size.height
-        drawRect(Brush.verticalGradient(listOf(CallTokens.Base, CallTokens.BaseDeep)))
         val edgeY = h * (1f - u.height - 0.10f * u.swell)
         val drift = sin(u.flow * 0.3f)
-        val matrix = ColorMatrix().apply { setToSaturation(u.saturation) }
+        matrix.setToSaturation(u.saturation)
         val filter = ColorFilter.colorMatrix(matrix)
         val k = u.brightness
         drawRect(
@@ -139,11 +140,9 @@ private fun FallbackAura(
             ),
             colorFilter = filter,
         )
-        listOf(
-            Triple(0.25f + 0.08f * drift, 0.15f, palette.c),
-            Triple(0.70f - 0.06f * drift, 0.08f, palette.d),
-            Triple(0.50f + 0.10f * sin(u.flow * 0.17f + 1f), 0.25f, palette.b),
-        ).forEach { (x, dy, color) ->
+        spots.forEachIndexed { i, color ->
+            val x = when (i) { 0 -> 0.25f + 0.08f * drift; 1 -> 0.70f - 0.06f * drift; else -> 0.50f + 0.10f * sin(u.flow * 0.17f + 1f) }
+            val dy = when (i) { 0 -> 0.15f; 1 -> 0.08f; else -> 0.25f }
             val center = Offset(w * x, edgeY + h * dy)
             drawCircle(
                 Brush.radialGradient(listOf(color.copy(alpha = 0.45f * k), Color.Transparent), center, w * 0.55f),

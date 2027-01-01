@@ -140,6 +140,9 @@ internal fun captionModel(
     }
 }
 
+/** What the bot says, now or cut short: the heavier lines. */
+private val SPOKEN = setOf(CaptionRole.BOT, CaptionRole.BOT_LIVE, CaptionRole.BOT_CUT)
+
 private data class Word(val start: Int, val text: String)
 
 private fun words(text: String): List<Word> {
@@ -244,7 +247,7 @@ private fun CaptionLine(item: CaptionItem, revealedChars: () -> Int, calm: Boole
         letterSpacing = if (item.role == CaptionRole.BOT || item.role == CaptionRole.BOT_LIVE) type.captionLetterSpacing else 0.sp,
         color = animColor,
         fontWeight = if (HermesFonts.family == null &&
-            item.role in setOf(CaptionRole.BOT, CaptionRole.BOT_LIVE, CaptionRole.BOT_CUT)
+            item.role in SPOKEN
         ) FontWeight.SemiBold else FontWeight.Normal,
     )
     when (item.role) {

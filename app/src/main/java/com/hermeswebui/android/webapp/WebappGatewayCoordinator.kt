@@ -36,13 +36,13 @@ import com.hermeswebui.android.assistant.RoomRoster
 import com.hermeswebui.android.notification.BotIdentity
 import com.hermeswebui.android.notification.BotLine
 import com.hermeswebui.android.notification.BotNotifications
+import com.hermeswebui.android.core.security.sha256Hex
 import com.hermeswebui.android.data.SettingsRepository
 import com.hermeswebui.android.background.HermesKeepAliveService
 import com.hermeswebui.android.background.HermesWatchdogJob
 import com.hermeswebui.android.webui.HermesWebUiScripts
 import org.json.JSONObject
 import org.json.JSONArray
-import java.security.MessageDigest
 
 /**
  * The official Webapp in the background: keep-alive, renderer priority, network-change nudges, the
@@ -344,10 +344,7 @@ class WebappGatewayCoordinator private constructor(
         }
     }
 
-    private fun watchKey(): String? = serverUrl()?.takeIf { it.isNotBlank() }?.let { url ->
-        MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-    }
+    private fun watchKey(): String? = serverUrl()?.takeIf { it.isNotBlank() }?.let(::sha256Hex)
 
     private fun persistWatch() {
         if (state.visible || !(state.webappActive || state.known)) return
@@ -880,9 +877,7 @@ class WebappGatewayCoordinator private constructor(
         fun isKnownWebapp(context: Context): Boolean {
             val app = context.applicationContext
             val url = SettingsRepository(app).getSettings("", "").serverUrl.takeIf { it.isNotBlank() } ?: return false
-            val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
-            return app.getSharedPreferences("hermes_monitor_watch", Context.MODE_PRIVATE).getBoolean(KNOWN_PREFIX + key, false)
+            return app.getSharedPreferences("hermes_monitor_watch", Context.MODE_PRIVATE).getBoolean(KNOWN_PREFIX + sha256Hex(url), false)
         }
 
         /** A notice that background alerts are degraded or stopped; opening the app clears it. */

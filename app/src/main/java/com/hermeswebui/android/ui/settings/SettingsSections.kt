@@ -13,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -151,12 +149,7 @@ internal fun UpdatesSettingsSection(
                 if (appUpdateInstallReady || !appUpdateDownloadUrl.isNullOrBlank() || isPlayUpdateReady) {
                     Button(
                         onClick = primaryAction,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (appUpdateInstallReady) Color(0xFFC62828) else Color(0xFF2E7D32),
-                            // The two grounds are the same in every theme, and so is what is written on them.
-                            contentColor = Color.White
-                        )
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(primaryActionLabel)
                     }

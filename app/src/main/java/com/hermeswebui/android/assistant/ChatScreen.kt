@@ -54,6 +54,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -486,10 +487,13 @@ private fun ListPane(
     val mainTitle = state.profiles.firstOrNull { it.own }?.title ?: stringResource(R.string.chat_tab_general)
     AnimatedVisibility(visible = !searching, enter = Motion.unfold(calm), exit = Motion.fold(calm)) {
         BotStrip(
-            bots = order.mapNotNull { name ->
-                if (name == null) StripBot(null, mainTitle, view.avatars[view.avatarKey(own ?: "default")], botPulse(view.chats.filter { general(it) && it.kind != ChatKind.ROOM }))
-                else bots.firstOrNull { it.name == name }?.let { bot ->
-                    StripBot(name, bot.title, view.avatars[view.avatarKey(name)], botPulse(view.chats.filter { it.profile == name } + listOfNotNull(bot.chat)))
+            bots = remember(order, bots, view.chats, view.avatars, mainTitle, own) {
+                val chatsOf = view.chats.groupBy { it.profile }
+                order.mapNotNull { name ->
+                    if (name == null) StripBot(null, mainTitle, view.avatars[view.avatarKey(own ?: "default")], botPulse(view.chats.filter { general(it) && it.kind != ChatKind.ROOM }))
+                    else bots.firstOrNull { it.name == name }?.let { bot ->
+                        StripBot(name, bot.title, view.avatars[view.avatarKey(name)], botPulse(chatsOf[name].orEmpty() + listOfNotNull(bot.chat)))
+                    }
                 }
             },
             activeTab = activeTab,
@@ -1286,7 +1290,8 @@ private fun ChatPane(
             spoken || state.opening -> Arriving(state.openedId, here = spoken, waiting = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() } }) {
                 Conversation(state, replaceable = false, actions = actions, padding = padding, backdrop = backdrop)
             }
-            else -> Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            // It scrolls where it does not fit: on its side with the keyboard up, or in large letters.
+            else -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 BotAvatar(bot?.image, 116.dp, seed = bot?.seed)
                 Text(stringResource(R.string.chat_greeting_prompt), style = InkType.Display, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 18.dp, bottom = 16.dp))
                 ModelChip(models, actions)

@@ -129,16 +129,17 @@ internal class RoomWatch(
         later(GATHER_MS) {
             if (mine != connection) return@later
             waiting = false
-            due.toList().filterNot { it in reading }.forEach(::readRoom)
+            val seen = read()
+            due.toList().filterNot { it in reading }.forEach { readRoom(it, seen) }
         }
     }
 
-    private fun readRoom(id: String) {
+    private fun readRoom(id: String, seen: Map<String, Long>) {
         due -= id
         val room = rooms[id] ?: return
         val known = cursors[id]
         // What was read on screen meanwhile is not news.
-        val from = known?.let { maxOf(it, read()[id] ?: 0L) }
+        val from = known?.let { maxOf(it, seen[id] ?: 0L) }
         reading += id
         val mine = connection
         val params = JSONObject().put("room_id", id).put("since_seq", from ?: 0L).put("limit", if (from == null) 1 else RoomProtocol.PAGE)

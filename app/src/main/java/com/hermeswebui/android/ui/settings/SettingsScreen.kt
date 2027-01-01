@@ -18,14 +18,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
@@ -34,28 +31,22 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -64,22 +55,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hermeswebui.android.R
+import com.hermeswebui.android.assistant.Ink
+import com.hermeswebui.android.assistant.InkField
+import com.hermeswebui.android.assistant.InkType
 import com.hermeswebui.android.data.ServerProfile
 import com.hermeswebui.android.data.ServerType
 import com.hermeswebui.android.server.ServerProfileRules
@@ -250,19 +243,10 @@ fun SettingsScreen(
         )
     }
     profileToDelete?.let { deleting ->
-        AlertDialog(
-            onDismissRequest = { profileToDelete = null },
-            title = { Text(stringResource(R.string.server_delete_title)) },
-            text = { Text(stringResource(R.string.server_delete_text, deleting.name)) },
-            dismissButton = {
-                TextButton(onClick = { profileToDelete = null }) { Text(stringResource(R.string.common_cancel)) }
-            },
-            confirmButton = {
-                TextButton(onClick = { onDeleteProfile(deleting.id); profileToDelete = null }) {
-                    Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
-                }
-            }
-        )
+        SettingsDialog(
+            stringResource(R.string.server_delete_title), stringResource(R.string.common_delete), onDismiss = { profileToDelete = null }, danger = true,
+            onConfirm = { onDeleteProfile(deleting.id); profileToDelete = null },
+        ) { Text(stringResource(R.string.server_delete_text, deleting.name), style = InkType.Body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = Ink.Muted)) }
     }
     if (showVpnAppPickerDialog) {
         VpnAppPickerDialog(
@@ -366,17 +350,9 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = onSurfaceVar
                     )
-                    OutlinedTextField(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = serverUrl,
-                        onValueChange = {
-                            serverUrl = it
-                            onClearServerValidation()
-                        },
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.connect_url)) },
-                        placeholder = { Text("https://hermes.example.com") },
-                        supportingText = { Text(stringResource(R.string.connect_url_hint)) }
+                    InkField(
+                        serverUrl, { serverUrl = it; onClearServerValidation() }, stringResource(R.string.connect_url),
+                        hint = "https://hermes.example.com", note = stringResource(R.string.connect_url_hint), onFill = true, keyboard = KeyboardType.Uri,
                     )
                     ServerValidationStatus(serverValidation = serverValidation)
                     Button(
@@ -706,13 +682,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Medium
                                 )
-                                OutlinedTextField(
-                                    value = vpnLaunchPackageName,
-                                    onValueChange = onSetVpnLaunchPackageName,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true,
-                                    label = { Text(stringResource(R.string.vpn_package)) }
-                                )
+                                InkField(vpnLaunchPackageName, onSetVpnLaunchPackageName, stringResource(R.string.vpn_package), onFill = true, keyboard = KeyboardType.Uri)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1140,181 +1110,6 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun ClientCertificateDialog(
-    certificateUri: String,
-    certificatePassword: String,
-    pickerError: String?,
-    onCertificatePasswordChange: (String) -> Unit,
-    onChooseCertificate: () -> Unit,
-    onSave: () -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var passwordVisible by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.cert_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = stringResource(R.string.cert_detail),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = certificateUri,
-                    onValueChange = {},
-                    modifier = Modifier.fillMaxWidth(),
-                    readOnly = true,
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.cert_file)) },
-                    placeholder = { Text(stringResource(R.string.cert_none)) }
-                )
-                OutlinedButton(onClick = onChooseCertificate, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (certificateUri.isBlank()) stringResource(R.string.cert_choose) else stringResource(R.string.cert_choose_other))
-                }
-                if (!pickerError.isNullOrBlank()) {
-                    Text(
-                        text = pickerError,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                OutlinedTextField(
-                    value = certificatePassword,
-                    onValueChange = onCertificatePasswordChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.cert_password)) },
-                    placeholder = { Text(stringResource(R.string.common_optional)) },
-                    visualTransformation = if (passwordVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                imageVector = if (passwordVisible) {
-                                    Icons.Default.VisibilityOff
-                                } else {
-                                    Icons.Default.Visibility
-                                },
-                                contentDescription = if (passwordVisible) stringResource(R.string.password_hide) else stringResource(R.string.password_show)
-                            )
-                        }
-                    }
-                )
-                if (certificateUri.isNotBlank()) {
-                    OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.cert_remove), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
-        },
-        confirmButton = {
-            Button(onClick = onSave, enabled = certificateUri.isNotBlank()) {
-                Text(stringResource(R.string.common_save))
-            }
-        }
-    )
-}
-
-@Composable
-private fun VpnAppPickerDialog(
-    apps: List<VpnLaunchAppOption>,
-    selectedPackageName: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    val normalizedQuery = query.trim().lowercase()
-    val filteredApps = remember(apps, normalizedQuery) {
-        if (normalizedQuery.isBlank()) {
-            apps
-        } else {
-            apps.filter { app ->
-                app.displayName.contains(normalizedQuery, ignoreCase = true) ||
-                    app.packageName.contains(normalizedQuery, ignoreCase = true)
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.vpn_picker_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.vpn_picker_search)) }
-                )
-                if (filteredApps.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.vpn_picker_none),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                    ) {
-                        itemsIndexed(
-                            items = filteredApps,
-                            key = { _, app -> app.packageName }
-                        ) { index, app ->
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        text = app.displayName,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                supportingContent = {
-                                    Text(
-                                        text = app.packageName,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                },
-                                trailingContent = {
-                                    if (app.packageName.equals(selectedPackageName, ignoreCase = true)) {
-                                        Text(
-                                            text = stringResource(R.string.common_selected),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                modifier = Modifier.clickable { onSelect(app.packageName) }
-                            )
-                            if (index < filteredApps.lastIndex) {
-                                HorizontalDivider()
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
-        }
-    )
-}
-
-@Composable
 private fun ServerValidationStatus(
     serverValidation: ServerValidationUiState,
     modifier: Modifier = Modifier
@@ -1394,132 +1189,4 @@ internal fun ServerCurrentBadge() {
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
-}
-
-@Composable
-internal fun EditProfileDialog(
-    currentName: String,
-    currentUrl: String,
-    onConfirm: (String, String, ServerType) -> Unit,
-    onDismiss: () -> Unit,
-    currentType: ServerType = ServerType.UNSPECIFIED
-) {
-    var name by remember(currentName) { mutableStateOf(currentName) }
-    var url by remember(currentUrl) { mutableStateOf(currentUrl) }
-    var type by remember(currentType) { mutableStateOf(currentType) }
-    val trimmedName = name.trim()
-    val trimmedUrl = url.trim()
-    val isValidUrl = trimmedUrl.isNotEmpty() && (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://"))
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.server_edit)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.server_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text(stringResource(R.string.server_url)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    supportingText = {
-                        Text(
-                            if (!isValidUrl && url.isNotBlank()) stringResource(R.string.server_url_invalid)
-                            else stringResource(R.string.server_url_hint)
-                        )
-                    },
-                    isError = !isValidUrl && url.isNotBlank()
-                )
-                ServerTypePicker(type) { type = it }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
-        confirmButton = {
-            Button(
-                onClick = { if (trimmedName.isNotEmpty() && isValidUrl) onConfirm(trimmedName, trimmedUrl, type) },
-                enabled = trimmedName.isNotEmpty() && isValidUrl
-            ) { Text(stringResource(R.string.common_save)) }
-        }
-    )
-}
-
-@Composable
-internal fun AddServerProfileDialog(
-    existingProfiles: List<ServerProfile>,
-    onConfirm: (String, String, ServerType) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var profileName by remember { mutableStateOf("") }
-    var profileUrl by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(ServerType.UNSPECIFIED) }
-    val trimmedName = profileName.trim()
-    val trimmedUrl = profileUrl.trim()
-    val isValidUrl = trimmedUrl.isNotBlank() &&
-        (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://"))
-    val isDuplicateUrl = existingProfiles.any {
-        ServerProfileRules.urlsMatch(it.url, trimmedUrl)
-    }
-    val isDuplicateName = trimmedName.isNotBlank() &&
-        existingProfiles.any { it.name.trim().equals(trimmedName, ignoreCase = true) }
-    val canSubmit = isValidUrl && !isDuplicateUrl && !isDuplicateName
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.server_add)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = profileUrl,
-                    onValueChange = { profileUrl = it },
-                    label = { Text(stringResource(R.string.server_url)) },
-                    placeholder = { Text("https://hermes.example.com") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    supportingText = {
-                        Text(
-                            if (!isValidUrl && trimmedUrl.isNotBlank()) stringResource(R.string.server_url_invalid)
-                            else if (isDuplicateUrl) stringResource(R.string.server_url_exists)
-                            else stringResource(R.string.server_url_hint)
-                        )
-                    },
-                    isError = (!isValidUrl && trimmedUrl.isNotBlank()) || isDuplicateUrl
-                )
-                OutlinedTextField(
-                    value = profileName,
-                    onValueChange = { profileName = it },
-                    label = { Text(stringResource(R.string.server_name_optional)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    supportingText = {
-                        Text(
-                            if (isDuplicateName) stringResource(R.string.server_name_exists)
-                            else stringResource(R.string.server_name_hint)
-                        )
-                    },
-                    isError = isDuplicateName
-                )
-                ServerTypePicker(type) { type = it }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
-        confirmButton = {
-            Button(
-                onClick = { if (canSubmit) { onConfirm(trimmedName.ifBlank { trimmedUrl }, trimmedUrl, type); onDismiss() } },
-                enabled = canSubmit
-            ) { Text(stringResource(R.string.common_add)) }
-        }
-    )
 }

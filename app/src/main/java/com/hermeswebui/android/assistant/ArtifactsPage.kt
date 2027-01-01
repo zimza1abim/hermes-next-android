@@ -40,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -88,6 +89,7 @@ internal fun ColumnScope.ArtifactsPage(view: ArtifactsView, only: String?, onBac
     val shown = remember(mine, kind, needle) {
         mine.filter { (kind == null || it.kind == kind) && (needle.isEmpty() || it.name.contains(needle, true) || it.value.contains(needle, true) || it.chatTitle.orEmpty().contains(needle, true)) }
     }
+    val (images, rest) = remember(shown) { shown.partition { it.kind == ArtifactKind.IMAGE } }
     if (mine.size > SEARCH_FROM) SearchField(query, { query = it }, stringResource(R.string.artifacts_search_hint), Modifier.padding(horizontal = 16.dp).padding(top = 10.dp))
     if (mine.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Choice(stringResource(R.string.artifacts_all), kind == null) { kind = null }
@@ -104,8 +106,6 @@ internal fun ColumnScope.ArtifactsPage(view: ArtifactsView, only: String?, onBac
             GridCells.Adaptive(104.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize(),
         ) {
-            val images = shown.filter { it.kind == ArtifactKind.IMAGE }
-            val rest = shown.filter { it.kind != ArtifactKind.IMAGE }
             items(images, key = { "${it.profile}/${it.value}" }, contentType = { "image" }) { item -> PictureTile(item, actions, onLong = { acting = item }) { viewing = item to it } }
             items(rest, key = { "${it.profile}/${it.value}" }, span = { GridItemSpan(maxLineSpan) }, contentType = { "row" }) { item ->
                 ArtifactRow(item, onLong = { acting = item }) { if (item.kind == ArtifactKind.LINK) actions.onOpenLink(item.value) else acting = item }
@@ -117,7 +117,10 @@ internal fun ColumnScope.ArtifactsPage(view: ArtifactsView, only: String?, onBac
     viewing?.let { (item, small) ->
         // The small one shows at once, and the whole one in its place when it is there.
         val whole by produceState(small, item) { load(actions, item, whole = true)?.let { value = it } }
-        CompositionLocalProvider(LocalImageSaver provides { _, done -> actions.onSave(item, done) }) { MediaViewer(item.value, whole) { viewing = null } }
+        // The same function while more is being found behind it: a new one would draw the whole viewer again.
+        val latest by rememberUpdatedState(actions)
+        val saver: ImageSaver = remember(item) { { _, done -> latest.onSave(item, done) } }
+        CompositionLocalProvider(LocalImageSaver provides saver) { MediaViewer(item.value, whole) { viewing = null } }
     }
 }
 

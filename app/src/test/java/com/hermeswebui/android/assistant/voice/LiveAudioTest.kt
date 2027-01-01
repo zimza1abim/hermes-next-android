@@ -77,4 +77,18 @@ class LiveAudioTest {
         org.junit.Assert.assertEquals(0, LiveAudio.preferredDevice(listOf(earpiece, speaker), speaker = false))
         org.junit.Assert.assertNull(LiveAudio.preferredDevice(emptyList(), speaker = true))
     }
+
+    /** What is heard now is looked up with every frame of a call; it must be the very window a look from the start finds. */
+    @Test
+    fun `the window being heard is the first that ends later`() {
+        val ends = longArrayOf(480, 960, 1_440, 1_500, 1_980)
+        (0L..2_000L step 20).forEach { played ->
+            val plain = ends.indexOfFirst { it > played }.let { if (it < 0) ends.size else it }
+            assertThat(LiveAudio.firstAfter(played, ends.size) { ends[it] }).isEqualTo(plain)
+        }
+        assertThat(LiveAudio.firstAfter(0, 0) { error("nothing to look at") }).isEqualTo(0)
+        var looks = 0
+        LiveAudio.firstAfter(3_000, 4_096) { looks++; it + 1L }
+        assertThat(looks).isAtMost(13)
+    }
 }

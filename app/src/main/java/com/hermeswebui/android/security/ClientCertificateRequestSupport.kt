@@ -29,7 +29,8 @@ object ClientCertificateRequestSupport {
             .filter { it.isNotEmpty() }
             .toSet()
 
-        return normalizedHost in normalizedAllowedHosts || normalizedAllowedHosts.any { normalizedHost.endsWith(".$it") }
+        // The very host and none under it: what is trusted to show a page is not by that the one the certificate is for.
+        return normalizedHost in normalizedAllowedHosts
     }
 
     fun resolveRequest(

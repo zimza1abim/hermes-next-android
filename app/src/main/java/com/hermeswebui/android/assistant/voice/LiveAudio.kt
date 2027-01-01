@@ -289,11 +289,8 @@ class LiveAudio(private val context: Context) {
         synchronized(envLock) {
             if (envCount == 0 || played >= enqueued) return 0f
             val start = (envHead - envCount + ENV_SLOTS) % ENV_SLOTS
-            for (k in 0 until envCount) {
-                val i = (start + k) % ENV_SLOTS
-                if (envEnd[i] > played) return envVal[i]
-            }
-            return 0f
+            val at = firstAfter(played, envCount) { envEnd[(start + it) % ENV_SLOTS] }
+            return if (at < envCount) envVal[(start + at) % ENV_SLOTS] else 0f
         }
     }
 
@@ -451,6 +448,17 @@ class LiveAudio(private val context: Context) {
     }
 
     companion object {
+        /** The first of [count] windows that ends after [played]; [count] when none does. They end one after another, so halving finds it: it is asked every frame. */
+        internal inline fun firstAfter(played: Long, count: Int, end: (Int) -> Long): Int {
+            var low = 0
+            var high = count
+            while (low < high) {
+                val middle = (low + high) ushr 1
+                if (end(middle) > played) high = middle else low = middle + 1
+            }
+            return low
+        }
+
         /** 20 ms at 16 kHz mono, 16-bit. */
         const val CHUNK_BYTES = 640
 

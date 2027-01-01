@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -72,6 +74,9 @@ internal fun Modifier.glass(shape: Shape, elevation: Dp = 10.dp): Modifier = com
     val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val canvas = Ink.Canvas
     val tint = Ink.Raised.copy(alpha = if (Ink.dark) 0.72f else 0.76f)
+    val density = LocalDensity.current
+    // Made once: the glass is drawn again with every line that scrolls by.
+    val blur = remember(density) { with(density) { 9.dp.toPx() }.let { BlurEffect(it, it, TileMode.Clamp) } }
     shadow(elevation, shape, ambientColor = Ink.Shadow, spotColor = Ink.Shadow)
         .clip(shape)
         .onGloballyPositioned { at[0] = it }
@@ -81,8 +86,7 @@ internal fun Modifier.glass(shape: Shape, elevation: Dp = 10.dp): Modifier = com
             val here = at[0]
             if (source != null && here != null && source.isAttached && here.isAttached) {
                 val offset = source.localPositionOf(here, Offset.Zero)
-                val radius = 9.dp.toPx()
-                blurred.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                blurred.renderEffect = blur
                 blurred.record { translate(-offset.x, -offset.y) { drawLayer(backdrop.layer) } }
                 drawLayer(blurred)
             }
@@ -95,8 +99,9 @@ internal fun Modifier.glass(shape: Shape, elevation: Dp = 10.dp): Modifier = com
 @Composable
 internal fun EdgeFade(height: Dp, modifier: Modifier = Modifier, top: Boolean) {
     val canvas = Ink.Canvas
-    val stops = arrayOf(0f to canvas.copy(alpha = 0.97f), 0.6f to canvas.copy(alpha = 0.82f), 1f to canvas.copy(alpha = 0f))
-    Box(modifier.fillMaxWidth().height(height).drawBehind {
-        drawRect(if (top) Brush.verticalGradient(*stops) else Brush.verticalGradient(*stops, startY = size.height, endY = 0f))
+    Box(modifier.fillMaxWidth().height(height).drawWithCache {
+        val stops = arrayOf(0f to canvas.copy(alpha = 0.97f), 0.6f to canvas.copy(alpha = 0.82f), 1f to canvas.copy(alpha = 0f))
+        val fade = if (top) Brush.verticalGradient(*stops) else Brush.verticalGradient(*stops, startY = size.height, endY = 0f)
+        onDrawBehind { drawRect(fade) }
     })
 }

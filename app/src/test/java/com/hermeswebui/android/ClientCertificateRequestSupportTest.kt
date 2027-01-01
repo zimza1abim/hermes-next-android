@@ -15,7 +15,9 @@ class ClientCertificateRequestSupportTest {
 
         assertThat(ClientCertificateRequestSupport.isAllowedHost("hermes.example.com", allowlist)).isTrue()
         assertThat(ClientCertificateRequestSupport.isAllowedHost("localhost", allowlist)).isTrue()
+        assertThat(ClientCertificateRequestSupport.isAllowedHost(" Hermes.Example.com ", allowlist)).isTrue()
         assertThat(ClientCertificateRequestSupport.isAllowedHost("evil.example.com", allowlist)).isFalse()
+        assertThat(ClientCertificateRequestSupport.isAllowedHost("other.hermes.example.com", allowlist)).isFalse()
         assertThat(ClientCertificateRequestSupport.isAllowedHost("", allowlist)).isFalse()
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -30,9 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,15 +50,20 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hermeswebui.android.R
 import com.hermeswebui.android.assistant.AssistantController
 import com.hermeswebui.android.assistant.BlockShape
 import com.hermeswebui.android.assistant.ChatTheme
+import com.hermeswebui.android.assistant.Choice
 import com.hermeswebui.android.assistant.Ink
+import com.hermeswebui.android.assistant.InkField
 import com.hermeswebui.android.assistant.InkType
 import com.hermeswebui.android.assistant.RoundIcon
+import com.hermeswebui.android.assistant.ToggleRow
 import com.hermeswebui.android.assistant.TypingDots
 import com.hermeswebui.android.assistant.pressScale
 
@@ -165,16 +169,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                                     Chip(stringResource(R.string.voice_settings_key_change)) { editingKey = true }
                                 }
                             } else {
-                                OutlinedTextField(
-                                    value = draftKey,
-                                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
-                                    onValueChange = { draftKey = it },
-                                    label = { Text(stringResource(R.string.voice_settings_key_input_hint)) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                InkField(draftKey, { draftKey = it }, null, hint = stringResource(R.string.voice_settings_key_input_hint), onFill = true, secret = true, keyboard = KeyboardType.Password)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                                     Chip(stringResource(R.string.voice_settings_key_save), primary = true) {
                                         if (draftKey.isBlank()) {
@@ -208,7 +203,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                             SectionTitle(stringResource(R.string.voice_settings_model_title), stringResource(R.string.voice_settings_model_subtitle))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LiveModel.entries.forEach { model ->
-                                    Chip(model.label, primary = settings.model == model) {
+                                    Choice(model.label, settings.model == model, onFill = true) {
                                         save(settings.copy(model = model))
                                     }
                                 }
@@ -221,7 +216,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                             SectionTitle(stringResource(R.string.voice_settings_speed_title), stringResource(R.string.voice_settings_speed_subtitle, formatSpeed(settings.speed)))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 VoiceSettings.SPEEDS.forEach { speed ->
-                                    Chip(formatSpeed(speed), primary = settings.speed == speed) { pickSpeed(speed) }
+                                    Choice(formatSpeed(speed), settings.speed == speed, onFill = true) { pickSpeed(speed) }
                                 }
                             }
                             Text(stringResource(R.string.voice_settings_preview_note),
@@ -242,13 +237,7 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                     item {
                         Card {
                             SectionTitle(stringResource(R.string.voice_settings_name_title), stringResource(R.string.voice_settings_name_subtitle))
-                            OutlinedTextField(
-                                value = settings.assistantName,
-                                onValueChange = { text -> save(settings.copy(assistantName = text.take(20))) },
-                                label = { Text(stringResource(R.string.voice_settings_name_hint)) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            InkField(settings.assistantName, { text -> save(settings.copy(assistantName = text.take(20))) }, null, hint = stringResource(R.string.voice_settings_name_hint), onFill = true)
                         }
                     }
 
@@ -257,21 +246,18 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                             SectionTitle(stringResource(R.string.voice_settings_lang_title), stringResource(R.string.voice_settings_lang_subtitle))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 VoiceLanguage.entries.forEach { language ->
-                                    Chip(
+                                    Choice(
                                         if (language == VoiceLanguage.CUSTOM) stringResource(R.string.voice_settings_lang_custom_chip)
                                         else language.label,
-                                        primary = settings.language == language,
+                                        settings.language == language, onFill = true,
                                     ) { save(settings.copy(language = language)) }
                                 }
                             }
                             if (settings.language == VoiceLanguage.CUSTOM) {
-                                OutlinedTextField(
-                                    value = settings.customLanguage,
-                                    onValueChange = { text -> save(settings.copy(customLanguage = text.take(12))) },
-                                    label = { Text(stringResource(R.string.voice_settings_lang_code_hint)) },
-                                    singleLine = true,
-                                    isError = VoiceLanguage.normalize(settings.customLanguage) == null && settings.customLanguage.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                InkField(
+                                    settings.customLanguage, { text -> save(settings.copy(customLanguage = text.take(12))) }, null, hint = stringResource(R.string.voice_settings_lang_code_hint),
+                                    modifier = Modifier.padding(top = 8.dp), onFill = true,
+                                    wrong = VoiceLanguage.normalize(settings.customLanguage) == null && settings.customLanguage.isNotBlank(),
                                 )
                             }
                             Text(
@@ -285,9 +271,9 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                     item {
                         Card {
                             SectionTitle(stringResource(R.string.voice_settings_tone_title), stringResource(R.string.voice_settings_tone_subtitle))
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PersonaPreset.entries.forEach { preset ->
-                                    Chip(preset.label, primary = settings.personaFor(editingBot).preset == preset) {
+                                    Choice(preset.label, settings.personaFor(editingBot).preset == preset, onFill = true) {
                                         pickPreset(preset)
                                     }
                                 }
@@ -311,15 +297,14 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                                 steps = 2,
                             )
                             if (settings.personaFor(editingBot).preset == PersonaPreset.CUSTOM) {
-                                OutlinedTextField(
-                                    value = settings.personaFor(editingBot).custom,
-                                    onValueChange = { text ->
+                                InkField(
+                                    settings.personaFor(editingBot).custom,
+                                    { text ->
                                         val bot = editingBot
                                         val persona = settings.personaFor(bot).copy(custom = text)
                                         save(if (bot == null) settings.copy(persona = persona) else settings.copy(perBot = settings.perBot + (bot to BotVoice(settings.pickedFor(bot), persona))))
                                     },
-                                    label = { Text(stringResource(R.string.voice_settings_tone_custom_hint)) },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    null, hint = stringResource(R.string.voice_settings_tone_custom_hint), onFill = true, lines = 6,
                                 )
                             }
                         }
@@ -333,9 +318,9 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
                                     if (editingBot == null) stringResource(R.string.voice_settings_per_bot_all) else stringResource(R.string.voice_settings_per_bot_only, nameOf(editingBot!!)),
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                                    Chip(stringResource(R.string.assistant_effort_default), primary = editingBot == null) { editingBot = null }
+                                    Choice(stringResource(R.string.assistant_effort_default), editingBot == null, onFill = true) { editingBot = null }
                                     bots.forEach { bot ->
-                                        Chip(nameOf(bot.name), primary = editingBot == bot.name) { editingBot = bot.name }
+                                        Choice(nameOf(bot.name), editingBot == bot.name, onFill = true) { editingBot = bot.name }
                                     }
                                 }
                                 if (editingBot != null) {
@@ -351,21 +336,8 @@ class VoiceSettingsActivity : com.hermeswebui.android.SecureNativeActivity() {
 
                     item {
                         Card {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(R.string.voice_settings_handoff_title), style = InkType.Body)
-                                    Text(stringResource(R.string.voice_settings_handoff_desc), style = InkType.Meta)
-                                }
-                                Switch(checked = settings.handOff, onCheckedChange = { save(settings.copy(handOff = it)) })
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(R.string.voice_settings_subtitles_title), style = InkType.Body)
-                                    Text(stringResource(R.string.voice_settings_subtitles_desc), style = InkType.Meta)
-                                }
-                                Switch(checked = settings.subtitles, onCheckedChange = { save(settings.copy(subtitles = it)) })
-                            }
+                            ToggleRow(stringResource(R.string.voice_settings_handoff_title), stringResource(R.string.voice_settings_handoff_desc), settings.handOff) { save(settings.copy(handOff = it)) }
+                            ToggleRow(stringResource(R.string.voice_settings_subtitles_title), stringResource(R.string.voice_settings_subtitles_desc), settings.subtitles) { save(settings.copy(subtitles = it)) }
                         }
                     }
 
@@ -464,7 +436,7 @@ private fun VoiceCard(voice: Voice, selected: Boolean, modifier: Modifier = Modi
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         fontSize = 15.sp,
                     ),
-                    maxLines = 1,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     voice.detail,
@@ -482,7 +454,7 @@ private fun Chip(label: String, primary: Boolean = false, onClick: () -> Unit) {
         Box(
             Modifier.clip(CircleShape)
                 .background(if (primary) Ink.Primary else Ink.FillStrong)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .heightIn(min = 40.dp).padding(horizontal = 15.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(

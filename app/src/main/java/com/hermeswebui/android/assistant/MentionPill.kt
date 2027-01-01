@@ -75,17 +75,20 @@ internal fun pilled(text: AnnotatedString, style: TextStyle, mine: Boolean = fal
     val label = style.copy(fontWeight = FontWeight.SemiBold, fontSize = style.fontSize * 0.94f, color = if (mine) Ink.OnMine else Ink.Strong)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val pills = spots.map { it.face }.distinct().associate { face ->
-        val name = book.roster.nameOf(face)
-        val tint = faceTint(face, book.avatar)
-        val wide = remember(name, label, density) { measurer.measure(name, label, maxLines = 1, softWrap = false).size.width }
-        val placeholder = with(density) {
-            // As tall as its line, so a line with a pill is no higher than one without.
-            val height = style.lineHeight.toPx()
-            val room = wide + height * 0.82f + 16.dp.toPx()
-            Placeholder(room.coerceAtMost(220.dp.toPx()).toSp(), style.lineHeight, PlaceholderVerticalAlign.TextCenter)
+    val faces = remember(spots) { spots.map { it.face }.distinct() }
+    val tints = faces.map { faceTint(it, book.avatar) }
+    val pills = remember(faces, tints, book, style, label, density, mine) {
+        faces.indices.associate { i ->
+            val face = faces[i]
+            val name = book.roster.nameOf(face)
+            val placeholder = with(density) {
+                // As tall as its line, so a line with a pill is no higher than one without.
+                val height = style.lineHeight.toPx()
+                val room = measurer.measure(name, label, maxLines = 1, softWrap = false).size.width + height * 0.82f + 16.dp.toPx()
+                Placeholder(room.coerceAtMost(220.dp.toPx()).toSp(), style.lineHeight, PlaceholderVerticalAlign.TextCenter)
+            }
+            pillId(face) to InlineTextContent(placeholder) { MentionPill(name, face, book.avatar, tints[i], label, mine) }
         }
-        pillId(face) to InlineTextContent(placeholder) { MentionPill(name, face, book.avatar, tint, label, mine) }
     }
     val drawn = remember(text, spots, book) {
         buildAnnotatedString {

@@ -1,6 +1,7 @@
 package com.hermeswebui.android.assistant
 
 import com.google.common.truth.Truth.assertThat
+import com.hermeswebui.android.core.security.sha256Hex
 import org.junit.Test
 
 class ServerMarkTest {
@@ -12,6 +13,13 @@ class ServerMarkTest {
         listOf("home", "secret", "http").forEach { assertThat(mark).doesNotContain(it) }
         assertThat(ServerMark.of("  ")).isNull()
         assertThat(ServerMark.of(null)).isNull()
+    }
+
+    /** Files and settings on the phone are kept under these names: another way to write them would lose them all. */
+    @Test
+    fun `the names things are kept under stay the same`() {
+        assertThat(sha256Hex("abc")).isEqualTo("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        assertThat(ServerMark.of("abc")).isEqualTo("ba7816bf8f01cfea")
     }
 
     @Test

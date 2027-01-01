@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.hermeswebui.android.R
@@ -123,8 +124,8 @@ fun CallBar(controller: LiveController, state: VoiceState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(botName, style = InkType.Display.copy(fontSize = type.barName, lineHeight = TextUnit.Unspecified, color = CallTokens.TextStrong), maxLines = 1)
-                Text(callStatus(state, strings), style = InkType.Label.copy(fontSize = type.barStatus, lineHeight = TextUnit.Unspecified, color = CallTokens.TextMuted), maxLines = 1)
+                Text(botName, style = InkType.Display.copy(fontSize = type.barName, lineHeight = TextUnit.Unspecified, color = CallTokens.TextStrong), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(callStatus(state, strings), style = InkType.Label.copy(fontSize = type.barStatus, lineHeight = TextUnit.Unspecified, color = CallTokens.TextMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             BarTimer(controller.callStartedAtMs)
             Box(

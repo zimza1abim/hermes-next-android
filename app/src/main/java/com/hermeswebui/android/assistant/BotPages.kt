@@ -639,7 +639,7 @@ private fun TextDialog(title: String, current: String, lines: Int = 1, max: Int 
 internal fun DialogButtons(confirm: String, ready: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PillButton(stringResource(R.string.chat_action_cancel), filled = false, modifier = Modifier.weight(1f), onClick = onDismiss)
-        PillButton(confirm, filled = true, modifier = Modifier.weight(1f).alpha(if (ready) 1f else 0.4f)) { if (ready) onConfirm() }
+        PillButton(confirm, filled = true, modifier = Modifier.weight(1f), enabled = ready, onClick = onConfirm)
     }
 }
 

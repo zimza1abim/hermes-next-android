@@ -897,7 +897,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                if (uiState.isSettingsVisible) {
+                // Over the page it comes in and goes like any other page. Over the chats the whole window does that.
+                val still = rememberCalmMotion() || settingsOnly
+                AnimatedVisibility(
+                    visible = uiState.isSettingsVisible,
+                    enter = if (still) EnterTransition.None else slideInHorizontally(Motion.glide(IntOffset.VisibilityThreshold)) { it },
+                    exit = if (still) ExitTransition.None else slideOutHorizontally(Motion.glide(IntOffset.VisibilityThreshold)) { it },
+                ) {
                     SettingsScreen(
                     initialServerUrl = uiState.settings.serverUrl,
                     isConfigured = uiState.settings.isConfigured,
@@ -1033,7 +1039,7 @@ class MainActivity : ComponentActivity() {
                     onReconnectCurrentServer = { refreshConfiguredHermes(closeSettings = true) },
                     onClearServerValidation = { viewModel.clearServerValidationState() }
                 )
-            } // end if (isSettingsVisible)
+            } // end Settings
 
             // First-run welcome guide (also reopened from Settings). Above Settings so it covers the
             // sheet it was opened from, below the debug overlay, with the same safe-area padding as the shell.

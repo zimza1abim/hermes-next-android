@@ -96,7 +96,7 @@ internal enum class Pane {
     val depth: Int get() = if (this > BOT) 2 else if (this > MENU) 1 else 0
 }
 
-/** Whether the app icon opens the native chats instead of the Webapp page. On by default. */
+/** Whether the app icon opens the native chats instead of the Webapp page. It always does; only the tests of the page turn it off. */
 object NativeHome {
     private const val PREFS = "hermes_chats_home"
     /** Not the key of the switch there once was: whoever had turned it off could not turn it on again. */
@@ -104,6 +104,7 @@ object NativeHome {
 
     fun enabled(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
 
+    @androidx.annotation.VisibleForTesting
     fun set(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, enabled).apply()
     }
@@ -259,7 +260,7 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
                                 BotAvatar((row.profile ?: owner?.name)?.let(bot.avatar), 46.dp, seed = row.profile?.takeUnless { row.defaultProfile })
                                 Column(Modifier.padding(start = 14.dp).weight(1f)) {
                                     Text(row.title ?: stringResource(R.string.chat_untitled), style = InkType.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(listOfNotNull(row.profile?.let { owner?.title ?: it }, row.lastActiveAt?.let { ago(it, strings) }).joinToString(" · "), style = InkType.Label, maxLines = 1)
+                                    Text(listOfNotNull(row.profile?.let { owner?.title ?: it }, row.lastActiveAt?.let { ago(it, strings) }).joinToString(" · "), style = InkType.Label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Box(Modifier.padding(start = 10.dp)) { RowPill(stringResource(R.string.menu_archive_unarchive)) { actions.onUnarchive(row) } }
                             }
@@ -612,7 +613,7 @@ private fun FontRow(font: FontChoice?, selected: Boolean, onClick: () -> Unit) {
             Text(font?.label ?: stringResource(R.string.menu_font_default), fontFamily = if (font == null) FontFamily.Default else family, fontSize = 17.sp, color = Ink.Text, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             Text(stringResource(if (font == null) R.string.menu_font_default_preview else R.string.menu_font_sample_preview), fontFamily = if (font == null) FontFamily.Default else family,
-                fontSize = 13.sp, color = Ink.Muted, maxLines = 1)
+                fontSize = 13.sp, color = Ink.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.chat_selected), tint = Ink.Text, modifier = Modifier.size(22.dp))
     }
@@ -708,7 +709,7 @@ internal fun EmptyState(
     seed: String? = null,
 ) {
     Column(
-        Modifier.fillMaxSize().padding(top = 56.dp, start = 32.dp, end = 32.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 56.dp, start = 32.dp, end = 32.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         HermesMark(seed, 84.dp)
