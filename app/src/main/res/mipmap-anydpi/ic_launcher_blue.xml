@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Both layers are drawn on the whole 108 dp canvas: cut paper, and the figure standing on the lower edge. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/launcher_blue_ground" />
+    <foreground android:drawable="@drawable/launcher_blue_figure" />
+</adaptive-icon>

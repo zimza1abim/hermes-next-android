@@ -101,3 +101,4 @@ Nothing open.
 | UX-042 | 2027-01-01 | Bots | A picture for a bot is fitted before it is used: larger, smaller and moved inside the circle. |
 | BUG-102 | 2027-01-01 | Native chats | After a start the groups came in above the first row, out of sight, until the list was moved. |
 | BUG-103 | 2027-01-01 | Native chats | A chat begun on another device did not show while the list stayed open. |
+| UX-043 | 2027-01-01 | Appearance | A second app icon, blue and of cut paper, can be picked on the theme page. The usual one stays the default. |

@@ -186,6 +186,19 @@
             </intent-filter>
         </activity-alias>
 
+        <activity-alias
+            android:name=".BlueLauncher"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_blue"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <receiver
             android:name=".background.HermesBootReceiver"
             android:exported="true">

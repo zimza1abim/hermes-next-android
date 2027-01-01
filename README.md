@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/drawable-nodpi/hermes_agent_icon.png" width="112" alt="Hermes Next icon">
+<img src="docs/icon-blue.png" width="112" alt="Hermes Next icon">
 
 # Hermes Next for Android
 

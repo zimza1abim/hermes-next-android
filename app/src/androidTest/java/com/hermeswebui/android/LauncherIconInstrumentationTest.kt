@@ -41,14 +41,31 @@ class LauncherIconInstrumentationTest {
     )
 
     @Test
-    fun whicheverEntryAPhoneHasItShowsTheOneIconAndOpensTheApp() {
+    fun whicheverEntryAPhoneHasItShowsItsIconAndOpensTheApp() {
         LauncherIcon.entries.forEach { icon ->
             with(icon) {
                 assertThat(LauncherIconManager(context).selectedIcon()).isEqualTo(icon)
                 val launcher = launchers().single().activityInfo
                 assertThat(launcher.name).isEqualTo(icon.aliasName)
                 assertThat(launcher.targetActivity).isEqualTo(MainActivity::class.java.name)
-                assertThat(launcher.icon).isEqualTo(R.mipmap.ic_launcher_agent)
+                assertThat(launcher.icon).isEqualTo(if (icon == LauncherIcon.BLUE) R.mipmap.ic_launcher_blue else R.mipmap.ic_launcher_agent)
+            }
+        }
+    }
+
+    @Test
+    fun theIconThatIsPickedIsTheOnlyOneAlsoWhereTheOldEntryWasEnabled() {
+        LauncherIcon.entries.filter { it != LauncherIcon.BLUE }.forEach { from ->
+            with(from) {
+                val icons = LauncherIconManager(context)
+                // What is there already is not touched: the old entry stays.
+                assertThat(icons.choose(blue = false)).isTrue()
+                assertThat(launchers().single().activityInfo.name).isEqualTo(from.aliasName)
+                assertThat(icons.choose(blue = true)).isTrue()
+                assertThat(icons.selectedIcon()).isEqualTo(LauncherIcon.BLUE)
+                assertThat(launchers().single().activityInfo.icon).isEqualTo(R.mipmap.ic_launcher_blue)
+                assertThat(icons.choose(blue = false)).isTrue()
+                assertThat(launchers().single().activityInfo.name).isEqualTo(LauncherIcon.DEFAULT.aliasName)
             }
         }
     }

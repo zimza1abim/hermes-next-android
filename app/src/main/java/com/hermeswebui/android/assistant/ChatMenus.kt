@@ -188,6 +188,7 @@ internal fun ColumnScope.MenuPanes(pane: Pane, view: MenuView, actions: MenuActi
                 Brightness.entries.forEach { choice -> Choice(stringResource(choice.label), HermesThemes.brightness == choice) { HermesThemes.pick(context, choice) } }
             }
             Text(stringResource(R.string.menu_theme_note), style = InkType.Label, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+            AppIcons()
             }
         }
         Pane.FONT -> {

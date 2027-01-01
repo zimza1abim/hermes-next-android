@@ -407,9 +407,10 @@ URL edits clear detected metadata; manual overrides take display precedence.
 Blue Agent/gold WebUI badges never affect permissions, trust, or launcher choice.
 Name/type edits with an unchanged URL do not probe or reload the server.
 
-There is one launcher icon. The stable `WebUiLauncher` and `AgentLauncher` aliases both show it: the first stays only
-for phones where it was picked before, so their home screen keeps the app. `LauncherIconManager` tells which one is
-enabled, for the shortcuts that hang on it.
+There are two launcher icons, picked on the theme page (`AppIcons.kt`). The stable `WebUiLauncher` and `AgentLauncher`
+aliases both show the app's own: the first stays only for phones where it was picked before, so their home screen keeps
+the app. `BlueLauncher` shows the blue one. `LauncherIconManager` tells which one is enabled, for the shortcuts that
+hang on it, and switches them: the new one is enabled before the others go.
 The Agent alias is enabled by default (`LauncherIcon.DEFAULT`, pinned against
 the manifest by `LauncherDefaultContractTest`), so only installs whose user
 never chose an icon follow the default. Both preserve the channel-specific app

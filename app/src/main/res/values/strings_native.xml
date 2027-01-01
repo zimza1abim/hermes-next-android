@@ -250,6 +250,10 @@
     <string name="crop_larger">크게</string>
     <string name="crop_cancel">취소</string>
     <string name="crop_done">이대로 쓰기</string>
+    <string name="icon_title">앱 아이콘</string>
+    <string name="icon_own">기본</string>
+    <string name="icon_blue">파랑</string>
+    <string name="icon_note">홈 화면에 둔 아이콘이 사라질 수 있어요. 그러면 앱 목록에서 다시 꺼내 주세요.</string>
     <!-- Limits and spare models (BotPages.kt) -->
     <string name="limits_title">남은 한도</string>
     <string name="limits_left">%1$d%% 남음</string>
