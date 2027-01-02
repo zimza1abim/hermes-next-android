@@ -36,9 +36,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -47,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -107,10 +112,36 @@ internal fun deckOpens(offset: Float, range: Float, velocity: Float, flingAt: Fl
     else -> offset > range / 2
 }
 
+/** The three places a card can be let go to: over the list, beside it, or out of sight. */
+internal enum class CardPlace { OVER, ASIDE, AWAY }
+
+/** Where a card that stood aside goes after another pull: from its place at [range] one way leads back over the list, the other out of sight at [width]. */
+internal fun cardAfterPull(offset: Float, range: Float, width: Float, velocity: Float, flingAt: Float): CardPlace = when {
+    offset <= range -> if (deckOpens(offset, range, velocity, flingAt)) CardPlace.ASIDE else CardPlace.OVER
+    deckOpens(offset - range, width - range, velocity, flingAt) -> CardPlace.AWAY
+    else -> CardPlace.ASIDE
+}
+
+private val LocalCardPull = staticCompositionLocalOf<NestedScrollConnection> { object : NestedScrollConnection {} }
+
+/** For the list's pages: a pull to the right that begins on the [first] of them leads to no other, and pushes the card at the side out of sight. */
+@Composable
+internal fun Modifier.pushesCard(first: () -> Boolean): Modifier {
+    val card = LocalCardPull.current
+    val latestFirst by rememberUpdatedState(first)
+    return nestedScroll(remember(card) {
+        object : NestedScrollConnection by card {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+                if (latestFirst()) card.onPostScroll(consumed, available, source) else Offset.Zero
+        }
+    })
+}
+
 /**
  * The chat list with the open conversation as a card over it. Pushed to the right, or sent there, the card uncovers
- * the list at the left and stays partly in sight; a tap on it, or dragging it, brings the conversation back. With no
- * conversation open ([resumable] false) the list has the whole width.
+ * the list at the left and stays partly in sight; a tap on it, or dragging it, brings the conversation back. Another
+ * push to the right, on the card or on the list beside it, puts it away ([onAway]). With no conversation to bring back
+ * ([resumable] false) the list has the whole width.
  *
  * The card takes on its corners and shadow as it leaves its place, the list comes in from a little behind it,
  * and a released card goes on at the speed of the finger. When a card that stood aside goes for good, the list
@@ -124,6 +155,7 @@ internal fun ChatDeck(
     resumeLabel: String,
     onOpen: () -> Unit,
     onResume: () -> Unit,
+    onAway: () -> Unit,
     covered: Boolean = false,
     list: @Composable () -> Unit,
     card: @Composable () -> Unit,
@@ -142,21 +174,82 @@ internal fun ChatDeck(
         val fling = remember { floatArrayOf(0f) }
         LaunchedEffect(rest) {
             val speed = fling[0]
-            fling[0] = 0f
             if (calm) offset.snapTo(rest) else offset.animateTo(rest, Settle, initialVelocity = speed)
         }
         // How much of the list's width the card's edge has, 1 for all of `peek`. The two move as one: in sight the
         // list gives and takes the room with the card, and only out of sight is it simply set. A card on its way
         // over the list leaves the width alone.
-        val edge = remember { Animatable(if (resumable) 1f else 0f) }
+        val edge = remember { Animatable(if (resumable) 1f else 0f).apply { updateBounds(0f, 1f) } }
         LaunchedEffect(open, resumable) {
             val share = if (resumable) 1f else 0f
+            // The card, which sets off first, has read it by now.
+            val speed = fling[0]
+            fling[0] = 0f
             if (!open) {
                 // Made ready for the way back while nobody sees it and nothing moves.
                 snapshotFlow { offset.value }.first { it <= 0f }
                 delay(Motion.GLIDE_MS)
             }
-            if (calm || offset.value <= 0f) edge.snapTo(share) else edge.animateTo(share, Motion.glide(0.5f / peek))
+            if (calm || offset.value <= 0f) edge.snapTo(share) else edge.animateTo(share, Motion.glide(0.5f / peek), initialVelocity = if (open && !resumable) -speed / peek else 0f)
+        }
+
+        // Under the finger the card goes no further than its place at the side; from there another pull takes it on,
+        // and the list takes the room as the card leaves it.
+        val latestOpen by rememberUpdatedState(open)
+        val latestOnResume by rememberUpdatedState(onResume)
+        val latestOnAway by rememberUpdatedState(onAway)
+        val flingAt = with(density) { 450.dp.toPx() }
+        suspend fun move(to: Float) {
+            offset.snapTo(to)
+            if (latestOpen) edge.snapTo((width - to) / peek)
+        }
+        fun settle(velocity: Float) {
+            scope.launch { offset.animateTo(if (latestOpen) range else 0f, Settle, initialVelocity = velocity) }
+            if (latestOpen) scope.launch { edge.animateTo(1f, Motion.glide(0.5f / peek)) }
+        }
+        fun letGo(from: Float, velocity: Float) = when (cardAfterPull(from, range, width, velocity, flingAt)) {
+            CardPlace.OVER -> { fling[0] = velocity; latestOnResume() }
+            CardPlace.AWAY -> { fling[0] = velocity; latestOnAway() }
+            CardPlace.ASIDE -> settle(velocity)
+        }
+        val latestAside by rememberUpdatedState(open && resumable && !covered)
+        val push = remember(width, peek) {
+            object : NestedScrollConnection {
+                /** Where the finger on the list has the card; not a number while it has none. */
+                private var at = Float.NaN
+
+                private fun pull(by: Float): Offset {
+                    val from = at
+                    at = (from + by).coerceIn(minOf(range, from), width)
+                    val used = at - from
+                    val to = at
+                    scope.launch { move(to) }
+                    // Brought back to its place, it is let go, and the pages have the finger again.
+                    if (by < 0f && at <= range) {
+                        at = Float.NaN
+                        settle(0f)
+                    }
+                    return Offset(used, 0f)
+                }
+
+                override fun onPreScroll(available: Offset, source: NestedScrollSource) =
+                    if (at.isNaN() || available.x >= 0f || source != NestedScrollSource.UserInput) Offset.Zero else pull(available.x)
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (!latestAside || available.x <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                    if (at.isNaN()) at = offset.value
+                    return pull(available.x)
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (at.isNaN()) return Velocity.Zero
+                    val from = at
+                    at = Float.NaN
+                    // The conversation is not brought back from here, however early it was let go.
+                    if (latestAside) letGo(maxOf(from, range), available.x)
+                    return Velocity(available.x, 0f)
+                }
+            }
         }
 
         // The conversation's field keeps the keyboard only while the conversation has the screen: aside or under a page it
@@ -221,9 +314,8 @@ internal fun ChatDeck(
                     if (behind > 0f) drawRect(backdrop.copy(alpha = behind * 0.7f))
                 }
                 .then(if (open && !covered) Modifier else Modifier.clearAndSetSemantics { }),
-        ) { CompositionLocalProvider(LocalListRoom provides listRoom) { list() } }
+        ) { CompositionLocalProvider(LocalListRoom provides listRoom, LocalCardPull provides push) { list() } }
         if (cardMade) {
-            val latestOpen by rememberUpdatedState(open)
             val canvas = Ink.Canvas
             val hairline = Ink.Hairline
             val shadow = Ink.Shadow
@@ -255,16 +347,15 @@ internal fun ChatDeck(
                         if (shade > 0f) drawRect(canvas.copy(alpha = shade))
                     }
                     .draggable(
-                        rememberDraggableState { delta -> scope.launch { offset.snapTo((offset.value + delta).coerceIn(0f, range)) } },
+                        rememberDraggableState { delta -> scope.launch { move((offset.value + delta).coerceIn(0f, if (latestOpen) width else range)) } },
                         Orientation.Horizontal,
                         enabled = !covered && (!open || resumable),
                         onDragStopped = { velocity ->
-                            val opens = deckOpens(offset.value, range, velocity, with(density) { 450.dp.toPx() })
                             when {
-                                opens && !latestOpen -> { fling[0] = velocity; onOpen() }
-                                !opens && latestOpen -> { fling[0] = velocity; onResume() }
+                                latestOpen -> letGo(offset.value, velocity)
+                                deckOpens(offset.value, range, velocity, flingAt) -> { fling[0] = velocity; onOpen() }
                                 // Let go where it started: nothing changes but the card's place.
-                                else -> scope.launch { offset.animateTo(if (latestOpen) range else 0f, Settle, initialVelocity = velocity) }
+                                else -> settle(velocity)
                             }
                         },
                     )

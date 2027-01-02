@@ -39,7 +39,9 @@ own colors or controls.
   Messages come in once the card has nearly arrived (`Arriving`). Corners and shadow grow with the way, and a
   released card keeps the finger's speed: do not bring back a jump in the first frame. When Home puts the card
   away, the list grows into the room it leaves, frame by frame: it is laid out at once, and what stands at its right
-  slides over (`trailing`, `growing`).
+  slides over (`trailing`, `growing`). The finger puts it away as well: one push stops at the side however far it goes,
+  another from there takes it out of sight (`cardAfterPull`), on the card or on the first page of the list
+  (`pushesCard`). On any other page that push leads to the page before.
 - `Motion.kt` is how everything moves: `glide` for what travels (screens, card, pages, sheets, a list sent to its
   end), `quick` for what changes in place, `touch` for what is under the finger. The window transitions in
   `res/anim` draw the same curve, and `MaterialMotion.kt` hands it to Material's sheets and menus. `MotionTest`

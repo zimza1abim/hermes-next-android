@@ -313,6 +313,7 @@ internal fun ChatScreen(
             resumeLabel = stringResource(R.string.chat_resume_cd, state.title ?: bot?.name ?: stringResource(R.string.chat_title_default)),
             onOpen = { if (group) room.actions.onBack() else chats.onBackToList() },
             onResume = chats.onResume,
+            onAway = chats.onHome,
             covered = menuPane != null,
             list = {
                 stateHolder.SaveableStateProvider("list") {
@@ -559,7 +560,7 @@ private fun ListPane(
     }
     val listStateHolder = rememberSaveableStateHolder()
     val needle = query.trim()
-    HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), flingBehavior = Motion.paging(pager), key = { tabs.getOrNull(it) ?: "" }) { page ->
+    HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth().pushesCard { pager.settledPage == 0 }, flingBehavior = Motion.paging(pager), key = { tabs.getOrNull(it) ?: "" }) { page ->
         val tab = tabs.getOrNull(page)
         listStateHolder.SaveableStateProvider("tab-${tab ?: "main"}") {
             ChatList(tab, state.profiles, view, own, needle, openId, home, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onWaiting = chats.onWaiting, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())

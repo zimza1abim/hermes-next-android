@@ -1,6 +1,7 @@
 package com.hermeswebui.android.assistant
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -67,6 +68,30 @@ class HomeMotionTest {
         // Never a jump: at its fastest a glide makes a tenth of the way in a frame, and it never turns back.
         places.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("frame $i of $places").that(b - a).isIn(Range.closed(-1f, peek * 0.15f)) }
         assertThat(mark()).isWithin(1f).of(before)
+    }
+
+    /** Pushed away by the finger, the conversation gives its room to the list step by step, and the rest of it once it is let go. */
+    @Test
+    fun theListGrowsWithTheFingerThatPushesTheConversationAway() {
+        show()
+        val peek = peekOf(compose.onRoot().fetchSemanticsNode().size.width.toFloat(), with(compose.density) { LIST_LEAST.toPx() })
+        val before = left(R.string.chat_action_add)
+        compose.onRoot().performTouchInput {
+            down(Offset(width - peek * 0.9f, centerY))
+            moveBy(Offset(viewConfiguration.touchSlop + 1f, 0f), 50)
+        }
+        val step = peek * 0.06f
+        val held = List(10) {
+            compose.onRoot().performTouchInput { moveBy(Offset(step, 0f), 50) }
+            compose.waitForIdle()
+            left(R.string.chat_action_add) - before
+        }
+        // The card is drawn a little smaller at the side, so it goes a trace further than the finger.
+        held.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("step $i of $held").that(b - a).isWithin(step * 0.1f).of(step) }
+        val places = frames({ compose.onRoot().performTouchInput { up() } }) { left(R.string.chat_action_add) }
+        places.zipWithNext().forEachIndexed { i, (a, b) -> assertWithMessage("frame $i of $places").that(b - a).isIn(Range.closed(-1f, peek * 0.15f)) }
+        assertThat(places.last() - before).isWithin(2f).of(peek)
+        assertThat(chats.peek).isFalse()
     }
 
     @Test

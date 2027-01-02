@@ -110,6 +110,19 @@ class Batch4bUxTest {
     }
 
     @Test
+    fun `from its place at the side a card goes away with another pull, back with one the other way, or stays`() {
+        fun after(offset: Float, velocity: Float = 0f) = cardAfterPull(offset, range = 300f, width = 400f, velocity = velocity, flingAt = 500f)
+        assertEquals(CardPlace.AWAY, after(360f))
+        assertEquals(CardPlace.AWAY, after(305f, velocity = 900f))
+        // A little push that is let go again, or taken back, changes nothing.
+        assertEquals(CardPlace.ASIDE, after(340f))
+        assertEquals(CardPlace.ASIDE, after(390f, velocity = -900f))
+        assertEquals(CardPlace.ASIDE, after(300f))
+        assertEquals(CardPlace.OVER, after(100f))
+        assertEquals(CardPlace.OVER, after(290f, velocity = -900f))
+    }
+
+    @Test
     fun `recentSections puts pinned chats first and the rest newest first`() {
         val strings = StringResolver { id, _ ->
             when (id) {
