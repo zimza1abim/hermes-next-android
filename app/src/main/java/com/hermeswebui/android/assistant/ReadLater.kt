@@ -378,10 +378,10 @@ internal class ReadLaterController(
         val profile = view.value.bot
         fun named(params: JSONObject) = params.apply { if (profile != null) put("profile", profile) }
         rpc("session.create", named(JSONObject().put("request_id", "read-$id").put("title", "나중에 읽기: ${item.title.take(60)} · #${id.take(4)}").put("hidden", true))) { made ->
-            val chat = made?.takeIf { it.ok }?.let { it.sessionId ?: it.result?.optString("session_id")?.ifBlank { null } }
-            if (chat == null) return@rpc failed()
-            waiting()[item.path]?.let { await(waiting() + (item.path to Wait(it.since, it.before, chat))) }
-            rpc("prompt.submit", named(JSONObject().put("session_id", chat).put("text", ReadNote.request(item.path, link)).put("submission_id", "read-$id"))) { taken ->
+            val live = made?.takeIf { it.ok }?.let { it.sessionId ?: it.result?.optString("session_id")?.ifBlank { null } }
+            if (live == null) return@rpc failed()
+            waiting()[item.path]?.let { await(waiting() + (item.path to Wait(it.since, it.before, made.storedId ?: live))) }
+            rpc("prompt.submit", named(JSONObject().put("session_id", live).put("text", ReadNote.request(item.path, link)).put("submission_id", "read-$id"))) { taken ->
                 // No answer does not say that it was not taken; the file tells, or the wait runs out.
                 if (taken != null && !taken.ok) failed()
             }

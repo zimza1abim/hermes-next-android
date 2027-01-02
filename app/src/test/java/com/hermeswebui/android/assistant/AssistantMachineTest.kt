@@ -238,6 +238,25 @@ class AssistantMachineTest {
     }
 
     @Test
+    fun `a new chat begun while the one before is opened again stays a new chat`() {
+        connect()
+        ask()
+        created()
+        feed(frame(AssistantFrame.Completed("live-1", TurnOutcome.COMPLETE, "ok", null)))
+        feed(AssistantInput.Closed(gen()))
+        reconnect(true)
+        val late = reply("session.resume") { copy(sessionId = "live-2", storedId = "stored-1", history = listOf(HistoryRow(HistoryRole.USER, "hello"))) }
+        feed(AssistantInput.NewChat)
+        feed(late)
+        assertThat(state.storedId).isNull()
+        assertThat(state.runtimeId).isNull()
+        assertThat(state.history).isEmpty()
+        // The next question makes a chat of its own.
+        ask("something else", id = "turn-2")
+        assertThat(sent.last().getString("method")).isEqualTo("session.create")
+    }
+
+    @Test
     fun `hiding during connection closes an unwanted attempt and ignores stale callbacks`() {
         feed(AssistantInput.Shown(true))
         val oldGen = gen()

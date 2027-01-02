@@ -16,6 +16,20 @@ class AssistantProtocolTest {
     }
 
     @Test
+    fun `an older server gets only what it knows, a canonical one gets it all`() {
+        fun sent(method: String, params: String, authority: Boolean) =
+            JSONObject(AssistantProtocol.request(1, method, AssistantProtocol.asTaken(method, JSONObject(params), authority))).getJSONObject("params").let { p -> p.keys().asSequence().associateWith { p.get(it) } }
+        val create = """{"request_id":"r","title":"t","hidden":true}"""
+        assertThat(sent("session.create", create, true)).containsExactly("request_id", "r", "title", "t", "hidden", true)
+        assertThat(sent("session.create", create, false)).containsExactly("idempotency_key", "r", "title", "t", "hidden", true)
+        assertThat(sent("prompt.submit", """{"session_id":"s","submission_id":"x"}""", false)).containsExactly("session_id", "s")
+        assertThat(sent("session.interrupt", """{"session_id":"s","execution_generation":3}""", false)).containsExactly("session_id", "s")
+        assertThat(sent("session.interrupt", """{"session_id":"s","execution_generation":3}""", true)).containsExactly("session_id", "s", "execution_generation", 3)
+        // What has the same name elsewhere is left as it is.
+        assertThat(sent("approval.respond", """{"request_id":"r"}""", false)).containsExactly("request_id", "r")
+    }
+
+    @Test
     fun `reply chunks keep their segment and offset, and empty boundaries are dropped`() {
         assertThat(AssistantProtocol.parse(
             """{"method":"event","params":{"type":"message.delta","session_id":"s","payload":{"text":"Hi","segment":1,"offset":4}}}"""

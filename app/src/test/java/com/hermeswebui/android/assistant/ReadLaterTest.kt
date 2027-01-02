@@ -113,6 +113,39 @@ class ReadLaterTest {
     }
 
     @Test
+    fun `an older server's chat is asked by its open name and followed by the one it is kept under`() {
+        val kept = mutableMapOf<String, String>()
+        val asked = mutableListOf<String>()
+        val files = mutableMapOf<String, String>()
+        var time = 1_000L
+        val reading = ReadLaterController(
+            { method, path, body, done ->
+                if (method == "POST") files[body!!.getString("path")] = body.getString("content")
+                val at = URLDecoder.decode(path.substringAfter("path=", ""), "UTF-8")
+                done(HttpAnswer(200, if (path.startsWith("/api/fs/list")) JSONObject().put("entries", JSONArray(files.keys.map { JSONObject().put("name", it.substringAfterLast('/')).put("path", it) })) else JSONObject().put("text", files[at].orEmpty())))
+            },
+            { method, params, done ->
+                when (method) {
+                    "session.create" -> done(AssistantFrame.Reply(1, sessionId = "live", storedId = "kept"))
+                    "prompt.submit" -> { asked += params.getString("session_id"); done(AssistantFrame.Reply(1)) }
+                    else -> done(AssistantFrame.Reply(1, result = JSONObject("""{"sessions":[{"id":"live-2","session_key":"kept","status":"working"}]}""")))
+                }
+            },
+            object : ReadLaterStore {
+                override fun get(name: String) = kept[name]
+                override fun put(name: String, value: String?) { if (value == null) kept.remove(name) else kept[name] = value }
+            }, { time }, { LocalDate.of(2027, 1, 1) },
+        )
+        reading.pick("/n")
+        reading.save("https://a.example/1", "하나")
+        assertThat(asked).containsExactly("live")
+        // Long after, the bot is still at it there, though the chat was opened anew and has another open name: it is waited for.
+        time += ReadLaterController.A_TURN_MS + 1
+        reading.lookAgain()
+        assertThat(reading.view.value.asked).hasSize(1)
+    }
+
+    @Test
     fun `a bot that is not wanted, refuses or never answers leaves the link kept`() {
         val folder = Folder()
         val reading = folder.controller()

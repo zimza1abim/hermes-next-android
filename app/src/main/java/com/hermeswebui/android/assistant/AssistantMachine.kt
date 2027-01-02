@@ -438,8 +438,10 @@ object AssistantMachine {
             }
         }
         AssistantInput.NewChat -> if (state.busy) state to emptyList()
+            // The answer to a chat still being opened would put that chat in the new one's place.
             else state.copy(runtimeId = null, storedId = null, turns = emptyList(), requests = emptyList(),
-                history = emptyList(), opening = false, title = null, openedId = null) to emptyList()
+                history = emptyList(), opening = false, title = null, openedId = null,
+                calls = state.calls.filterValues { it != PendingCall.Resume && it != PendingCall.Create }) to emptyList()
         AssistantInput.RefreshProfiles -> state.copy(profilesDue = true) to emptyList()
         // The server's own bot is asked about by its name, which the list of bots gives.
         is AssistantInput.RefreshSoul -> state.copy(soulDue = input.profile ?: "", profilesDue = state.profilesDue || (input.profile == null && state.profiles.isEmpty() &&

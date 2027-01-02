@@ -132,6 +132,47 @@ class DiscoverTest {
         assertThat(server.calls.count { it.first == "prompt.submit" }).isEqualTo(3)
     }
 
+    /** A server from before one owner kept the chats: open, a chat has another name than the one it is kept under. */
+    @Test
+    fun `an older server is asked by the name its chat has while it is open`() {
+        val open = mutableSetOf<String>()
+        val said = mutableListOf<Pair<String, String>>()
+        val read = mutableListOf<String>()
+        val messages = JSONArray()
+        var opened = 0
+        val kept = mutableMapOf<String, String>()
+        val app = DiscoverController(
+            { _, path, _, done -> read += path; done(HttpAnswer(200, JSONObject().put("messages", messages))) },
+            { method, params, done ->
+                val name = params.optString("session_id")
+                when (method) {
+                    "session.create" -> { open += "live-0"; done(AssistantFrame.Reply(1, sessionId = "live-0", storedId = "kept")) }
+                    "session.resume" -> { opened++; open += "live-$opened"; done(AssistantFrame.Reply(1, sessionId = "live-$opened", storedId = "kept", running = true)) }
+                    "session.active_list" -> done(AssistantFrame.Reply(1, result = JSONObject("""{"sessions":[{"id":"live-$opened","session_key":"kept","status":"working"}]}""")))
+                    else -> if (name !in open) done(AssistantFrame.Reply(1, errorCode = 4001, errorMessage = "session not found")) else { said += method to name; done(AssistantFrame.Reply(1)) }
+                }
+            },
+            object : ReadLaterStore {
+                override fun get(name: String) = kept[name]
+                override fun put(name: String, value: String?) { if (value == null) kept.remove(name) else kept[name] = value }
+            }, { 1_000_000L },
+        )
+        app.start("가?", DiscoverKind.EXPLAIN, listOf(DiscoverPlace.WEB), "nova")
+        messages.put(JSONObject().put("role", "user").put("content", "가?")).put(JSONObject().put("role", "assistant").put("content", "1. 값"))
+        app.look()
+        // It is read and kept under the name that stays.
+        assertThat(read.single()).startsWith("/api/sessions/kept/messages")
+        val planned = app.view.value.items.single()
+        assertThat(planned.stage).isEqualTo(DiscoverStage.PLANNED)
+        // The server was started anew meanwhile: no chat is open.
+        open.clear()
+        app.approve(planned.id)
+        assertThat(app.view.value.items.single().stage).isEqualTo(DiscoverStage.SEARCHING)
+        app.stop(planned.id)
+        assertThat(said).containsExactly("prompt.submit" to "live-0", "prompt.submit" to "live-1", "session.interrupt" to "live-2").inOrder()
+        assertThat(app.view.value.notice).isNull()
+    }
+
     @Test
     fun `a bot that says nothing, one that refuses and one that is stopped leave something to try again`() {
         val server = Server()

@@ -89,6 +89,8 @@ class RoomController private constructor(private val context: Context) {
     private val sendTimeouts = mutableMapOf<String, Runnable>()
     /** Whether the server confirmed `groups.changed` broadcasts via `groups.state.change_events`. */
     private var pushEvents = false
+    /** Whether this server keeps its chats with one owner, see [AssistantProtocol.asTaken]. */
+    private var authority = true
     /** Rooms of a list read that is not finished: it has more pages, or more profiles to ask. */
     private val listed = mutableListOf<RoomRow>()
     /** Profiles this read could not ask; their rooms stay as they were. */
@@ -259,7 +261,8 @@ class RoomController private constructor(private val context: Context) {
     fun ask(method: String, params: org.json.JSONObject, done: (AssistantFrame.Reply?) -> Unit) = ask(method, params, SEND_TIMEOUT_MS, done)
 
     private fun ask(method: String, params: org.json.JSONObject, patience: Long, done: (AssistantFrame.Reply?) -> Unit) {
-        val ask = Ask({ id -> AssistantProtocol.request(id, method, params) }, done)
+        // Written when it goes out: only then is it known which kind of server is there.
+        val ask = Ask({ id -> AssistantProtocol.request(id, method, AssistantProtocol.asTaken(method, params, authority)) }, done)
         handler.postDelayed({ answer(ask, null) }, patience)
         when (_state.value.link) {
             AssistantLink.Ready -> put(ask)
@@ -535,6 +538,7 @@ class RoomController private constructor(private val context: Context) {
             is AssistantFrame.Ready -> {
                 attempt = 0
                 pushEvents = false
+                authority = frame.authority
                 // The server may be another version than before the socket dropped.
                 hostWide = null
                 update { it.copy(link = AssistantLink.Ready) }

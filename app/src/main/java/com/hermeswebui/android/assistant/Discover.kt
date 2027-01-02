@@ -232,19 +232,29 @@ internal class DiscoverController(
         // Two chats cannot have the same title: a question that was asked before would end up in its chat.
         val title = found.question.replace(Regex("\\s+"), " ").take(70) + " · #" + found.id.take(4)
         rpc("session.create", JSONObject().put("request_id", "discover-${found.id}").put("title", title).put("hidden", true).put("profile", found.profile)) { made ->
-            val chat = made?.takeIf { it.ok }?.let { it.sessionId ?: it.result?.optString("session_id")?.ifBlank { null } }
-            if (chat == null) return@rpc change(found.id) { it.copy(stage = DiscoverStage.FAILED, seen = true) }
-            change(found.id) { it.copy(chat = chat) }
-            submit(found.id, DiscoverTalk.planFor(found.question, found.kind, found.places))
+            val live = made?.takeIf { it.ok }?.let { it.sessionId ?: it.result?.optString("session_id")?.ifBlank { null } }
+            if (live == null) return@rpc change(found.id) { it.copy(stage = DiscoverStage.FAILED, seen = true) }
+            // An older server has two names for a chat: one while it is open and one under which it is kept.
+            change(found.id) { it.copy(chat = made.storedId ?: live) }
+            submit(found.id, DiscoverTalk.planFor(found.question, found.kind, found.places), live)
         }
     }
 
-    private fun submit(id: String, text: String) {
+    /** Says [text] in the chat, which the server calls [live] while it is open. */
+    private fun submit(id: String, text: String, live: String? = null) {
         val found = item(id) ?: return
         val chat = found.chat ?: return
-        rpc("prompt.submit", JSONObject().put("session_id", chat).put("text", text).put("submission_id", "discover-$id-${found.asked}").put("profile", found.profile)) { taken ->
-            // No answer does not say it was not taken; looking tells.
-            if (taken != null && !taken.ok) change(id) { it.copy(stage = DiscoverStage.FAILED) }
+        rpc("prompt.submit", JSONObject().put("session_id", live ?: chat).put("text", text).put("submission_id", "discover-$id-${found.asked}").put("profile", found.profile)) { taken ->
+            when {
+                // No answer does not say it was not taken; looking tells.
+                taken == null || taken.ok -> Unit
+                // An older server knows the chat by this name only once it is opened again, and then gives it another.
+                live == null && taken.notOpen -> rpc("session.resume", JSONObject().put("session_id", chat).put("profile", found.profile)) { open ->
+                    val name = open?.takeIf { it.ok }?.sessionId
+                    if (name == null) change(id) { it.copy(stage = DiscoverStage.FAILED) } else submit(id, text, name)
+                }
+                else -> change(id) { it.copy(stage = DiscoverStage.FAILED) }
+            }
         }
     }
 
@@ -280,8 +290,9 @@ internal class DiscoverController(
         val chat = found.chat ?: return
         // Which run is meant has to be said; only the chat itself knows.
         rpc("session.resume", JSONObject().put("session_id", chat).put("profile", found.profile)) { open ->
-            val generation = open?.takeIf { it.ok }?.generation ?: return@rpc
-            rpc("session.interrupt", JSONObject().put("session_id", chat).put("profile", found.profile).put("execution_generation", generation)) { done -> if (done?.ok != true) say("봇이 아직 멈추지 않았을 수 있어요") }
+            // An older server does not count its runs; there it is enough that one is under way.
+            if (open?.ok != true || (open.generation == null && open.running != true)) return@rpc
+            rpc("session.interrupt", JSONObject().put("session_id", open.sessionId ?: chat).put("profile", found.profile).apply { open.generation?.let { put("execution_generation", it) } }) { done -> if (done?.ok != true) say("봇이 아직 멈추지 않았을 수 있어요") }
         }
     }
 
@@ -313,7 +324,7 @@ internal class DiscoverController(
 
     private fun atRest(found: Discovery, then: () -> Unit) = rpc("session.active_list", JSONObject().put("profile", found.profile)) { reply ->
         val live = reply?.takeIf { it.ok }?.result?.optJSONArray("sessions") ?: return@rpc
-        val at = (0 until live.length()).mapNotNull { live.optJSONObject(it) }.firstOrNull { it.optString("id") == found.chat }
+        val at = (0 until live.length()).mapNotNull { live.optJSONObject(it) }.firstOrNull { it.optString("id") == found.chat || it.optString("session_key") == found.chat }
         if (at == null || at.optString("status") == "idle") then()
     }
 

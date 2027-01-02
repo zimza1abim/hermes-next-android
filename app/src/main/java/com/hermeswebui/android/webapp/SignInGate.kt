@@ -3,7 +3,9 @@ package com.hermeswebui.android.webapp
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
@@ -31,16 +33,30 @@ internal data class HttpAnswer(val code: Int, val body: Any?) {
     val ok: Boolean get() = code in 200..299
 }
 
+/** Work that is done one piece after the other on [thread]. What comes `first` goes before everything that still waits. */
+internal class OneByOne(private val thread: Executor) {
+    private val first = ConcurrentLinkedQueue<() -> Unit>()
+    private val others = ConcurrentLinkedQueue<() -> Unit>()
+
+    fun add(first: Boolean, work: () -> Unit) {
+        (if (first) this.first else others) += work
+        // There is a turn for each piece of work; whose it is, is only known when it comes.
+        thread.execute { (this.first.poll() ?: others.poll())?.invoke() }
+    }
+}
+
 /**
  * Every native socket-ticket request in the process, one at a time.
  *
  * Nous sign-in rotates its single-use refresh token on a request that refreshes, and refuses the
  * whole sign-in when a spent token is replayed. Two native clients (the monitor and the assistant)
  * minting at once would both send the same token, so each request reads the cookie jar only after the
- * previous one has stored its rotated cookie.
+ * previous one has stored its rotated cookie. A ticket goes before the calls that only read a page, or
+ * a reconnect would wait for all of them. The one under way is never cut off for it: its answer may bring
+ * the cookie the ticket needs.
  */
 internal object SignInGate {
-    private val executor = Executors.newSingleThreadExecutor { Thread(it, "hermes-sign-in").apply { isDaemon = true } }
+    private val line = OneByOne(Executors.newSingleThreadExecutor { Thread(it, "hermes-sign-in").apply { isDaemon = true } })
     /**
      * One connection pool for the ticket request and the sockets it opens. HTTP/1.1 only, so the
      * connection a ticket request just warmed up (TCP and TLS done) can carry the WebSocket upgrade
@@ -78,7 +94,7 @@ internal object SignInGate {
      * [done] runs on the gate's thread, never after [Handle.cancel].
      */
     fun mint(endpoint: MonitorEndpoint, cookieUrl: String, fallbackCookie: String?, done: (TicketResult) -> Unit): Handle =
-        exchange(cookieUrl, fallbackCookie, done, failed = { TicketResult(null, cookie = it) }, target = {
+        exchange(cookieUrl, fallbackCookie, done, failed = { TicketResult(null, cookie = it) }, first = true, target = {
             url(endpoint.ticketUrl).post(ByteArray(0).toRequestBody()).header("Origin", endpoint.origin)
         }) { code, body, jar ->
             when {
@@ -132,12 +148,13 @@ internal object SignInGate {
         done: (T) -> Unit,
         failed: (cookie: String?) -> T,
         maxBodyBytes: Int = DEFAULT_MAX_BODY_BYTES,
+        first: Boolean = false,
         target: Request.Builder.() -> Request.Builder,
         parse: (code: Int, body: String?, jar: String?) -> T,
     ): Handle {
         val handle = Handle()
-        executor.execute {
-            if (handle.cancelled) return@execute
+        line.add(first) {
+            if (handle.cancelled) return@add
             val cookie = onMain { CookieManager.getInstance().getCookie(cookieUrl) } ?: fallbackCookie
             val request = Request.Builder()
                 .target()

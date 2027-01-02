@@ -92,7 +92,12 @@ reads and writes them and is tested on the JVM; `BotProtocol` parses.
 - The name lives in the block `ui_meta["hermes-bots"]` that all Hermes apps share. It is read, changed and written
   back whole with its revision; on a conflict it is read again. Never write it from a kept copy.
 - What can take long (model lists, an MCP try) goes over the rooms' socket (`RoomController.ask`). HTTP calls share
-  one queue with the sockets' sign-in (`SignInGate`), so a slow one there holds up a reconnect.
+  one queue with the sockets' sign-in (`SignInGate`), because any of them may renew the sign-in cookie. A socket's
+  ticket goes before all that wait, so only the call under way holds up a reconnect; that one is never cut off, since
+  its answer may bring the new cookie. Never give the tickets a thread of their own.
+- `RoomController.ask` writes a call when it goes out, as the server there takes it (`AssistantProtocol.asTaken`): one
+  without `session_authority` refuses parameters it does not know. It also has two names for a chat, one while it is
+  open and one it is kept under; hidden chats are kept by the second and spoken to by the first.
 - A text that could not be read is never offered for editing. The plugins the server signs in with have no switch.
 - Keys, sign-ins and MCP servers that run a command are left to the web version. An MCP token typed here goes out
   with that one call and is not kept.

@@ -58,6 +58,9 @@ sealed interface AssistantFrame {
         val errorData: JSONObject? = null,
     ) : AssistantFrame {
         val ok: Boolean get() = errorCode == null && errorMessage == null
+
+        /** An older server's word for a chat it has, but not open. */
+        val notOpen: Boolean get() = errorCode == 4001 || errorMessage.orEmpty().contains("session not found", ignoreCase = true)
     }
 
     /** [asked] is what another device asked, for those who only watch. */
@@ -323,6 +326,21 @@ object AssistantProtocol {
 
     /** A call as [params] have it, for what has no name of its own here. */
     fun request(id: Int, method: String, params: JSONObject): String = call(id, method, params)
+
+    /**
+     * [params] as a server takes them that is no canonical one ([authority]): it knows some under another name and
+     * refuses a call with any it does not know.
+     */
+    fun asTaken(method: String, params: JSONObject, authority: Boolean): JSONObject {
+        if (authority) return params
+        val taken = JSONObject(params.toString())
+        when (method) {
+            "session.create" -> taken.remove("request_id")?.let { taken.put("idempotency_key", it) }
+            "prompt.submit" -> taken.remove("submission_id")
+            "session.interrupt" -> taken.remove("execution_generation")
+        }
+        return taken
+    }
 
     private fun call(id: Int, method: String, params: JSONObject): String =
         JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params).toString()
