@@ -25,7 +25,8 @@ internal class ChatSearch(private val http: (String, String, JSONObject?, (HttpA
             found.value = ChatsFound()
             return
         }
-        found.value = ChatsFound(needle, asking = true)
+        // The same words once more, for another bot or after a failure: what is known stays in sight meanwhile.
+        found.value = ChatsFound(needle, found.value.rows.takeIf { found.value.needle == needle }.orEmpty(), asking = true)
         next(mine, needle, bots.ifEmpty { listOf(null) })
     }
 

@@ -55,8 +55,14 @@ class ChatSearchTest {
         reply(answer(hit("a", 1)))
         assertThat(search.found.value.failed).isTrue()
         assertThat(search.found.value.rows).hasSize(1)
+        // Tried again, what was found stays in sight and is not there twice.
+        search.find("빨래", listOf("main"))
+        assertThat(search.found.value.rows).hasSize(1)
+        assertThat(search.found.value.failed).isFalse()
+        reply(answer(hit("a", 1), hit("b", 2)))
+        assertThat(search.found.value.rows.map { it.id }).containsExactly("b", "a").inOrder()
         // A server from before there was a search: nothing was found, and trying again would change nothing.
-        search.find("빨래", emptyList())
+        search.find("걸레", emptyList())
         assertThat(asked.single().first).doesNotContain("profile=")
         reply(HttpAnswer(404, null))
         assertThat(search.found.value.failed).isFalse()

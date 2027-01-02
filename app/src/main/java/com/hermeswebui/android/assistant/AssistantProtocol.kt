@@ -492,7 +492,7 @@ object AssistantProtocol {
     const val ARCHIVED_PATH = "/api/profiles/sessions?archived=only&profile=all&limit=200&min_messages=1"
 
     /** The chats of [profile] with [needle] in what was said or in the title (`/api/sessions/search`). */
-    fun searchPath(needle: String, profile: String?): String = "/api/sessions/search?q=" + encoded(needle) + "&limit=$MAX_FOUND&exclude_sources=" + NOT_SEARCHED.joinToString(",") +
+    fun searchPath(needle: String, profile: String?): String = "/api/sessions/search?q=" + encoded(needle.take(MAX_NEEDLE)) + "&limit=$MAX_FOUND&exclude_sources=" + NOT_SEARCHED.joinToString(",") +
         profile?.let { "&profile=" + encoded(it) }.orEmpty()
 
     private fun encoded(text: String) = java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
@@ -510,6 +510,7 @@ object AssistantProtocol {
     }
 
     private const val MAX_FOUND = 20
+    private const val MAX_NEEDLE = 200
     /** Runs nobody talked in, and what a bot said to itself for a group. */
     private val NOT_SEARCHED = listOf("acp", "cron", "kanban", "oneshot", "subagent", "tool", "webhook", "api_server", "bot_room")
     /** How the hidden chats of Discover and read later are called; their results have places of their own. */

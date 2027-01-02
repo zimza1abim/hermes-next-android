@@ -574,7 +574,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             onLook = discover::look,
             onTalk = { item -> item.chat?.let { openRun(it, item.question, item.profile) } },
             onShare = { item ->
-                val text = listOfNotNull(item.question, item.conclusion, item.body, item.sources.takeIf { it.isNotEmpty() }?.joinToString("\n") { "[${it.n}] ${it.title} ${it.url}" }).joinToString("\n\n")
+                val text = listOfNotNull(item.question, item.conclusion?.let(AssistantMarkdown::shared), item.body?.let(AssistantMarkdown::shared), item.sources.takeIf { it.isNotEmpty() }?.joinToString("\n") { "[${it.n}] ${it.title} ${it.url}" }).joinToString("\n\n")
                 runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, item.question).putExtra(Intent.EXTRA_TEXT, text), null)) }
             },
             onSource = { source -> if (!AssistantMarkdown.isSafeWebUrl(source.url) || runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.url))) }.isFailure) discover.say("이 주소를 열 수 없어요") },

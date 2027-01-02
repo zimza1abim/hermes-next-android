@@ -334,4 +334,19 @@ class AssistantMarkdownTest {
         )
         assertThat(AssistantMarkdown.shared("그냥 한 줄")).isEqualTo("그냥 한 줄")
     }
+
+    @Test
+    fun `code in an answer for another app is left as it is`() {
+        assertThat(AssistantMarkdown.shared("숫자만 남겨요 `[^0-9]+` - `a*b*c` 와 `**kwargs`\n```sh\nsed 's/[^0-9]//g' \$A # \$B\n\n\n- x\n```")).isEqualTo("숫자만 남겨요 [^0-9]+ - a*b*c 와 **kwargs\nsed 's/[^0-9]//g' \$A # \$B\n\n- x")
+        // A sign that stands alone is no code.
+        assertThat(AssistantMarkdown.shared("작은따옴표 ` 하나와 **굵게**")).isEqualTo("작은따옴표 ` 하나와 굵게")
+    }
+
+    @Test
+    fun `notes, callouts, quotes and formulas in an answer for another app can be read`() {
+        assertThat(AssistantMarkdown.shared("물은 끓어요[^a].\n\n[^a]: 교과서 3쪽")).isEqualTo("물은 끓어요[1].\n\n[1]: 교과서 3쪽")
+        assertThat(AssistantMarkdown.shared("> [!NOTE] 먼저 읽어요\n> 인용")).isEqualTo("먼저 읽어요\n인용")
+        assertThat(AssistantMarkdown.shared("값은 \\$5 이고 [문서](/Users/me/a.md)를 봐요")).isEqualTo("값은 $5 이고 문서를 봐요")
+        assertThat(AssistantMarkdown.shared("$$\nx^2\n$$")).doesNotContain("$")
+    }
 }

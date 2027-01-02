@@ -40,35 +40,55 @@ internal object AssistantMarkdown {
     /** [text] with its marks removed and its lines kept, where nothing can draw them. */
     fun unmarked(text: String): String = MARKS.replace(LINK_TEXT.replace(written(prepared(text)), "$1"), "").trim()
 
-    private val LINK_WHOLE = Regex("\\[([^\\]\\n]+)]\\(([^)\\s]+)\\)")
+    private val LINK_WHOLE = Regex("!?\\[([^\\]\\n]+)]\\(([^)\\s]+)\\)")
     private val LIST_MARK = Regex("^(\\s*)[-*+]\\s+(?:\\[[ xX]]\\s+)?")
+    private val LINE_MARK = Regex("^#{1,6}\\s+|^\\s*>\\s?")
+    private val WORD_MARK = Regex("\\*\\*|~~|(?<![A-Za-z0-9*])\\*(?=\\S)|(?<=\\S)\\*(?![A-Za-z0-9*])")
+    private val MANY_LINES = Regex("\n{3,}")
 
     /**
      * [text] for an app that draws no Markdown: its marks are gone, its lines, lists, code and the addresses of its
      * links stay. Pictures and files of the Hermes machine are left out, since nobody else can open them.
      */
     fun shared(text: String): String {
+        val whole = prepared(AssistantMedia.extract(text).text)
+        val notes = whole.lines().mapNotNull { NOTE.find(it)?.groupValues?.get(1) }.toSet()
+        val out = mutableListOf<String>()
+        val words = mutableListOf<String>()
+        // A formula can go over several lines, so the words between two pieces of code are read together.
+        fun flush() {
+            if (words.isNotEmpty()) out += formulas(words.joinToString("\n")).lines().mapNotNull { said(it, notes) }
+            words.clear()
+        }
         var fence: String? = null
-        return written(prepared(AssistantMedia.extract(text).text)).lines().mapNotNull { line ->
+        whole.lines().forEach { line ->
             val mark = FENCE.find(line)?.groupValues?.get(1)
             when {
                 // The marks around code go, what is between them is left alone.
-                mark != null && (fence == null || fence == mark) -> { fence = if (fence == null) mark else null; null }
-                fence != null -> line
-                RULE.matches(line) || ('|' in line && TABLE_RULE.matches(line)) -> null
-                else -> {
-                    val linked = LINK_WHOLE.replace(line) { match ->
-                        val (label, url) = match.destructured
-                        if (label == url || !isSafeWebUrl(url)) label else "$label ($url)"
-                    }
-                    val row = if (linked.trimStart().startsWith("|")) linked.trim().trim('|').trim() else LIST_MARK.replace(linked, "$1• ")
-                    MARKS.replace(tidied(row), "")
-                }
+                mark != null && (fence == null || fence == mark) -> { flush(); fence = if (fence == null) mark else null }
+                fence != null -> out += line
+                else -> words += line
             }
-        }.joinToString("\n").replace(MANY_LINES, "\n\n").trim()
+        }
+        flush()
+        return out.joinToString("\n").replace(MANY_LINES, "\n\n").trim()
     }
 
-    private val MANY_LINES = Regex("\n{3,}")
+    /** A line of [shared] that is no code; null for one that only draws something. */
+    private fun said(line: String, notes: Set<String>): String? {
+        if (RULE.matches(line) || ('|' in line && TABLE_RULE.matches(line))) return null
+        val linked = LINK_WHOLE.replace(line) { match ->
+            val (label, url) = match.destructured
+            if (label == url || !isSafeWebUrl(url)) label else "$label ($url)"
+        }
+        val noted = NOTE_LABEL.replace(linked) { if (it.groupValues[1] in notes) "[${it.groupValues[1]}]" else it.value }
+        val row = if (noted.trimStart().startsWith("|")) noted.trim().trim('|').trim() else CALLOUT.replace(LINE_MARK.replace(LIST_MARK.replace(noted, "$1• "), ""), "")
+        val parts = row.split('`')
+        // Between two of these signs is code, where a star is a star. One alone is only a sign.
+        if (parts.size % 2 == 0) return WORD_MARK.replace(tidied(row), "")
+        return parts.mapIndexed { index, part -> if (index % 2 == 1) part else WORD_MARK.replace(tidied(part), "").replace("\\$", "$") }.joinToString("")
+    }
+
     private val FORMULA_LINES = Regex("\\$\\$([\\s\\S]+?)\\$\\$|\\\\\\[([\\s\\S]+?)\\\\]|\\\\\\((.+?)\\\\\\)")
     private val FORMULA_INSIDE = Regex("(?<![\\\\$])\\$(?![\\s$])((?:[^$\\\\\\n]|\\\\.)+?)(?<!\\s)\\$(?![\\d$])")
     private val NOTE_MARK = Regex("\\[\\^[^\\]\\s]{1,24}](?!:)")
@@ -76,8 +96,13 @@ internal object AssistantMarkdown {
     /** [text] with its formulas as plain signs and without the marks of its notes. */
     private fun written(text: String): String {
         if ('$' !in text && '\\' !in text && "[^" !in text) return text
+        return NOTE_MARK.replace(formulas(text), "").replace("\\$", "$")
+    }
+
+    private fun formulas(text: String): String {
+        if ('$' !in text && '\\' !in text) return text
         val lines = FORMULA_LINES.replace(text) { match -> MathTex.linear(MathTex.parse(match.groupValues.drop(1).first(String::isNotEmpty))) }
-        return NOTE_MARK.replace(FORMULA_INSIDE.replace(lines) { match -> match.groupValues[1].let { if (isFormula(it, lines.getOrNull(match.range.last + 1))) MathTex.linear(MathTex.parse(it)) else match.value } }, "").replace("\\$", "$")
+        return FORMULA_INSIDE.replace(lines) { match -> match.groupValues[1].let { if (isFormula(it, lines.getOrNull(match.range.last + 1))) MathTex.linear(MathTex.parse(it)) else match.value } }
     }
 
     private val SEARCH_MARK = Regex("\uE200(?:cite)?(?:\uE202?turn\\d+[a-z]+\\d+)+\uE201?|citeturn\\d+search\\d+(?:turn\\d+search\\d+)*")

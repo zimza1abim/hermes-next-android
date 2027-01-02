@@ -506,7 +506,7 @@ internal fun ShareIcon(text: String) {
     val label = stringResource(R.string.assistant_share)
     Box(
         Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
-            runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, AssistantMarkdown.shared(text)), null)) }
+            runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, AssistantMarkdown.shared(text).ifEmpty { text }), null)) }
         }.semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { Icon(Icons.Rounded.Share, null, tint = Ink.Muted, modifier = Modifier.size(17.dp)) }
