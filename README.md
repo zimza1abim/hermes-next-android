@@ -93,9 +93,9 @@ Webapp and other devices.
 
 | Area | Available now |
 |---|---|
-| **Chats and bots** | A list that slides out beside the open conversation: pinned and recent chats, a strip of bots to filter by, foldable sections, and title/text search |
+| **Chats and bots** | A list that slides out beside the open conversation: pinned and recent chats, a strip of bots to filter by, foldable sections, and a search through everything ever said, also in chats the list no longer has |
 | **Chat actions** | Rename, pin, archive, restore, and delete; all are written back to the server |
-| **Conversations** | Streaming answers, instructions while one is written, stop, command approvals, photos, model and reasoning selection |
+| **Conversations** | Streaming answers, instructions while one is written, stop, command approvals, photos and files, answers shared to other apps, model and reasoning selection |
 | **Output** | Markdown with headings, lists, quotes, tables, and code blocks with line numbers and copy |
 | **Routines** | Jobs bots do on their own: made, changed, paused, run and deleted here; what came of them, why one failed, and alerts for each on this phone |
 | **Read later** | Links shared to the app, each a Markdown file in a folder of your choice (an Obsidian vault works), summed up by a bot; what fits the minutes you have |
@@ -158,7 +158,7 @@ depends on gateway internals.
 **Ask Hermes** is a compact panel that opens over another app. Start it from a
 launcher shortcut, Android's text-selection menu, or an automation/activity
 launcher. It can draft a question, search, translate, summarize, and attach up
-to four photos. Sending always requires your tap.
+to four photos or files. Sending always requires your tap.
 
 The panel creates a separate chat, streams its answer, supports approvals, and
 can hand the conversation to the native chat screen. A free-form question that

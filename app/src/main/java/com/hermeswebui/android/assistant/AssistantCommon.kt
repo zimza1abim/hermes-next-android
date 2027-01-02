@@ -38,6 +38,14 @@ internal object AssistantCommon {
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
+    /** Hands the files that were picked or shared to [controller], and says how many did not fit. */
+    fun attach(context: Context, controller: AssistantController, files: List<Uri>) {
+        if (files.isEmpty()) return
+        controller.addShared(files) { skipped ->
+            android.widget.Toast.makeText(context.applicationContext, context.getString(com.hermeswebui.android.R.string.share_skipped, skipped), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     /** Sends the current draft or pending photos through [controller] and clears the draft. */
     fun sendDraft(controller: AssistantController, now: Boolean = false) {
         val text = controller.draft.value

@@ -71,6 +71,14 @@ class DiscoverTest {
         assertThat(DiscoverPlace.of(null, null)).containsExactly(DiscoverPlace.WEB)
         assertThat(DiscoverPlace.of(listOf(on("arxiv"), on("korean-community-research").copy(on = false), on("youtube-content")), listOf(on("x_search", "설정 필요")))).containsExactly(DiscoverPlace.WEB, DiscoverPlace.PAPERS, DiscoverPlace.VIDEO).inOrder()
         assertThat(DiscoverPlace.of(listOf(on("korean-community-research")), listOf(on("x_search")))).containsExactly(DiscoverPlace.WEB, DiscoverPlace.COMMUNITY, DiscoverPlace.X).inOrder()
+        // Each browser stands for itself: a bot has the one, the other or both.
+        assertThat(DiscoverPlace.of(listOf(on("aside-browser")), null)).containsExactly(DiscoverPlace.WEB, DiscoverPlace.BROWSER).inOrder()
+        assertThat(DiscoverPlace.of(listOf(on("ego-browser"), on("aside-browser").copy(on = false)), null)).containsExactly(DiscoverPlace.WEB, DiscoverPlace.EGO).inOrder()
+        assertThat(DiscoverPlace.of(listOf(on("ego-browser"), on("aside-browser")), null)).containsExactly(DiscoverPlace.WEB, DiscoverPlace.BROWSER, DiscoverPlace.EGO).inOrder()
+        val asked = DiscoverTalk.goFor(DiscoverKind.EXPLAIN, listOf(DiscoverPlace.EGO))
+        assertThat(asked).contains("ego-browser")
+        assertThat(asked).contains("읽기만")
+        assertThat(asked).doesNotContain("Aside")
     }
 
     /** A server with one chat in it. */

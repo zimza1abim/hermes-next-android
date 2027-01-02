@@ -169,6 +169,8 @@ internal data class ChatsView(
     val peek: Boolean = true,
     /** The chats that stand still until they are answered. */
     val waiting: List<WaitingChat> = emptyList(),
+    /** What the server found for the words in the search field. */
+    val found: ChatsFound = ChatsFound(),
 ) {
     companion object {
         /** Every chat of every bot, newest first. */
@@ -205,6 +207,8 @@ internal class ChatsActions(
     /** A new chat with this bot, or a call to it; null is the main bot. */
     val onNewWith: (String?) -> Unit = {},
     val onCall: (String?) -> Unit = {},
+    /** Looks for these words in all chats of the bot of this tab; fewer than [ChatSearch.LEAST] letters end a search. */
+    val onFind: (String, String?) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -560,10 +564,15 @@ private fun ListPane(
     }
     val listStateHolder = rememberSaveableStateHolder()
     val needle = query.trim()
+    LaunchedEffect(needle, activeTab) {
+        // Not with every letter: the server looks through everything that was ever said.
+        if (needle.length >= ChatSearch.LEAST) delay(SEARCH_AFTER_MS)
+        chats.onFind(needle, activeTab)
+    }
     HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth().pushesCard { pager.settledPage == 0 }, flingBehavior = Motion.paging(pager), key = { tabs.getOrNull(it) ?: "" }) { page ->
         val tab = tabs.getOrNull(page)
         listStateHolder.SaveableStateProvider("tab-${tab ?: "main"}") {
-            ChatList(tab, state.profiles, view, own, needle, openId, home, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onWaiting = chats.onWaiting, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
+            ChatList(tab, state.profiles, view, own, needle, openId, home, onAct = { acting = it }, onOpen = chats.onOpen, onNew = chats.onNew, onShowAll = showAll, onNewGroup = { newGroup = true }, onWaiting = chats.onWaiting, onFind = { chats.onFind(needle, tab) }, onRefresh = onRefresh, listState = if (tab == ChatsView.ALL) wholeList else rememberLazyListState())
         }
     }
 }
@@ -828,6 +837,9 @@ internal fun recentSections(rows: List<ChatRow>, strings: StringResolver): List<
 /** How many groups the full list shows before the rest is asked for. */
 private const val GROUPS_SHOWN = 4
 
+/** How long the field has to rest before the server is asked. */
+private const val SEARCH_AFTER_MS = 450L
+
 /** One tab's chats. [tab] is [ChatsView.ALL], null for the main bot, or a bot's profile name. */
 /** Pulled down from its top, the list is read again; the sign of it stays until that is done, and does not come up for reading nobody asked for. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -864,11 +876,12 @@ private fun ChatList(
     onShowAll: () -> Unit,
     onNewGroup: () -> Unit,
     onWaiting: (WaitingChat) -> Unit,
+    onFind: () -> Unit,
     onRefresh: () -> Unit,
     listState: LazyListState,
 ) {
+    fun general(row: ChatRow) = if (own != null) row.profile == null || row.profile == own else row.defaultProfile
     val rows = remember(view.chats, tab, own, needle, profiles) {
-        fun general(row: ChatRow) = if (own != null) row.profile == null || row.profile == own else row.defaultProfile
         // A bot's standing chat is not among the recent chats: it heads its bot's tab and joins the full list.
         val standing = when (tab) {
             ChatsView.ALL -> profiles.mapNotNull { it.chat }
@@ -887,6 +900,14 @@ private fun ChatList(
             .filter { row -> standing.none { it.id == row.id && it.profile == row.profile } })
             .filter { needle.isEmpty() || it.title.orEmpty().contains(needle, true) || it.preview.orEmpty().contains(needle, true) }
     }
+    // What the server found besides, in chats the list has no longer or whose hit is further back than their last words.
+    val searches = needle.length >= ChatSearch.LEAST
+    val found = view.found.takeIf { searches && it.needle == needle }
+    val further = remember(found, rows, tab, own) {
+        val here = rows.map { it.profile to it.id }.toSet()
+        found?.rows.orEmpty().filter { row -> (row.profile to row.id) !in here && (tab == ChatsView.ALL || if (tab == null) general(row) else row.profile == tab) }
+    }
+    val asking = searches && found?.asking != false
     val strings = rememberStringResolver()
     // Bot chat, app chats, each messaging platform and cron runs are separate sections, in that order.
     val sections = remember(rows, tab, strings) { if (tab == ChatsView.ALL) recentSections(rows, strings) else chatSections(rows, tab, strings) }
@@ -894,7 +915,7 @@ private fun ChatList(
     var folded by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var everyGroup by rememberSaveable(home) { mutableStateOf(false) }
     when {
-        rows.isEmpty() && view.loading -> Box(Modifier.trailing(0.5f).fillMaxSize().padding(top = 48.dp), contentAlignment = Alignment.TopCenter) { LoadingIndicator() }
+        rows.isEmpty() && needle.isEmpty() && view.loading -> Box(Modifier.trailing(0.5f).fillMaxSize().padding(top = 48.dp), contentAlignment = Alignment.TopCenter) { LoadingIndicator() }
         rows.isEmpty() && needle.isEmpty() -> Box(Modifier.trailing(0.5f)) {
             EmptyState(
                 text = stringResource(R.string.chat_empty_title),
@@ -904,7 +925,7 @@ private fun ChatList(
                 seed = tab?.takeUnless { it == ChatsView.ALL },
             )
         }
-        rows.isEmpty() -> EmptyState(stringResource(R.string.chat_search_empty))
+        rows.isEmpty() && further.isEmpty() && !asking && found?.failed != true -> EmptyState(stringResource(R.string.chat_search_empty))
         else -> {
             // Above everything: nothing goes on there before it is answered. A search is for something else.
             val waiting = if (needle.isNotEmpty()) emptyList() else view.waiting.filter { tab == ChatsView.ALL || it.profile == (tab ?: own) }
@@ -952,6 +973,26 @@ private fun ChatList(
                             // A bot's standing chat is the bot itself; it is not renamed or removed from here.
                             onLongClick = { onAct(row) }.takeIf { row.kind != ChatKind.BOT },
                         ) { onOpen(row) } }
+                    }
+                }
+                if (further.isNotEmpty()) {
+                    item(key = "section-found", contentType = "section") {
+                        SectionTitle(stringResource(R.string.chat_found_title), "${further.size}", Modifier.padding(start = 12.dp, end = 4.dp, top = if (sections.isEmpty()) 0.dp else 8.dp))
+                    }
+                    items(further, key = { "found/${it.profile}/${it.id}" }, contentType = { "chat" }) { row ->
+                        ChatRowItem(
+                            row, view.avatars[view.avatarKey(row.profile ?: own ?: "default")], open = openId != null && row.id == openId,
+                            seed = row.profile?.takeUnless { it == own || (own == null && row.defaultProfile) }, tag = kindTag(row, strings), pin = false,
+                            avatar = { view.avatars[view.avatarKey(it)] }, onLongClick = null,
+                        ) { onOpen(row) }
+                    }
+                }
+                if (asking) item(key = "found-asking", contentType = "found-state") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) { LoadingIndicator(label = stringResource(R.string.chat_found_asking)) }
+                } else if (found?.failed == true) item(key = "found-failed", contentType = "found-state") {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.chat_found_failed), style = InkType.Label, modifier = Modifier.weight(1f))
+                        PillButton(stringResource(R.string.assistant_action_retry_short), filled = false, onClick = onFind)
                     }
                 }
             } }

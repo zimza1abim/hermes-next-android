@@ -40,6 +40,35 @@ internal object AssistantMarkdown {
     /** [text] with its marks removed and its lines kept, where nothing can draw them. */
     fun unmarked(text: String): String = MARKS.replace(LINK_TEXT.replace(written(prepared(text)), "$1"), "").trim()
 
+    private val LINK_WHOLE = Regex("\\[([^\\]\\n]+)]\\(([^)\\s]+)\\)")
+    private val LIST_MARK = Regex("^(\\s*)[-*+]\\s+(?:\\[[ xX]]\\s+)?")
+
+    /**
+     * [text] for an app that draws no Markdown: its marks are gone, its lines, lists, code and the addresses of its
+     * links stay. Pictures and files of the Hermes machine are left out, since nobody else can open them.
+     */
+    fun shared(text: String): String {
+        var fence: String? = null
+        return written(prepared(AssistantMedia.extract(text).text)).lines().mapNotNull { line ->
+            val mark = FENCE.find(line)?.groupValues?.get(1)
+            when {
+                // The marks around code go, what is between them is left alone.
+                mark != null && (fence == null || fence == mark) -> { fence = if (fence == null) mark else null; null }
+                fence != null -> line
+                RULE.matches(line) || ('|' in line && TABLE_RULE.matches(line)) -> null
+                else -> {
+                    val linked = LINK_WHOLE.replace(line) { match ->
+                        val (label, url) = match.destructured
+                        if (label == url || !isSafeWebUrl(url)) label else "$label ($url)"
+                    }
+                    val row = if (linked.trimStart().startsWith("|")) linked.trim().trim('|').trim() else LIST_MARK.replace(linked, "$1• ")
+                    MARKS.replace(tidied(row), "")
+                }
+            }
+        }.joinToString("\n").replace(MANY_LINES, "\n\n").trim()
+    }
+
+    private val MANY_LINES = Regex("\n{3,}")
     private val FORMULA_LINES = Regex("\\$\\$([\\s\\S]+?)\\$\\$|\\\\\\[([\\s\\S]+?)\\\\]|\\\\\\((.+?)\\\\\\)")
     private val FORMULA_INSIDE = Regex("(?<![\\\\$])\\$(?![\\s$])((?:[^$\\\\\\n]|\\\\.)+?)(?<!\\s)\\$(?![\\d$])")
     private val NOTE_MARK = Regex("\\[\\^[^\\]\\s]{1,24}](?!:)")

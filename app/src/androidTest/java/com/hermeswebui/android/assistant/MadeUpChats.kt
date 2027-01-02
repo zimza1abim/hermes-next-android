@@ -36,11 +36,16 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
 
     var waiting by mutableStateOf(emptyList<WaitingChat>())
 
+    /** What the server has for the words in the search field, and how it is looked for. */
+    var found by mutableStateOf(ChatsFound())
+    var find: (String) -> ChatsFound = { ChatsFound(it) }
+
     /** Chats that come after the others. */
     var late by mutableStateOf(emptyList<ChatRow>())
 
     /** What is looked into, and which half of discover is open. */
     var discover by mutableStateOf(DiscoverView())
+    var hasPlaces = listOf(DiscoverPlace.WEB, DiscoverPlace.PAPERS)
     var reads by mutableStateOf(false)
 
     /** A bot's page, and what each bot has left at its providers. */
@@ -63,12 +68,12 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
             onDraft = {}, onMode = {}, onModel = {}, onEffort = {}, onBrowseModels = {}, onSend = {}, onStop = {}, onAgain = {}, onClose = {},
             onNewChat = {}, onRetry = {}, onApprove = { _, _ -> }, onOpenApp = {}, onReplace = {}, onPickPhotos = {}, onTakePhoto = {}, onRemovePhoto = { saved += "without $it" }, thumbnail = { null },
             onAllow = { _, choice -> allowed += choice },
-            saveFile = { path, said -> saved += path; said(SAVING) },
+            onPickFiles = { saved += "pick files" }, fileName = { it.takeIf { "." in it } }, saveFile = { path, said -> saved += path; said(SAVING) },
             botFiles = BotFiles({ profile, path, said -> saved += "$profile:$path"; said(SAVING) }, { profile, source, done -> asked += "$profile:$source"; done(null); {} }, { _, _, done -> done(false) }),
         )
         val chats = ChatsActions(
             onOpen = { pane = Pane.CHAT; peek = true }, onNew = { begun++ }, onTab = { tab = it; tabs += it }, onDelete = {}, onRename = { _, _ -> }, onPin = { _, _ -> }, onArchive = {}, onPoll = {},
-            onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onVoice = {}, onExit = {}, onHome = { peek = false }, onWaiting = { saved += "answer ${it.id}" },
+            onNoticeShown = {}, onBackToList = { pane = Pane.LIST }, onResume = { pane = Pane.CHAT }, onRefresh = {}, onVoice = {}, onExit = {}, onHome = { peek = false }, onWaiting = { saved += "answer ${it.id}" }, onFind = { needle, tab -> if (needle.isNotEmpty()) saved += "find $needle in $tab"; found = find(needle) },
         )
         val menu = MenuActions({ pane = it }, {}, { job, paused -> saved += "${job.id} paused $paused" }, { saved += "${it.id} run" }, {}, {}, { saved += "${it.id} deleted" }, {}, {}, {}, {}, {}, {}, onRefreshChats = { saved += "read again" }, onNoticeShown = {})
         val room = RoomScreenModel(RoomState(link = AssistantLink.Ready, driver = true, open = group), "", RoomActions({}, {}, {}, {}, {}, {}, {}, onNoticeShown = {}, onFile = { message, file, said -> saved += "${message.eventId}:${file.name}"; said(SAVING) },
@@ -76,13 +81,13 @@ internal class MadeUpChats(private val state: AssistantState = OPEN, private val
         HermesTheme {
             ChatScreen(
                 state, "", AssistantMode.ASK, photos, 0, ModelChoice(emptyList(), ChatSetup(), Catalog()), actions,
-                ChatsView(rows + late, false, emptyMap(), { it }, tab, pane, peek = peek, waiting = waiting), chats,
+                ChatsView(rows + late, false, emptyMap(), { it }, tab, pane, peek = peek, waiting = waiting, found = found), chats,
                 MenuView(Listing(), Listing(jobs), Listing(runs), plugins = Listing(), mcpCatalog = Listing(), installing = emptySet(), archived = Listing(), notice = null, results = results), menu, room,
                 botView = bot, botActions = BotActions(onSpares = { spares -> saved += "spares ${spares.map { it.model }}"; bot = bot.copy(spares = spares) }),
                 limits = limits,
                 discover = discover,
                 discoverActions = DiscoverActions(
-                    onStart = { question, kind, places, profile -> saved += "start $question ${kind.id} ${places.map { it.id }} $profile" }, onPlaces = { discover = discover.copy(places = discover.places + (it to if (it == "nova") listOf(DiscoverPlace.WEB, DiscoverPlace.PAPERS) else listOf(DiscoverPlace.WEB))) },
+                    onStart = { question, kind, places, profile -> saved += "start $question ${kind.id} ${places.map { it.id }} $profile" }, onPlaces = { discover = discover.copy(places = discover.places + (it to if (it == "nova") hasPlaces else listOf(DiscoverPlace.WEB))) },
                     onApprove = { saved += "go $it" }, onRevise = { id, wish -> saved += "revise $id $wish" }, onAgain = { saved += "again $it" }, onStop = { saved += "stop $it" }, onSeen = { saved += "seen $it" },
                     onForget = { item -> saved += "forget ${item.id}"; discover = discover.copy(items = discover.items - item) }, onTalk = { saved += "talk ${it.id}" }, onSource = { saved += "source ${it.url}" },
                 ),

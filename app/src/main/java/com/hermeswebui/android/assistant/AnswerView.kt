@@ -1,5 +1,6 @@
 package com.hermeswebui.android.assistant
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PriorityHigh
@@ -495,6 +497,19 @@ internal fun CopyIcon(text: String) {
         }.semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, null, tint = if (copied) Ink.Green else Ink.Muted, modifier = Modifier.size(17.dp)) }
+}
+
+/** Hands an answer to another app, as text that reads well where no Markdown is drawn. */
+@Composable
+internal fun ShareIcon(text: String) {
+    val context = LocalContext.current
+    val label = stringResource(R.string.assistant_share)
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) {
+            runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, AssistantMarkdown.shared(text)), null)) }
+        }.semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Rounded.Share, null, tint = Ink.Muted, modifier = Modifier.size(17.dp)) }
 }
 
 @Composable

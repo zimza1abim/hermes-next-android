@@ -34,6 +34,7 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
     private val pickPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
         uris.forEach(controller::addImage)
     }
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { AssistantCommon.attach(this, controller, it) }
     private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         val uri = captureUri
         if (taken && uri != null) controller.addImage(uri)
@@ -96,6 +97,8 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
                     onOpenApp = ::openApp,
                     onReplace = ::replace,
                     onPickPhotos = ::pickPhotos,
+                    onPickFiles = ::pickFiles,
+                    fileName = controller::fileName,
                     onTakePhoto = ::takePhoto,
                     onRemovePhoto = controller::removeImage,
                     thumbnail = controller::thumbnail,
@@ -163,6 +166,10 @@ class AssistantActivity : com.hermeswebui.android.SecureNativeActivity() {
     private fun pickPhotos() {
         runCatching { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             .onFailure { android.widget.Toast.makeText(this, "사진 선택기를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun pickFiles() {
+        runCatching { pickFiles.launch("*/*") }.onFailure { android.widget.Toast.makeText(this, com.hermeswebui.android.R.string.assistant_file_pick_failed, android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     /** The camera app writes into the app cache through the file provider; no camera permission is needed. */

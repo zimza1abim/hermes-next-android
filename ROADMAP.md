@@ -113,3 +113,7 @@ Nothing open.
 | BUG-107 | 2027-01-02 | Quick panel | A new chat begun just as the connection came back turned into the chat before it: the answer to opening that one again still counted. |
 | BUG-108 | 2027-01-02 | Connection | A reconnect waited for every page that was being read. Its ticket goes first now, in the same one queue (`OneByOne`). |
 | BUG-109 | 2027-01-02 | Discover, read later | On a server from before `session_authority` a bot could not be asked or stopped: it refuses parameters it does not know and has another name for a chat while it is open (`AssistantProtocol.asTaken`). |
+| UX-049 | 2027-01-02 | Native chats, quick panel | Files of any kind can be picked with the plus, up to four with a question and 8 MB together, and are shown by their names. They could only be shared from another app. |
+| UX-050 | 2027-01-02 | Native chats | The search also finds chats the list no longer has, by what was said in them (`ChatSearch`). |
+| UX-051 | 2027-01-02 | Discover | ego lite can be picked as a place to look, beside Aside, for bots that have its skill. |
+| UX-052 | 2027-01-02 | Native chats | An answer can be handed to another app, as plain text with the addresses of its links. |

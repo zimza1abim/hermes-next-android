@@ -221,7 +221,7 @@ class AssistantController private constructor(private val context: Context, priv
         }
     }
 
-    /** Adds what another app shared: photos are shrunk, anything else goes as it is. [onSkipped] hears how many did not make it. */
+    /** Adds what another app shared or what was picked as a file: photos are shrunk, anything else goes as it is. [onSkipped] hears how many did not make it. */
     fun addShared(uris: List<Uri>, onSkipped: (Int) -> Unit) {
         val room = (MAX_PHOTOS - pendingImages.value.size - preparing.value).coerceAtLeast(0)
         val taken = uris.take(room)
@@ -253,6 +253,9 @@ class AssistantController private constructor(private val context: Context, priv
     }
 
     fun thumbnail(id: String): ImageBitmap? = images[id]?.thumbnail
+
+    /** What the attached file is called; null when it is a photo. */
+    fun fileName(id: String): String? = images[id]?.takeIf { it.mime != null }?.filename
 
     /** Keeps only photos still to be sent or shown in this chat; each holds its upload bytes. */
     private fun trimImages() {

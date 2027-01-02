@@ -491,6 +491,30 @@ object AssistantProtocol {
 
     const val ARCHIVED_PATH = "/api/profiles/sessions?archived=only&profile=all&limit=200&min_messages=1"
 
+    /** The chats of [profile] with [needle] in what was said or in the title (`/api/sessions/search`). */
+    fun searchPath(needle: String, profile: String?): String = "/api/sessions/search?q=" + encoded(needle) + "&limit=$MAX_FOUND&exclude_sources=" + NOT_SEARCHED.joinToString(",") +
+        profile?.let { "&profile=" + encoded(it) }.orEmpty()
+
+    private fun encoded(text: String) = java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+    /** What [searchPath] gave; the words around the hit stand where a row has its last ones. Null is no answer. */
+    fun found(reply: Any?): List<ChatRow>? {
+        val results = (reply as? JSONObject)?.optJSONArray("results") ?: return null
+        return (0 until results.length()).mapNotNull { results.optJSONObject(it) }.flatMap { row ->
+            // What a tool returned is no sentence; such a chat is shown as the list shows it.
+            val around = text(row, "snippet")?.takeIf { row.opt("role") != "tool" }?.replace(">>>", "")?.replace("<<<", "")
+            if (around != null) row.put("preview", around)
+            val source = text(row, "source")
+            rows(JSONArray().put(row), if (source in NOT_CHATS) ChatKind.MESSAGING else ChatKind.CHAT)
+        }.filterNot { it.title?.let(OWN_ERRAND::containsMatchIn) == true }
+    }
+
+    private const val MAX_FOUND = 20
+    /** Runs nobody talked in, and what a bot said to itself for a group. */
+    private val NOT_SEARCHED = listOf("acp", "cron", "kanban", "oneshot", "subagent", "tool", "webhook", "api_server", "bot_room")
+    /** How the hidden chats of Discover and read later are called; their results have places of their own. */
+    private val OWN_ERRAND = Regex(" · #[0-9a-f]{4}$")
+
     private fun rows(rows: JSONArray?, kind: ChatKind): List<ChatRow> {
         rows ?: return emptyList()
         return (0 until rows.length()).mapNotNull { index ->

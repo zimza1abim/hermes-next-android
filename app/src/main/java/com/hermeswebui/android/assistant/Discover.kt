@@ -24,7 +24,8 @@ internal enum class DiscoverPlace(val id: String, val how: String) {
     PAPERS("papers", "논문 (arxiv 스킬)"),
     X("x", "X (x_search 도구)"),
     VIDEO("video", "유튜브 자막 (youtube-content 스킬)"),
-    BROWSER("browser", "사용자의 로그인된 Aside 브라우저. 읽기만 하고 글쓰기, 구매, 설정 변경은 하지 마세요");
+    BROWSER("browser", "사용자의 로그인된 Aside 브라우저 (aside-browser 스킬). 읽기만 하고 글쓰기, 구매, 설정 변경은 하지 마세요"),
+    EGO("ego", "사용자의 ego lite 브라우저 (ego-browser 스킬). 읽기만 하고 글쓰기, 구매, 설정 변경은 하지 마세요");
 
     companion object {
         /** The places for a bot with these [skills] and [tools], as `/api/skills` and `/api/tools/toolsets` list what it has on. */
@@ -32,7 +33,7 @@ internal enum class DiscoverPlace(val id: String, val how: String) {
             fun skill(name: String) = skills.orEmpty().any { it.on && it.key.contains(name) }
             return listOfNotNull(
                 WEB, COMMUNITY.takeIf { skill("korean-community-research") }, PAPERS.takeIf { skill("arxiv") }, X.takeIf { tools.orEmpty().any { it.key == "x_search" && it.on && it.note == null } },
-                VIDEO.takeIf { skill("youtube-content") }, BROWSER.takeIf { skill("aside-browser") },
+                VIDEO.takeIf { skill("youtube-content") }, BROWSER.takeIf { skill("aside-browser") }, EGO.takeIf { skill("ego-browser") },
             )
         }
     }

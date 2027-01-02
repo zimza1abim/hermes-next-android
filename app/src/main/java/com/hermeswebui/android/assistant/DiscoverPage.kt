@@ -344,6 +344,7 @@ private fun labelOf(place: DiscoverPlace): Int = when (place) {
     DiscoverPlace.X -> R.string.discover_place_x
     DiscoverPlace.VIDEO -> R.string.discover_place_video
     DiscoverPlace.BROWSER -> R.string.discover_place_browser
+    DiscoverPlace.EGO -> R.string.discover_place_ego
 }
 
 @Composable
@@ -383,7 +384,13 @@ private fun ColumnScope.DiscoverForm(wish: String, view: DiscoverView, actions: 
         }
         Heading(R.string.discover_where)
         Choices { places.forEach { place -> Pick(stringResource(labelOf(place)), place in asked, many = true) { picked = if (place in picked) picked - place else picked + place } } }
-        Text(stringResource(if (DiscoverPlace.BROWSER in asked) R.string.discover_browser_note else R.string.discover_where_note), style = InkType.Label, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp))
+        val note = when {
+            DiscoverPlace.BROWSER in asked && DiscoverPlace.EGO in asked -> R.string.discover_browsers_note
+            DiscoverPlace.BROWSER in asked -> R.string.discover_browser_note
+            DiscoverPlace.EGO in asked -> R.string.discover_ego_note
+            else -> R.string.discover_where_note
+        }
+        Text(stringResource(note), style = InkType.Label, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 8.dp))
     }
     Text(stringResource(R.string.discover_first_plan), style = InkType.Label.copy(fontSize = 13.sp), modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
     PillButton(

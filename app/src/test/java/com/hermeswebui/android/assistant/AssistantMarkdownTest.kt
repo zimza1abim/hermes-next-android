@@ -294,4 +294,44 @@ class AssistantMarkdownTest {
         val code = text.getStringAnnotations(AssistantMarkdown.CODE_TAG, 0, text.length).single()
         assertThat(text.text.substring(code.start, code.end)).isEqualTo("tui_gateway")
     }
+
+    @Test
+    fun `an answer for another app reads well without Markdown and keeps its addresses`() {
+        val answer = """
+            ## 정리
+            **베란다 태양광**은 [서울시](https://seoul.example/solar) 지원을 받아요.
+
+            - 값: `60만 원`
+              - 설치비 포함
+            - [x] 신청
+            1. 먼저 *확인*
+
+            ---
+            | 이름 | 값 |
+            |---|---:|
+            | 가 | 1 |
+            ```kotlin
+            val a = b * c // - 그대로 **둔다**
+            ```
+            https://a.example/b
+            ![그림](/Users/me/secret.png)
+        """.trimIndent()
+        assertThat(AssistantMarkdown.shared(answer)).isEqualTo(
+            """
+            정리
+            베란다 태양광은 서울시 (https://seoul.example/solar) 지원을 받아요.
+
+            • 값: 60만 원
+              • 설치비 포함
+            • 신청
+            1. 먼저 확인
+
+            이름 | 값
+            가 | 1
+            val a = b * c // - 그대로 **둔다**
+            https://a.example/b
+            """.trimIndent()
+        )
+        assertThat(AssistantMarkdown.shared("그냥 한 줄")).isEqualTo("그냥 한 줄")
+    }
 }

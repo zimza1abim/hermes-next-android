@@ -48,6 +48,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         uris.forEach(controller::addImage)
     }
     private val pickRoomPhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(RoomUploads.MOST)) { rooms.attach(it) }
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { AssistantCommon.attach(this, controller, it) }
     private val pickRoomFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { rooms.attach(it) }
     private var roomWait: kotlinx.coroutines.Job? = null
     /** Whether the open conversation's edge shows beside the list; the home button puts it away until a chat is opened. */
@@ -132,6 +133,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val results by inbox.results.collectAsState()
             val readingView by reading.view.collectAsState()
             val waitingChats by waiting.chats.collectAsState()
+            val foundChats by search.found.collectAsState()
             val discoverView by discover.view.collectAsState()
             val limitsView by limits.view.collectAsState()
             // The bot of the open chat: what it has left is looked up when its chat is opened, and not again for a while.
@@ -187,8 +189,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             val shownNotice = currentListNotice ?: roomState.notice?.takeIf { currentPane == Pane.LIST }
             LaunchedEffect(currentPane) { if (currentPane == Pane.CHAT) peek.value = true }
             val work = remember(kanbanView, artifactsView, notice) { WorkPages(kanbanView, kanbanActions, artifactsView.copy(notice = artifactsView.notice ?: notice), artifactActions) }
-            val chatsView = remember(listed, loading, avatars, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek, waitingChats) {
-                ChatsView(listed, loading, avatars, controller::avatarKey, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek, waitingChats)
+            val chatsView = remember(listed, loading, avatars, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek, waitingChats, foundChats) {
+                ChatsView(listed, loading, avatars, controller::avatarKey, currentTab, currentPane, shownNotice, botOrder, groupable, currentPeek, waitingChats, foundChats)
             }
             val menuView = remember(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, results) {
                 MenuView(fontList, cron, cronRuns, plugins, mcpCatalog, installing, archived, notice, results)
@@ -299,6 +301,10 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             // A picked bot is who gets the call; over the full list it is the open conversation's.
             onVoice = { VoiceActivity.start(this, if (tab.value == ChatsView.ALL) controller.state.value.profile else tabProfile) },
             onHome = { peek.value = false },
+            onFind = { needle, tab ->
+                val bots = controller.state.value.profiles
+                search.find(needle, if (tab == null) bots.filter { it.own }.map { it.name } else if (tab == ChatsView.ALL) bots.map { it.name } else listOf(tab))
+            },
             onLookWaiting = { waiting.look(controller.state.value.profiles.map { it.name }) },
             onWaiting = { chat ->
                 open(
@@ -396,9 +402,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         shownRow = null
         pane.value = Pane.CHAT
         share.sharedText?.let { controller.setDraft(SharedToBot.joined(controller.draft.value, it)) }
-        if (share.fileUris.isNotEmpty()) controller.addShared(share.fileUris) { skipped ->
-            android.widget.Toast.makeText(applicationContext, getString(com.hermeswebui.android.R.string.share_skipped, skipped), android.widget.Toast.LENGTH_LONG).show()
-        }
+        AssistantCommon.attach(this, controller, share.fileUris)
     }
 
     /** A notification or the quick panel names the chat to show, by its stored id; another app shares something. */
@@ -584,6 +588,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private var waitingFrom: String? = null
     private val waiting by lazy { WaitingChats(rooms::ask) { if (!controller.chatsLoading.value) controller.refreshChats() } }
 
+    private val search by lazy { ChatSearch(http) }
+
     private val inbox by lazy { RoutineInbox(rooms::ask) }
 
     private fun readRoutines() {
@@ -746,6 +752,8 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
             onOpenApp = ::openApp,
             onReplace = {},
             onPickPhotos = ::pickPhotos,
+            onPickFiles = ::pickFiles,
+            fileName = controller::fileName,
             onTakePhoto = ::takePhoto,
             onRemovePhoto = controller::removeImage,
             thumbnail = controller::thumbnail,
@@ -782,7 +790,7 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
         reading.serverMayHaveChanged()
         discover.serverMayHaveChanged()
         discover.look()
-        ServerMark.current(this).let { if (it != waitingFrom) { waitingFrom = it; waiting.clear(); limits.clear() } }
+        ServerMark.current(this).let { if (it != waitingFrom) { waitingFrom = it; waiting.clear(); limits.clear(); search.find("", emptyList()) } }
     }
 
     override fun onStop() {
@@ -799,6 +807,10 @@ class ChatActivity : com.hermeswebui.android.SecureNativeActivity() {
     private fun pickPhotos() {
         runCatching { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             .onFailure { android.widget.Toast.makeText(this, "사진 선택기를 열지 못했어요", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun pickFiles() {
+        runCatching { pickFiles.launch("*/*") }.onFailure { android.widget.Toast.makeText(this, com.hermeswebui.android.R.string.assistant_file_pick_failed, android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     private fun takePhoto() {

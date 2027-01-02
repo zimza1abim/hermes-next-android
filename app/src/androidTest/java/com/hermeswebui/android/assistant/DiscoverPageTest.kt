@@ -54,6 +54,25 @@ class DiscoverPageTest {
     }
 
     @Test
+    fun eachBrowserIsPickedByItsNameAndSaysWhatItNeeds() {
+        val chats = show()
+        chats.hasPlaces = listOf(DiscoverPlace.WEB, DiscoverPlace.BROWSER, DiscoverPlace.EGO)
+        tap(text(R.string.discover_idea_1))
+        tap("노바")
+        compose.onNodeWithText(text(R.string.discover_where_note)).assertExists()
+        tap(text(R.string.discover_place_ego))
+        compose.onNodeWithText(text(R.string.discover_ego_note)).assertExists()
+        tap(text(R.string.discover_place_browser))
+        compose.onNodeWithText(text(R.string.discover_browsers_note)).assertExists()
+        tap(text(R.string.discover_place_ego))
+        compose.onNodeWithText(text(R.string.discover_browser_note)).assertExists()
+        tap(text(R.string.discover_place_web))
+        compose.onNodeWithText(text(R.string.discover_make_plan)).performClick()
+        compose.waitForIdle()
+        assertThat(chats.saved.single()).endsWith("explain [browser] nova")
+    }
+
+    @Test
     fun aPlanWaitsForAYesAndCanBeChanged() {
         val chats = show(item("p", "태양광?", DiscoverStage.PLANNED))
         compose.onNodeWithText("지원금").assertIsDisplayed()

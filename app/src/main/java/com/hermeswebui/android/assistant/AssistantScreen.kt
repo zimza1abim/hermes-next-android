@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -155,6 +156,10 @@ internal class AssistantActions(
     val onTakePhoto: () -> Unit,
     val onRemovePhoto: (String) -> Unit,
     val thumbnail: (String) -> ImageBitmap?,
+    /** Picks files of any kind to go with the question; null offers photos alone. */
+    val onPickFiles: (() -> Unit)? = null,
+    /** What an attached file is called; null for a photo, which is its own picture. */
+    val fileName: (String) -> String? = { null },
     /** The slash menu opened: read its rows if they are not there yet. */
     val onSlash: () -> Unit = {},
     /** Loads the images messages name; null shows them as not loadable. */
@@ -489,7 +494,7 @@ private fun TurnItem(turn: AssistantTurn, canReplace: Boolean, behindAnother: Bo
             if (!writing && !(turn.continued && answer.isEmpty()) && (turn.answeredAt != null || (turn.status == TurnStatus.DONE && answer.isNotEmpty()))) {
                 Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     turn.answeredAt?.let { ClockLabel(it) }
-                    if (turn.status == TurnStatus.DONE && answer.isNotEmpty()) CopyIcon(answer)
+                    if (turn.status == TurnStatus.DONE && answer.isNotEmpty()) { CopyIcon(answer); ShareIcon(answer) }
                     WorkDone(turn.work)
                 }
             }
@@ -686,7 +691,7 @@ private fun HistoryItem(row: HistoryRow) {
             Answer(row.text, writing = false)
             Row(Modifier.padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 row.at?.let { ClockLabel(it) }
-                if (row.text.isNotEmpty()) CopyIcon(row.text)
+                if (row.text.isNotEmpty()) { CopyIcon(row.text); ShareIcon(row.text) }
                 WorkDone(row.work)
             }
         }
@@ -935,11 +940,12 @@ internal fun Footer(
         Banner(state.link, actions)
         if (photos.isNotEmpty() || preparing > 0) Row(Modifier.padding(bottom = 10.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.Bottom) {
             photos.forEach { id ->
-                Box(Modifier.size(88.dp)) {
+                val file = actions.fileName(id)
+                Box(Modifier.height(88.dp).width(if (file == null) 88.dp else 184.dp)) {
                     Box(Modifier.align(Alignment.BottomStart)) {
-                        PhotoThumb(actions.thumbnail(id), size = 72.dp)
+                        if (file == null) PhotoThumb(actions.thumbnail(id), size = 72.dp) else FileTile(file)
                     }
-                    val removePhotoCd = stringResource(R.string.assistant_photo_remove_cd)
+                    val removePhotoCd = if (file == null) stringResource(R.string.assistant_photo_remove_cd) else stringResource(R.string.assistant_file_remove_cd, file)
                     Box(
                         Modifier.align(Alignment.TopEnd).size(48.dp)
                             .clickable(role = Role.Button) { actions.onRemovePhoto(id) }
@@ -973,7 +979,9 @@ internal fun Footer(
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TrayTile(Icons.Rounded.Image, stringResource(R.string.assistant_photo_pick), Modifier.weight(1f)) { tray = false; actions.onPickPhotos() }
                     TrayTile(Icons.Rounded.PhotoCamera, stringResource(R.string.assistant_photo_take), Modifier.weight(1f)) { tray = false; actions.onTakePhoto() }
+                    actions.onPickFiles?.let { pick -> TrayTile(Icons.Rounded.AttachFile, stringResource(R.string.assistant_file_pick), Modifier.weight(1f)) { tray = false; pick() } }
                 }
+                if (actions.onPickFiles != null) Text(stringResource(R.string.assistant_attach_limit), style = InkType.Meta, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
                 if (conversation) ModeChips(mode, actions.onMode)
             }
         }
@@ -999,7 +1007,16 @@ private fun TrayTile(icon: ImageVector, label: String, modifier: Modifier, onCli
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = Ink.Text, modifier = Modifier.size(24.dp))
-        Text(label, style = InkType.Label.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text), maxLines = 1, modifier = Modifier.padding(top = 8.dp))
+        Text(label, style = InkType.Label.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text, textAlign = TextAlign.Center), maxLines = 2, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp))
+    }
+}
+
+/** A file that goes with the question, by its name: two of a kind would look the same otherwise. */
+@Composable
+private fun FileTile(name: String) {
+    Row(Modifier.size(width = 168.dp, height = 72.dp).clip(RoundedCornerShape(18.dp)).background(Ink.Fill).padding(start = 12.dp, end = 26.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.AttachFile, null, tint = Ink.Muted, modifier = Modifier.size(20.dp))
+        Text(name, style = InkType.Label.copy(fontSize = 13.sp, color = Ink.Text), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
     }
 }
 

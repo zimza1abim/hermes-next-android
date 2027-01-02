@@ -133,6 +133,10 @@ server's clock.
 - `session.active_list` and `session.resume` without a profile are about the server's own bot alone. The background
   monitor asks for each of the others, and regularly, for what moves there is not always announced.
 - `StayAtTop` keeps what comes in above the first row in sight while a list stands at its top.
+- The search field filters the list at once and, once it rests, has the server look through everything that was ever
+  said (`ChatSearch`, `/api/sessions/search`): one bot after the other, for each keeps its own chats, and no further
+  bot once other words are typed. What the list shows already is not shown twice, and the hidden chats of Discover and
+  read later are left out.
 
 ## Read later
 
@@ -151,7 +155,8 @@ vault can hold them; the phone only remembers the folder and what the list last 
 `Discover.kt` has a bot look something up in a hidden chat of its own. The plan is an answer like any other, and the
 yes is the next message, so no time limit of a question runs while somebody reads it. What the bot must add for the app
 stands in two fenced blocks, `hermes-plan` and `hermes-discover`; `AssistantMarkdown` never shows them, and a text
-without them is still shown as it is. What the app adds to a question stands behind `DiscoverTalk.ADDED`, where
+without them is still shown as it is. Where a bot can look depends on its skills and tools (`DiscoverPlace.of`); the two
+browsers, Aside and ego lite, are places of their own, since either may be the one that is running. What the app adds to a question stands behind `DiscoverTalk.ADDED`, where
 everything that shows a question cuts it off. The list is kept on the phone; the texts are the server's chats.
 
 `Limits.kt` reads `model.options` twice: once for the usage the server has at hand and once with `picker_usage` for the
@@ -204,7 +209,8 @@ bot's settings page.
 and photos and files beside it. Nothing is sent before the user does. Only `content:` addresses of other apps are taken.
 A photo is shrunk like a picked one; any other file goes as it is with `file.attach`, whose answer (`ref_text`) is added
 to the question (`FileRefs`) and read back as the file's name. Files of one question are limited to 8 MB together,
-because the socket holds 16 MB.
+because the socket holds 16 MB. Files picked with the plus, in a chat or the quick panel, go the same way
+(`AssistantCommon.attach`). In the other direction an answer is handed over as plain text (`AssistantMarkdown.shared`).
 
 ## Notifications from a bot
 
